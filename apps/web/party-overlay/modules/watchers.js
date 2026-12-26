@@ -39,7 +39,6 @@
   restoreParty();
   checkPage();
 
-  // The apps hide their own Home button once this one is there
-  try { window.webkit?.messageHandlers?.overlayReady?.postMessage({}); } catch {}
-  try { window.AndroidStreamAuth?.overlayReady?.(); } catch {}
+  // The apps only show their own way home when this is missing
+  window.__JUSTUS_HAS_HOME__ = true;
 })();

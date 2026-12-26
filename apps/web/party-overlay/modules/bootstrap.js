@@ -4,6 +4,13 @@
 // A standalone vanilla script that runs inside streaming pages, so it can't import anything.
 
 (function () {
+  // The iPad app loads this on every page it opens, including JustUS itself and sign-in pages.
+  // amazon.com also hosts the shop and Prime's sign-in.
+  const isStreamingPage =
+    /(^|\.)(primevideo|netflix|youtube)\./.test(location.hostname) ||
+    (/(^|\.)amazon\./.test(location.hostname) && location.pathname.includes("/gp/video"));
+  if (!isStreamingPage) return;
+
   window.__JUSTUS_OVERLAY_VERSION__ = "together-v1";
   if (window.__JUSTUS_PARTY_OVERLAY_LOADED__) {
     if (typeof window.__JUSTUS_ENSURE_MOUNTED__ === "function") {

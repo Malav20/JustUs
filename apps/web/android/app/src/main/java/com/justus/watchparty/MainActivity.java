@@ -1,7 +1,5 @@
 package com.justus.watchparty;
 
-import android.media.AudioManager;
-import android.content.Context;
 import android.content.Intent;
 import android.annotation.SuppressLint;
 import android.graphics.Color;
@@ -16,7 +14,6 @@ import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
-import android.webkit.PermissionRequest;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -28,7 +25,6 @@ import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
 
 import com.getcapacitor.BridgeActivity;
-import com.getcapacitor.BridgeWebChromeClient;
 import com.getcapacitor.BridgeWebViewClient;
 
 import java.util.Collections;
@@ -91,15 +87,45 @@ public class MainActivity extends BridgeActivity {
         "    }" +
         "  } catch(e) {}" +
         "  window.__JUSTUS_NATIVE_ANDROID__ = true;" +
-        "  var host = (location.hostname || '').toLowerCase();" +
-        "  var isStream = host.indexOf('netflix.com') >= 0 || host.indexOf('primevideo.com') >= 0 ||" +
-        "    host.indexOf('amazon.com') >= 0 || host.indexOf('youtube.com') >= 0 || host.indexOf('youtu.be') >= 0;" +
-        "  if (isStream && !window.__JUSTUS_PARTY_OVERLAY_LOADED__) {" +
-        "    var s = document.createElement('script');" +
-        "    s.src = 'https://just-us-web.vercel.app/party-overlay.js?v=android-netflix-v1&t=' + Date.now();" +
-        "    (document.head || document.documentElement).appendChild(s);" +
-        "  }" +
         "})();";
+
+    // Same as overlayLoader in the iOS app's SceneDelegate.swift. YouTube's content security
+    // policy blocks <script> tags from other hosts, but it allows fetch + eval.
+    private static final String OVERLAY_LOADER =
+        "(function() {" +
+        "  if (window.__JUSTUS_PARTY_OVERLAY_LOADED__) {" +
+        "    if (typeof window.__JUSTUS_ENSURE_MOUNTED__ === 'function') window.__JUSTUS_ENSURE_MOUNTED__();" +
+        "    return;" +
+        "  }" +
+        "  if (window.__JUSTUS_OVERLAY_LOADING__) return;" +
+        "  window.__JUSTUS_OVERLAY_LOADING__ = true;" +
+        "  window.__JUSTUS_NATIVE_ANDROID__ = true;" +
+        "  var url = 'https://just-us-web.vercel.app/party-overlay.js?t=' + Date.now();" +
+        "  var policy = null;" +
+        "  try {" +
+        "    policy = window.trustedTypes ? window.trustedTypes.createPolicy('justus-loader', {" +
+        "      createScript: function(s) { return s; }," +
+        "      createScriptURL: function(s) { return s; }" +
+        "    }) : null;" +
+        "  } catch (e) {}" +
+        "  function done() { window.__JUSTUS_OVERLAY_LOADING__ = false; }" +
+        "  function loadWithFetch() {" +
+        "    fetch(url)" +
+        "      .then(function(res) { if (!res.ok) throw new Error('HTTP ' + res.status); return res.text(); })" +
+        "      .then(function(code) { (0, eval)(policy ? policy.createScript(code) : code); })" +
+        "      .catch(function(err) { console.warn('[JustUS] Overlay failed to load:', err); })" +
+        "      .then(done);" +
+        "  }" +
+        "  var s = document.createElement('script');" +
+        "  s.onload = done;" +
+        "  s.onerror = loadWithFetch;" +
+        "  s.src = policy ? policy.createScriptURL(url) : url;" +
+        "  (document.head || document.documentElement).appendChild(s);" +
+        "})();";
+
+    private static final String[] STREAMING_SITES = { "primevideo.com", "amazon.com", "netflix.com", "youtube.com" };
+    private static final long HUB_BUTTON_DELAY_MS = 6000;
+    private final Runnable hubButtonCheck = this::checkHubButton;
 
     public class WakeLockBridge {
         @JavascriptInterface
@@ -122,19 +148,6 @@ public class MainActivity extends BridgeActivity {
                 if (wv != null && url != null && !url.isEmpty()) {
                     applyStreamingUserAgent(wv);
                     wv.loadUrl(url);
-                }
-            });
-        }
-    }
-
-    public class AudioBridge {
-        @JavascriptInterface
-        public void prepareCallAudio() {
-            runOnUiThread(() -> {
-                AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
-                if (am != null) {
-                    am.setMode(AudioManager.MODE_IN_COMMUNICATION);
-                    am.setSpeakerphoneOn(true);
                 }
             });
         }
@@ -193,20 +206,8 @@ public class MainActivity extends BridgeActivity {
 
         webView.addJavascriptInterface(new WakeLockBridge(), "AndroidWakeLock");
         webView.addJavascriptInterface(new StreamAuthBridge(), "AndroidStreamAuth");
-        webView.addJavascriptInterface(new AudioBridge(), "AndroidPrepareCallAudio");
 
-        webView.setWebChromeClient(new BridgeWebChromeClient(this.bridge) {
-            @Override
-            public void onPermissionRequest(final PermissionRequest request) {
-                runOnUiThread(() -> {
-                    try {
-                        request.grant(request.getResources());
-                    } catch (Exception e) {
-                        e.printStackTrace();
-                    }
-                });
-            }
-        });
+        // The web chrome client stays Capacitor's own: it asks for the camera and microphone.
 
         BridgeWebViewClient webViewClient = new BridgeWebViewClient(this.bridge) {
             @Override
@@ -266,13 +267,16 @@ public class MainActivity extends BridgeActivity {
     }
 
     private boolean isStreamingUrl(String url) {
-        if (url == null) return false;
-        return url.contains("netflix.com") ||
-            url.contains("primevideo.com") ||
-            url.contains("amazon.com") ||
-            url.contains("youtube.com") ||
-            url.contains("youtu.be") ||
-            url.contains("googlevideo.com");
+        String host = getHost(url);
+        for (String site : STREAMING_SITES) {
+            if (host.equals(site) || host.endsWith("." + site)) return true;
+        }
+        return false;
+    }
+
+    private static String getHost(String url) {
+        String host = url == null ? null : Uri.parse(url).getHost();
+        return host == null ? "" : host;
     }
 
   private boolean handleSpecialUrl(WebView view, String url) {
@@ -310,31 +314,29 @@ public class MainActivity extends BridgeActivity {
     private void handleUrlChange(WebView view, String url) {
         if (view == null || url == null) return;
 
-        boolean isExternal = isStreamingUrl(url);
-
-        runOnUiThread(() -> {
-            if (floatingHubButton != null) {
-                floatingHubButton.setVisibility(isExternal ? View.VISIBLE : View.GONE);
-                if (isExternal) {
-                    floatingHubButton.bringToFront();
-                }
-            }
-        });
-
-        if (isExternal) {
-            // Fallback overlay injection if document-start script ran before hostname was ready.
-            String injectionScript =
-                "(function() {" +
-                "  if (window.__JUSTUS_PARTY_OVERLAY_LOADED__) {" +
-                "    if (typeof window.__JUSTUS_ENSURE_MOUNTED__ === 'function') window.__JUSTUS_ENSURE_MOUNTED__();" +
-                "    return;" +
-                "  }" +
-                "  var s = document.createElement('script');" +
-                "  s.src = 'https://just-us-web.vercel.app/party-overlay.js?v=android-netflix-v1&t=' + Date.now();" +
-                "  (document.head || document.documentElement).appendChild(s);" +
-                "})();";
-            view.evaluateJavascript(injectionScript, null);
+        if (isStreamingUrl(url)) {
+            view.evaluateJavascript(OVERLAY_LOADER, null);
         }
+        view.removeCallbacks(hubButtonCheck);
+        String host = getHost(url);
+        boolean isOwnPage = host.isEmpty() || host.equals(getHost(HUB_URL)) || host.equals("localhost");
+        if (!isOwnPage) {
+            view.postDelayed(hubButtonCheck, HUB_BUTTON_DELAY_MS);
+        } else if (floatingHubButton != null) {
+            floatingHubButton.setVisibility(View.GONE);
+        }
+    }
+
+    // The controls on the page have a Home button. This one is the way out of pages without them,
+    // such as sign-in pages.
+    private void checkHubButton() {
+        WebView view = bridge.getWebView();
+        if (view == null || floatingHubButton == null) return;
+        view.evaluateJavascript("window.__JUSTUS_HAS_HOME__ === true", (result) -> {
+            boolean pageHasHome = "true".equals(result);
+            floatingHubButton.setVisibility(pageHasHome ? View.GONE : View.VISIBLE);
+            if (!pageHasHome) floatingHubButton.bringToFront();
+        });
     }
 
     @SuppressLint("ClickableViewAccessibility")

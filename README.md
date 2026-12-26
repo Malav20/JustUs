@@ -1,106 +1,63 @@
-# JustUs — Synchronized Watch Party & 1-on-1 WebRTC Video Calling
+# JustUS: watch together
 
-A production-ready watch party platform for **Netflix** and **Amazon Prime Video** featuring ultra low-latency WebRTC face-to-face video calling and sub-500ms playback synchronization.
+A private app for watching Prime Video, Netflix and YouTube together, with a video call. It runs
+as an iPad/iPhone app, an Android app and a Chrome extension, and two or more devices can join.
 
-Built with **Next.js (Vercel)**, **Chrome Manifest V3 Extension**, **Supabase Realtime**, and **LiveKit Cloud**.
+## How it works for the people using it
 
----
+1. **Set up once.** Make a link on one device (its home page, or the extension's popup) and open
+   it on the others. Everyone with the link is in the same private party.
+2. Open a movie and tap **Watch together**. Everyone else taps **Join** and is taken to the movie.
+3. The call starts by itself, with cameras on and mics off. Play, pause and jumps apply to
+   everyone. The movie and the call have their own volume.
 
-## Features
-
-- **Drift-Free Playback Sync**: Real-time bi-directional play/pause/seek synchronization via Supabase Realtime WebSocket broadcast channels with latency compensation and loop feedback locks (<500ms drift).
-- **1-on-1 WebRTC Video & Audio**: Crystal clear face-to-face calling powered by LiveKit Cloud SFU, featuring draggable PIP, microphone mute, camera toggling, and ping/drift monitoring.
-- **Isolated Shadow DOM Overlay**: Injected UI runs entirely inside an isolated `shadowRoot` so Netflix/Prime Video stylesheets cannot break the video call interface.
-- **Netflix & Amazon Prime Adapters**: Resilient player hooks using mutation observers and HTML5/Fiber player controls.
-- **Instant Room Generation & Deep Links**: One-click party creation with shareable `/join/[roomId]` invite links.
-
----
-
-## Architecture
+## How it is put together
 
 ```text
-                                  +----------------------------------------------+
-                                  |          Next.js App (Vercel Free)           |
-                                  |   - Room Management & Auth                   |
-                                  |   - LiveKit WebRTC Token API                 |
-                                  |   - Supabase Schema & Realtime Server        |
-                                  +-----------------------+----------------------+
-                                                          |
-                                     +--------------------+--------------------+
-                                     |                                         |
-                              +------v------+                           +------v------+
-                              |  LiveKit    |                           |  Supabase   |
-                              |  Cloud SFU  |                           |  Realtime   |
-                              | (Audio/Vid) |                           | (Broadcast) |
-                              +------+------+                           +------+------+
-                                     |                                         |
-                +--------------------+-----------------------------------------+--------------------+
-                |                                                                                   |
-      +---------v---------------+                                                         +---------v---------------+
-      |   User A (Host/Peer)    |                                                         |   User B (Client/Peer)  |
-      |  +-------------------+  |                                                         |  +-------------------+  |
-      |  |  Chrome Extension |  |                                                         |  |  Chrome Extension |  |
-      |  | +---------------+ |  |                                                         |  | +---------------+ |  |
-      |  | | Video Call UI | |  |                                                         |  | | Video Call UI | |  |
-      |  | +---------------+ |  |                                                         |  | +---------------+ |  |
-      |  | | Content Script| |  |                                                         |  | | Content Script| |  |
-      |  | +-------+-------+ |  |                                                         |  | +-------+-------+ |  |
-      |  +---------+---------+  |                                                         |  +---------+---------+  |
-      |            |            |                                                         |            |            |
-      |            v            |                                                         |            v            |
-      |   Netflix / Prime Tab   | <====== Bi-directional Playback Sync (Drift < 500ms) ==> |   Netflix / Prime Tab   |
-      +-------------------------+                                                         +-------------------------+
+apps/web/party-overlay/modules/   the party controls: button, window, sync, call, chat
+        │  npm run build:overlay
+        ▼
+apps/web/public/party-overlay.js ──► iPad and Android apps load it from the website
+        │                            (a change is live as soon as Vercel has deployed it)
+        └──────────────────────────► the Chrome extension ships a copy
+                                     (a change needs a new zip)
 ```
 
----
+- **`party-core.js`** has the rules: who picks the movie, who sets the time, who takes over.
+- **`together.js`** is the party itself: who is here, joining, following and leaving.
+- **Supabase Realtime** carries presence, playback events and chat. No tables are used.
+- **LiveKit** carries the call. `/api/livekit/token` gives access to anyone who has the party ID.
+- **The party ID** is 20 random characters, and it is the only key. Treat the link like a password.
+- `/api/keepalive` runs daily (see `apps/web/vercel.json`), because Supabase pauses unused free projects.
 
-## Quickstart & Setup
+## Working on it
 
-### 1. Database Setup (Supabase)
-Run the SQL script located in [`supabase/schema.sql`](file:///c:/Vedora%20Labs/JustUs/supabase/schema.sql) in your Supabase SQL Editor to create the `rooms` and `chat_messages` tables with Realtime broadcast publications enabled.
-
-### 2. Run the Next.js Web App
 ```bash
 cd apps/web
-npm run dev
+npm install
+npm run dev             # website on http://localhost:3000
+npm run build:overlay   # after changing party-overlay/modules
+npm test                # tests of the party rules, sync and the Prime player
 ```
-Open [http://localhost:3000](http://localhost:3000) to view the web dashboard and room creation interface.
 
-### 3. Load the Chrome Extension
-1. Open Google Chrome and navigate to `chrome://extensions/`.
-2. Toggle on **Developer mode** in the top right corner.
-3. Click **Load unpacked**.
-4. Select the `extension/dist` directory (after running `npm run build:ext` or `npm run build`).
+**Chrome extension:** run `npm run package:ext` in the main folder. Then open `chrome://extensions`,
+turn on Developer mode, choose **Load unpacked** and pick `extension/dist`.
 
----
+**Apps:** the workflows in `.github/workflows` build the IPA, the APK and the extension zip on every
+push to `master`, and put them on the downloads page. Started by hand on another branch, they only
+attach the file to the run.
 
-## Environment Variables & Configuration
+## Settings
 
-Create a `.env.local` file inside `apps/web/` (refer to [`apps/web/.env.example`](file:///c:/Vedora%20Labs/JustUs/apps/web/.env.example)):
+Put these in `apps/web/.env.local`, in Vercel, and in the GitHub repository's Actions secrets
+(see `apps/web/.env.example`):
 
 ```bash
-# Supabase Configuration
 NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
 NEXT_PUBLIC_SUPABASE_ANON_KEY=your-supabase-anon-key
 SUPABASE_SERVICE_ROLE_KEY=your-supabase-service-role-key
-
-# LiveKit WebRTC Configuration
 NEXT_PUBLIC_LIVEKIT_URL=wss://your-livekit-project.livekit.cloud
 LIVEKIT_API_KEY=your-livekit-api-key
 LIVEKIT_API_SECRET=your-livekit-api-secret
-
-# Application URL
-NEXT_PUBLIC_APP_URL=http://localhost:3000
+NEXT_PUBLIC_APP_URL=https://your-app.vercel.app
 ```
-
-### GitHub Actions & CI/CD Deployment Secrets
-Configure the following secrets in **GitHub Repository -> Settings -> Secrets and variables -> Actions**:
-- `NEXT_PUBLIC_SUPABASE_URL`
-- `NEXT_PUBLIC_SUPABASE_ANON_KEY`
-- `SUPABASE_SERVICE_ROLE_KEY`
-- `SUPABASE_URL`
-- `NEXT_PUBLIC_LIVEKIT_URL`
-- `LIVEKIT_API_KEY`
-- `LIVEKIT_API_SECRET`
-- `NEXT_PUBLIC_APP_URL`
-

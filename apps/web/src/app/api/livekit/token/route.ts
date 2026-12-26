@@ -1,26 +1,30 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createLiveKitToken } from "@/lib/livekit";
 import { corsHeaders, corsPreflight } from "@/lib/cors";
+import { readPartyId } from "@/lib/party";
 
 export const OPTIONS = corsPreflight;
 
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const { roomName, identity, name, isHost } = body;
+    const partyId = String(body.roomName || "");
+    const identity = String(body.identity || "").slice(0, 60);
+    const name = String(body.name || identity).slice(0, 60);
 
-    if (!roomName || !identity) {
+    // Whoever knows a party's ID may join its call. Only the long random IDs count, not
+    // something a stranger could guess.
+    if (readPartyId(partyId) !== partyId || !identity) {
       return NextResponse.json(
-        { error: "roomName and identity are required" },
+        { error: "A party ID and identity are required" },
         { status: 400, headers: corsHeaders }
       );
     }
 
     const token = await createLiveKitToken({
-      roomName,
+      roomName: partyId,
       participantIdentity: identity,
-      participantName: name || identity,
-      isHost: Boolean(isHost),
+      participantName: name,
     });
 
     return NextResponse.json(

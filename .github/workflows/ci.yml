@@ -6,20 +6,20 @@ on:
   pull_request:
 
 jobs:
-  extension:
-    name: Extension (typecheck + unit tests)
+  party:
+    name: Party controls and extension (tests + build)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
-      - name: Install extension dependencies
-        run: npm --prefix extension install
-      - name: Typecheck
-        run: npm --prefix extension run typecheck
-      - name: Unit tests (sync-core)
-        run: npm --prefix extension test
+          node-version: 24
+      - name: Tests
+        run: npm --prefix apps/web test
+      - name: Build the extension
+        run: npm --prefix extension run build
+      - name: Check that the built controls are committed
+        run: git diff --exit-code apps/web/public/party-overlay.js
 
   web:
     name: Web (next build = typecheck + lint)

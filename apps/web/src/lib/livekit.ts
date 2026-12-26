@@ -10,12 +10,10 @@ export async function createLiveKitToken({
   roomName,
   participantIdentity,
   participantName,
-  isHost = false,
 }: {
   roomName: string;
   participantIdentity: string;
   participantName: string;
-  isHost?: boolean;
 }) {
   const at = new AccessToken(LIVEKIT_CONFIG.apiKey, LIVEKIT_CONFIG.apiSecret, {
     identity: participantIdentity,
@@ -29,7 +27,6 @@ export async function createLiveKitToken({
     canPublish: true,
     canSubscribe: true,
     canPublishData: true,
-    roomAdmin: isHost,
   });
 
   return await at.toJwt();

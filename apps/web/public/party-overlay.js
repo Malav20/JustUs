@@ -7,6 +7,13 @@
 // A standalone vanilla script that runs inside streaming pages, so it can't import anything.
 
 (function () {
+  // The iPad app loads this on every page it opens, including JustUS itself and sign-in pages.
+  // amazon.com also hosts the shop and Prime's sign-in.
+  const isStreamingPage =
+    /(^|\.)(primevideo|netflix|youtube)\./.test(location.hostname) ||
+    (/(^|\.)amazon\./.test(location.hostname) && location.pathname.includes("/gp/video"));
+  if (!isStreamingPage) return;
+
   window.__JUSTUS_OVERLAY_VERSION__ = "together-v1";
   if (window.__JUSTUS_PARTY_OVERLAY_LOADED__) {
     if (typeof window.__JUSTUS_ENSURE_MOUNTED__ === "function") {
@@ -2115,7 +2122,8 @@ function shouldSeek(currentTime, targetTime, threshold = SYNC.EVENT_SEEK_THRESHO
   saveSession("justus_tab", myId);
 
   let partyId = readPartyId(readSetting("justus_room"));
-  let myName = readSetting("justus_username") || "";
+  // Earlier versions made up names such as "iPad_User_123"
+  let myName = (readSetting("justus_username") || "").replace(/^(iPad_)?(User|Viewer)_\d+$/, "");
 
   let partyChannel = null;
   let isConnected = false;
@@ -2225,7 +2233,7 @@ function shouldSeek(currentTime, targetTime, threshold = SYNC.EVENT_SEEK_THRESHO
     }
     return {
       id,
-      name: hash.get("name") || "",
+      name: hash.get("name"),
       join: hash.get("join") === "1",
       since: Number(hash.get("since")) || 0,
       call: hash.get("call") !== "0",
@@ -2242,7 +2250,7 @@ function shouldSeek(currentTime, targetTime, threshold = SYNC.EVENT_SEEK_THRESHO
       // from the app's own home page, and joining it still takes a tap.
       const isNewParty = link.id !== partyId;
       if (isNewParty && readSetting("justus_extension")) return;
-      if (link.name) { myName = link.name; saveSetting("justus_username", myName); }
+      if (link.name !== null) { myName = link.name; saveSetting("justus_username", myName); }
       suggestedSince = link.since;
       if (isNewParty) {
         partyId = link.id;
@@ -2484,7 +2492,6 @@ function shouldSeek(currentTime, targetTime, threshold = SYNC.EVENT_SEEK_THRESHO
   restoreParty();
   checkPage();
 
-  // The apps hide their own Home button once this one is there
-  try { window.webkit?.messageHandlers?.overlayReady?.postMessage({}); } catch {}
-  try { window.AndroidStreamAuth?.overlayReady?.(); } catch {}
+  // The apps only show their own way home when this is missing
+  window.__JUSTUS_HAS_HOME__ = true;
 })();
