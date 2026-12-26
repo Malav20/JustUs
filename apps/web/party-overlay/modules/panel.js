@@ -47,12 +47,26 @@
   const pill = floating.getElementById("pill");
 
   let noticeTimer = null;
+  let steadyNotice = "";
   function showNotice(text) {
     const notice = floating.getElementById("notice");
     notice.textContent = text;
     notice.classList.add("on");
     clearTimeout(noticeTimer);
-    noticeTimer = setTimeout(() => notice.classList.remove("on"), Math.min(8000, 2500 + text.length * 40));
+    noticeTimer = setTimeout(showSteadyNotice, Math.min(8000, 2500 + text.length * 40));
+  }
+
+  /** Stays on screen until it is replaced by "", and comes back after short messages. */
+  function setSteadyNotice(text) {
+    if (text === steadyNotice) return;
+    steadyNotice = text;
+    clearTimeout(noticeTimer);
+    showSteadyNotice();
+  }
+  function showSteadyNotice() {
+    const notice = floating.getElementById("notice");
+    if (steadyNotice) notice.textContent = steadyNotice;
+    notice.classList.toggle("on", Boolean(steadyNotice));
   }
 
   // ── the window ────────────────────────────────────────────────────────────

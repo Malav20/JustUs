@@ -25,6 +25,8 @@ apps/web/public/party-overlay.js ──► iPad and Android apps load it from th
 
 - **`party-core.js`** has the rules: who picks the movie, who sets the time, who takes over.
 - **`together.js`** is the party itself: who is here, joining, following and leaving.
+- **`ad-wait.js`** makes everyone wait while one device has an ad. **`ads.js`** notices the ad and
+  works out the time in the movie without it, because Prime counts ads in its clock.
 - **Supabase Realtime** carries presence, playback events and chat. No tables are used.
 - **LiveKit** carries the call. `/api/livekit/token` gives access to anyone who has the party ID.
 - **The party ID** is 20 random characters, and it is the only key. Treat the link like a password.

@@ -37,6 +37,7 @@
   let suggestedSince = 0;   // place in the party brought along from another site
   let isSynced = false;     // whether this player is where the party is
   let stateAskedAt = 0;
+  let stateAsks = 0;        // unanswered so far
   let members = [];
   let memberLabels = new Map();
   const knownMembers = new Map(); // id → label, for "joined" and "left" messages
@@ -173,6 +174,7 @@
     isCamEnabled = saved?.cam !== false;
     isMicEnabled = saved?.mic === true;
     isSynced = false; // partyTick decides whether there is anything to catch up with
+    stateAsks = 0;
     otherMembers().forEach((m) => knownMembers.set(m.id, labelOf(m.id)));
     showPanel(saved?.open !== false);
     saveParty();
@@ -185,6 +187,7 @@
     if (!isInParty()) return;
     partySince = 0;
     isSynced = false;
+    resetAds();
     knownMembers.clear();
     saveParty();
     stopCall();
@@ -232,6 +235,8 @@
     on("SYNC_HEARTBEAT", handleRemoteHeartbeat);
     on("REQUEST_STATE", handleRequestState);
     on("STATE_RESPONSE", handleStateResponse);
+    on("AD_START", handleAdStart);
+    on("AD_END", handleAdEnd);
     on("CHAT", receiveChat);
     channel.on("presence", { event: "sync" }, () => {
       if (channel === partyChannel) updateMembers();
@@ -269,7 +274,7 @@
   function announce() {
     if (!isConnected || !isInParty()) return;
     if (!isPresenceKnown && Date.now() - connectedAt < 3000) return; // first learn who is here
-    const me = { name: myName, kind: myKind, since: partySince, url: movieUrl(), ready: isWatching(), cam: isCamEnabled };
+    const me = { name: myName, kind: myKind, since: partySince, url: movieUrl(), ready: isWatching(), cam: isCamEnabled, ad: isMyAd };
     const text = JSON.stringify(me);
     if (text === announced) return;
     announced = text;
@@ -282,6 +287,7 @@
       .map(([id, entries]) => ({ id, ...entries.reduce((a, b) => ((b.at || 0) > (a.at || 0) ? b : a)) }))
       .filter((m) => m.since > 0);
     memberLabels = labelMembers(members);
+    members.forEach((m) => noteAd(m.id, Boolean(m.ad), m.at || 0));
     const isFirstList = !isPresenceKnown;
     isPresenceKnown = true;
 
@@ -327,13 +333,16 @@
     if (followMovie()) return;
     updateCall();
     if (!isSynced && isWatching()) {
-      if (!isSomeoneElseWatching()) isSynced = true; // nobody to catch up with
+      // Nobody to catch up with, or nobody who knows: all of them may just have opened the movie
+      if (!isMyAd && (!isSomeoneElseWatching() || (stateAsks >= 3 && isLeader()))) isSynced = true;
       else if (Date.now() - stateAskedAt > 3000) requestPartyState();
     }
+    if (isSynced) stateAsks = 0;
   }
 
   function requestPartyState() {
     stateAskedAt = Date.now();
+    stateAsks++;
     sendToParty("REQUEST_STATE");
   }
 

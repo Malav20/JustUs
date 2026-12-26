@@ -35,7 +35,7 @@
     applySyncPlayerAction(() => {
       const now = Date.now();
       const target = isPlaying ? playTargetTime(payload.time, payload.sentAt || now, now) : payload.time;
-      return syncPlayerTo(target > SYNC.MIN_MEANINGFUL_TIME_S ? target : null, isPlaying);
+      return moveWithParty(target > SYNC.MIN_MEANINGFUL_TIME_S ? target : null, isPlaying);
     });
     if (isPlaying) checkItStarted();
   }
@@ -45,16 +45,14 @@
   function checkItStarted() {
     clearTimeout(startCheck);
     startCheck = setTimeout(() => {
-      if (isInParty() && lastRemotePlaying && isWatching() && !isVideoPlaying()) {
+      if (isInParty() && isPartyPlaying && !isHeld && !isMyAd && isWatching() && !isVideoPlaying()) {
         showNotice("Press play on the movie to catch up");
       }
     }, 6000);
   }
-  let lastRemotePlaying = false;
 
   function handleRemotePlay(payload) {
     if (!isAboutMyMovie(payload)) return;
-    lastRemotePlaying = true;
     if (!isWatching()) {
       showNotice(`${labelOf(payload.from)} is watching. Press play to join in`);
       return;
@@ -65,14 +63,13 @@
     applySyncPlayerAction(() => {
       const now = Date.now();
       const target = playTargetTime(payload.time, payload.sentAt || now, now);
-      return syncPlayerTo(shouldSeek(getCurrentVideoTime(), target) ? target : null, true);
+      return moveWithParty(shouldSeek(getPartyPlace(), target) ? target : null, true);
     });
     checkItStarted();
   }
 
   function handleRemotePause(payload) {
     if (!isAboutMyMovie(payload)) return;
-    lastRemotePlaying = false;
     if (!isWatching()) return;
     showNotice(`Paused by ${labelOf(payload.from)}`);
     isSynced = true;
@@ -80,25 +77,24 @@
     applySyncPlayerAction(() => {
       const isOff =
         payload.time > SYNC.MIN_MEANINGFUL_TIME_S &&
-        Math.abs(getCurrentVideoTime() - payload.time) > SYNC.HARD_SEEK_WHILE_PAUSED_S;
-      return syncPlayerTo(isOff ? payload.time : null, false);
+        Math.abs(getPartyPlace() - payload.time) > SYNC.HARD_SEEK_WHILE_PAUSED_S;
+      return moveWithParty(isOff ? payload.time : null, false);
     });
   }
 
   function handleRemoteSeek(payload) {
     if (!isAboutMyMovie(payload) || payload.time < SYNC.MIN_MEANINGFUL_TIME_S || !isWatching()) return;
-    if (Math.abs(getCurrentVideoTime() - payload.time) < SYNC.EVENT_SEEK_THRESHOLD_S) return;
+    if (Math.abs(getPartyPlace() - payload.time) < SYNC.EVENT_SEEK_THRESHOLD_S) return;
     showNotice(`${labelOf(payload.from)} jumped to ${formatTime(payload.time)}`);
     lastUserActionTime = Date.now();
     if (!isSynced) { goToParty(payload, !!payload.isPlaying); return; }
-    applySyncPlayerAction(() => syncPlayerTo(payload.time, isVideoPlaying()));
+    applySyncPlayerAction(() => moveWithParty(payload.time, isHeld || isMyAd ? isPartyPlaying : isVideoPlaying()));
   }
 
   function handleRemoteHeartbeat(payload) {
     if (payload.from !== pickLeader(members)?.id || !isAboutMyMovie(payload)) return;
     lastHeartbeatAt = Date.now();
-    lastRemotePlaying = !!payload.isPlaying;
-    if (isSyncActionInProgress || !isWatching()) return;
+    if (isSyncActionInProgress || isHeld || isMyAd || !isWatching()) return;
     if (Date.now() - lastUserActionTime < SYNC.USER_ACTION_GRACE_MS) return;
 
     const now = Date.now();
@@ -108,13 +104,13 @@
 
     // Reconcile play state when explicit PLAY/PAUSE was missed (safe: sync lock blocks echo).
     if (remotePlaying !== localPlaying) {
-      applySyncPlayerAction(() => syncPlayerTo(null, remotePlaying));
+      applySyncPlayerAction(() => moveWithParty(null, remotePlaying));
       return;
     }
 
     const correction = computeHeartbeatPositionCorrection(
       {
-        currentTime: getCurrentVideoTime(),
+        currentTime: getMovieTime(),
         payloadTime: payload.time,
         isPlaying: remotePlaying,
         sentAt: payload.sentAt || now,
@@ -125,26 +121,26 @@
     // Only a jump may block this person's own play and pause; this runs every two seconds
     if (correction.playbackRate !== undefined) setPlaybackRate(correction.playbackRate);
     if (correction.seekTo !== undefined) {
-      applySyncPlayerAction(() => syncPlayerTo(correction.seekTo, remotePlaying));
+      applySyncPlayerAction(() => moveWithParty(correction.seekTo, remotePlaying));
     }
   }
 
   function handleRequestState(payload) {
     // Someone who has not caught up yet would answer with the wrong position
-    if (!isSynced || !isWatching() || !isSameVideo(payload.url, movieUrl())) return;
-    sendToParty("STATE_RESPONSE", { to: payload.from, time: getCurrentVideoTime(), isPlaying: isVideoPlaying() });
+    if (!isSynced || isMyAd || !isWatching() || !isSameVideo(payload.url, movieUrl())) return;
+    const isPlaying = isHeld || isSyncActionInProgress ? isPartyPlaying : isVideoPlaying();
+    sendToParty("STATE_RESPONSE", { to: payload.from, time: getMovieTime(), isPlaying });
   }
 
   function handleStateResponse(payload) {
     if (payload.to !== myId || isSynced || !isAboutMyMovie(payload) || !isWatching()) return;
-    lastRemotePlaying = !!payload.isPlaying;
-    goToParty(payload, lastRemotePlaying);
+    goToParty(payload, !!payload.isPlaying);
   }
 
   setInterval(() => {
-    if (!isSynced || isSyncActionInProgress || !isWatching() || !isLeader()) return;
+    if (!isSynced || isSyncActionInProgress || isHeld || isMyAd || !isWatching() || !isLeader()) return;
     setPlaybackRate(1.0); // may have been catching up with an earlier leader
-    const time = getCurrentVideoTime();
+    const time = getMovieTime();
     const isPlaying = isVideoPlaying();
     if (time < SYNC.MIN_MEANINGFUL_TIME_S && !isPlaying) return;
     sendToParty("SYNC_HEARTBEAT", { time, isPlaying });
@@ -159,23 +155,31 @@
     const isStale = () => v !== boundVideoEl;
 
     // Until this device has caught up, its player's own start-up must not move the whole party
-    const report = (event, time, isPlaying) => {
+    const report = (event, isPlaying) => {
       if (!isInParty() || isSyncActionInProgress || !isSynced) return;
+      if (isMyAd || isAdShowing()) return; // the ad's own starts and stops
+      const time = getMovieTime();
+      if (isHeld) { // jumping is fine meanwhile, but playing has to wait
+        if (event === "SEEK") sendToParty(event, { time, isPlaying: isPartyPlaying });
+        updateWait();
+        return;
+      }
+      if (event === "SEEK" && time < SYNC.MIN_MEANINGFUL_TIME_S) return;
       lastUserActionTime = Date.now();
-      lastRemotePlaying = isPlaying;
+      isPartyPlaying = isPlaying;
       sendToParty(event, { time, isPlaying });
     };
     const localActions = {
       play() {
         setWakeLock(true);
-        report("PLAY", v.currentTime, true);
+        report("PLAY", true);
       },
       pause() {
         setWakeLock(false);
-        report("PAUSE", v.currentTime, false);
+        report("PAUSE", false);
       },
       seeked() {
-        if (v.currentTime >= SYNC.MIN_MEANINGFUL_TIME_S) report("SEEK", v.currentTime, !v.paused);
+        report("SEEK", !v.paused);
       },
     };
 

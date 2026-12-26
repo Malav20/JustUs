@@ -1,43 +1,16 @@
 import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { load } from "./load.mjs";
+import { makeParty, from, M1, M2 } from "./fake-party.mjs";
 
-const M1 = "https://www.netflix.com/watch/111";
-const M2 = "https://www.netflix.com/watch/222";
 let sync, player;
-
-// This device is "me"; "first" arrived before it and "last" after it.
-beforeEach(() => {
-  player = { time: 100, isPlaying: true, isOpen: true, rate: 1, moves: [], sent: [], notices: [], 
-    move(time, playing) { this.moves.push([time, playing]); },
-    send(event, data) { this.sent.push({ event, ...data }); },
-  };
-  sync = load(["party-core.js", "sync-math.js", "sync-handlers.js"], `{
-    handleRemotePlay, handleRemotePause, handleRemoteSeek, handleRemoteHeartbeat, handleRequestState, handleStateResponse,
-    get isSynced() { return isSynced; }, set isSynced(v) { isSynced = v; }, set members(v) { members = v; }, get isBlocked() { return isSyncActionInProgress; },
-  }`, {
-    globals: { player },
-    setup: `
-      const myId = "me", IS_PRIME_SITE = false;
-      let isSyncActionInProgress = false, isSynced = true, stateAskedAt = 0;
-      let members = ["first", "me", "last"].map((id, since) => ({ id, since: since + 1, url: "${M1}", ready: true }));
-      const isInParty = () => true, labelOf = (id) => id, movieUrl = () => "${M1}";
-      const isWatching = () => player.isOpen, isVideoPlaying = () => player.isPlaying, getCurrentVideoTime = () => player.time;
-      const setPlaybackRate = (rate) => { player.rate = rate; }, setWakeLock = () => {};
-      const showNotice = (text) => player.notices.push(text), sendToParty = (event, data) => player.send(event, data);
-      const formatTime = (t) => String(t);
-      const syncPlayerTo = (time, playing) => player.move(time, playing);
-    `,
-  });
-});
-const from = (id, time, isPlaying = true, url = M1) => ({ from: id, time, isPlaying, url, sentAt: Date.now() });
+beforeEach(() => ({ sync, player } = makeParty()));
 
 test("play, pause and jumps from anyone are followed", () => {
   sync.handleRemotePause(from("last", 90, false));
   assert.deepEqual(player.moves.pop(), [90, false]);
   sync.handleRemoteSeek(from("first", 300));
-  assert.deepEqual(player.moves.pop(), [300, true]);
-  sync.handleRemotePlay(from("last", 100));
+  assert.deepEqual(player.moves.pop(), [300, false]); // a jump doesn't start a paused movie
+  sync.handleRemotePlay(from("last", 300));
   assert.deepEqual(player.moves.pop(), [null, true]);
   assert.deepEqual(player.notices, ["Paused by last", "first jumped to 300", "Played by last"]);
 });
@@ -86,7 +59,7 @@ test("a newcomer goes to the party's position once, and isn't asked for it befor
   sync.handleStateResponse({ ...from("last", 700, false), to: "me" });
   assert.deepEqual(player.moves, [[500, false]]);
   sync.handleRequestState({ from: "last", url: M1 });
-  assert.deepEqual(player.sent, [{ event: "STATE_RESPONSE", to: "last", time: 100, isPlaying: true }]);
+  assert.deepEqual(player.sent, [{ event: "STATE_RESPONSE", to: "last", time: 500, isPlaying: false }]);
 });
 
 test("before the movie is open, it only says that others are watching", () => {

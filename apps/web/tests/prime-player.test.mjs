@@ -15,9 +15,10 @@ async function pass(ms) {
 beforeEach(() => {
   mock.timers.enable({ apis: ["setTimeout", "Date"] });
   player = new FakePrimeVideo();
-  prime = load(["prime-player.js"], "{ isPlayerReady, primeGoTo, watchPrimePlayer, isPlaying: () => primeSeekWasPlaying ?? !findVideoElement().paused }", {
+  prime = load(["prime-player.js"], `{ isPlayerReady, primeGoTo, watchPrimePlayer, isPlaying: () => primeSeekWasPlaying ?? !findVideoElement().paused,
+    get isSynced() { return isSynced; }, set isPresenceKnown(v) { isPresenceKnown = v; } }`, {
     globals: { window: { location: { hostname: "www.primevideo.com" } }, findVideoElement: () => player },
-    setup: "let isSyncActionInProgress = false, lastUserActionTime = 0, isSynced = true; const isInParty = () => true, isSomeoneElseWatching = () => false, requestPartyState = () => {};",
+    setup: "let isSyncActionInProgress = false, lastUserActionTime = 0, isSynced = true, isPresenceKnown = true, isMyAd = false; const isInParty = () => true, isSomeoneElseWatching = () => false, requestPartyState = () => {};",
   });
   events = [];
   prime.watchPrimePlayer(player, () => false, {
@@ -77,4 +78,13 @@ test("is not ready until a movie is open", () => {
   assert.equal(prime.isPlayerReady(), true);
   player.readyState = 0;
   assert.equal(prime.isPlayerReady(), false);
+});
+
+test("a movie that opens before it's known who is here doesn't count as the party's place", () => {
+  prime.isPresenceKnown = false;
+  player.dispatchEvent(new Event("loadstart"));
+  assert.equal(prime.isSynced, false);
+  prime.isPresenceKnown = true;
+  player.dispatchEvent(new Event("loadstart"));
+  assert.equal(prime.isSynced, true);
 });

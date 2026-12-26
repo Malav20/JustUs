@@ -44,8 +44,9 @@
     if (document.visibilityState === "visible" && (isWakeLockRequested || isVideoPlaying())) setWakeLock(true);
   });
 
-  // Move the player to a position (null to stay where it is) and leave it playing or paused.
-  function syncPlayerTo(time, playing) {
+  // Move the player to a time in the movie (null to stay where it is) and leave it playing or paused.
+  function syncPlayerTo(movieTime, playing) {
+    const time = movieTime === null ? null : toPlayerClock(movieTime);
     if (IS_PRIME_SITE) {
       setWakeLock(playing);
       return primeGoTo(time, playing);
@@ -220,6 +221,7 @@
     if (v && volume > 0 && v.muted) v.muted = false;
   }
 
+  /** The player's own clock, which may include ads: see getMovieTime() in ads.js. */
   function getCurrentVideoTime() {
     const netflixPlayer = getNetflixPlayer();
     if (netflixPlayer && typeof netflixPlayer.getCurrentTime === "function") {
