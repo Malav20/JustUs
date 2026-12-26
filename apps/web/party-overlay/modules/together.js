@@ -21,7 +21,8 @@
   saveSession("justus_tab", myId);
 
   let partyId = readPartyId(readSetting("justus_room"));
-  let myName = readSetting("justus_username") || "";
+  // Earlier versions made up names such as "iPad_User_123"
+  let myName = (readSetting("justus_username") || "").replace(/^(iPad_)?(User|Viewer)_\d+$/, "");
 
   let partyChannel = null;
   let isConnected = false;
@@ -131,7 +132,7 @@
     }
     return {
       id,
-      name: hash.get("name") || "",
+      name: hash.get("name"),
       join: hash.get("join") === "1",
       since: Number(hash.get("since")) || 0,
       call: hash.get("call") !== "0",
@@ -148,7 +149,7 @@
       // from the app's own home page, and joining it still takes a tap.
       const isNewParty = link.id !== partyId;
       if (isNewParty && readSetting("justus_extension")) return;
-      if (link.name) { myName = link.name; saveSetting("justus_username", myName); }
+      if (link.name !== null) { myName = link.name; saveSetting("justus_username", myName); }
       suggestedSince = link.since;
       if (isNewParty) {
         partyId = link.id;
