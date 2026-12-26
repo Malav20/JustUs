@@ -122,10 +122,11 @@
       },
       localPlaying
     );
-    applySyncPlayerAction(() => {
-      if (correction.playbackRate !== undefined) setPlaybackRate(correction.playbackRate);
-      if (correction.seekTo !== undefined) return syncPlayerTo(correction.seekTo, remotePlaying);
-    });
+    // Only a jump may block this person's own play and pause; this runs every two seconds
+    if (correction.playbackRate !== undefined) setPlaybackRate(correction.playbackRate);
+    if (correction.seekTo !== undefined) {
+      applySyncPlayerAction(() => syncPlayerTo(correction.seekTo, remotePlaying));
+    }
   }
 
   function handleRequestState(payload) {

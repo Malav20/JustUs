@@ -14,7 +14,7 @@ beforeEach(() => {
   };
   sync = load(["party-core.js", "sync-math.js", "sync-handlers.js"], `{
     handleRemotePlay, handleRemotePause, handleRemoteSeek, handleRemoteHeartbeat, handleRequestState, handleStateResponse,
-    get isSynced() { return isSynced; }, set isSynced(v) { isSynced = v; }, set members(v) { members = v; },
+    get isSynced() { return isSynced; }, set isSynced(v) { isSynced = v; }, set members(v) { members = v; }, get isBlocked() { return isSyncActionInProgress; },
   }`, {
     globals: { player },
     setup: `
@@ -47,6 +47,14 @@ test("regular corrections only come from the leader", () => {
   assert.deepEqual(player.moves, []);
   sync.handleRemoteHeartbeat(from("first", 150));
   assert.equal(Math.round(player.moves[0][0]), 150);
+});
+
+test("a small correction doesn't block this person's own buttons", () => {
+  sync.handleRemoteHeartbeat(from("first", 100.6));
+  assert.equal(player.rate, 1.04);
+  assert.equal(sync.isBlocked, false);
+  sync.handleRemoteHeartbeat(from("first", 150));
+  assert.equal(sync.isBlocked, true); // a jump does, so it isn't reported as their own
 });
 
 test("when the leader has left, the next one's corrections count", () => {
