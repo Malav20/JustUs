@@ -48,6 +48,8 @@ jobs:
           zip -r JustUS.ipa Payload/
 
       - name: Upload IPA to Supabase Storage
+        # The IPA is also attached to the run and the release, so an unreachable Supabase must not block it
+        continue-on-error: true
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL || secrets.NEXT_PUBLIC_SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}

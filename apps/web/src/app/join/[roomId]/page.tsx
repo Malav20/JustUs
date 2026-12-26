@@ -18,7 +18,7 @@ export default function JoinPage({ params }: PageProps) {
     video_url: "https://www.netflix.com/watch/80057281",
     title: "Teleparty Watch Room",
   });
-  const [userName, setUserName] = useState("Viewer");
+  const [userName, setUserName] = useState("");
   const [copied, setCopied] = useState(false);
   const [redirecting, setRedirecting] = useState(false);
 
@@ -35,7 +35,7 @@ export default function JoinPage({ params }: PageProps) {
   }, [roomId]);
 
   const handleLaunchWebParty = () => {
-    const finalUserName = userName.trim() || "Viewer_" + Math.floor(Math.random() * 1000);
+    const finalUserName = userName.trim() || "Viewer_" + Math.floor(Math.random() * 100000);
     window.location.href = `/mobile?user=${encodeURIComponent(finalUserName)}`;
   };
 
@@ -45,7 +45,7 @@ export default function JoinPage({ params }: PageProps) {
     if (!baseVideoUrl || baseVideoUrl === "") {
       baseVideoUrl = "https://www.netflix.com/browse";
     }
-    const finalUserName = userName.trim() || "Viewer_" + Math.floor(Math.random() * 1000);
+    const finalUserName = userName.trim() || "Viewer_" + Math.floor(Math.random() * 100000);
     const cleanUrl = baseVideoUrl.split("#")[0];
     const targetUrl = `${cleanUrl}#tp=${encodeURIComponent(roomId)}&user=${encodeURIComponent(finalUserName)}`;
     window.location.href = targetUrl;
