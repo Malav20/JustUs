@@ -1,6 +1,6 @@
   const badgesContainer = document.createElement("div");
   badgesContainer.className = "badges-container";
-  badgesContainer.innerHTML = `
+  setHtml(badgesContainer, `
     <div class="floating-pill video-pill hidden" id="ju-video-pill">
       <span class="status-dot idle" id="ju-video-dot"></span>
       <span id="ju-video-pill-text">📹 Video Call</span>
@@ -9,7 +9,7 @@
       <span class="status-dot idle" id="ju-status-dot"></span>
       <span id="ju-pill-text">🎉 Watch Party</span>
     </div>
-  `;
+  `);
   shadow.appendChild(badgesContainer);
 
   const partyPill = shadow.getElementById("ju-party-pill");
@@ -80,6 +80,8 @@
   drawer.addEventListener("touchmove",  (e) => e.stopPropagation(), { passive: false });
   drawer.addEventListener("touchend",   (e) => e.stopPropagation(), { passive: false });
   drawer.addEventListener("click",      (e) => e.stopPropagation());
+  // Without this, typing in chat triggers the site's shortcuts (YouTube: "m" mutes, "k" pauses)
+  ["keydown", "keyup", "keypress"].forEach((type) => drawer.addEventListener(type, (e) => e.stopPropagation()));
 
   // ─────────────────────────────────────────────────────────────────
   // NOTE: The video call PIP window is built in document.body by

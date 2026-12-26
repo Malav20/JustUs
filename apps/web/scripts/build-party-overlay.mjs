@@ -14,10 +14,13 @@ const outFile = path.join(webRoot, "public", "party-overlay.js");
 const MODULE_ORDER = [
   "bootstrap.js",
   "player-detect.js",
+  "prime-player.js",
   "player-controls.js",
   "ui-styles-a.js",
   "ui-styles-b.js",
   "ui-shell.js",
+  "volume-panel.js",
+  "call-audio.js",
   "livekit.js",
   "event-log.js",
   "drawer.js",

@@ -1,6 +1,8 @@
   // Detect Video Player (YouTube, Netflix API, Prime, or HTML5 video)
   function findVideoElement() {
-    return document.querySelector(".html5-main-video, .watch-video video, .sizing-wrapper video, .webPlayerUIContainer video, .rendererContainer video, video");
+    const main = document.querySelector(".html5-main-video, .watch-video video, .sizing-wrapper video, #dv-web-player video, .webPlayerUIContainer video, .rendererContainer video");
+    // Never treat our own call window, or the trailer on Prime's title pages, as the movie.
+    return main || Array.from(document.querySelectorAll("video")).find((v) => !v.closest("#justus-pip, .draper-player-container")) || null;
   }
 
   function getYouTubePlayer() {

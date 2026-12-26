@@ -9,17 +9,18 @@
   //   This prevents LiveKit's internal mute/restart logic from touching the
   //   track and causing the "flash then black" symptom on iOS WKWebView.
   //
-  // Mute: mediaStreamTrack.enabled = false — instant, no re-acquire.
-  // Camera off: same. Never call track.stop() mid-call on iOS.
-  // Remote audio: track.attach() appended to body (not Shadow DOM).
+  // Camera off: mediaStreamTrack.enabled = false. Never call track.stop()
+  // mid-call on iOS.
+  // Mic, remote audio and volume levels: see call-audio.js.
   // ──────────────────────────────────────────────────────────────────────────
 
   // ── state ─────────────────────────────────────────────────────────────────
   let livekitRoom        = null;
-  let lkLocalAudioTrack  = null;   // LiveKit LocalAudioTrack (mic)
   let lkLocalVideoTrack  = null;   // LiveKit LocalVideoTrack (published camera)
   let localCameraStream  = null;   // raw MediaStream from getUserMedia
-  let remoteAudioEl      = null;   // <audio> in body for remote voice
+  let cameraRoom         = null;   // room the camera is published to
+  let cameraRequest      = 0;      // newest camera request; older ones discard their stream
+  let callAttempt        = 0;      // newest connect attempt; older ones stop when they see it changed
 
   // The PIP container and its children (all in document.body)
   let pipContainer       = null;
@@ -28,6 +29,7 @@
   let pipWaitOverlay     = null;
   let pipCtrlOverlay     = null;
   let pipStatusText      = null;
+  let pipVolumeSheet     = null;
 
   let isVideoCallActive  = false;
   let isMicEnabled       = false;
@@ -38,8 +40,6 @@
   let autoCallScheduled  = false;
   let userHungUp         = false;
   let ctrlHideTimer      = null;
-  let captureUsesCombinedAv = false;
-  let iosHeldAudioTrack     = null; // iOS: audio captured at join, published when mic tapped
   // Simple stroke icons for PIP controls (no emoji)
   const PIP_ICONS = {
     close: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>',
@@ -48,6 +48,7 @@
     cam: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m22 8-6 4 6 4V8Z"/><rect width="14" height="12" x="2" y="6" rx="2"/></svg>',
     camOff: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m2 2 20 20"/><path d="M7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16"/><path d="m9.5 7.5 3 2.5 3-2.5"/></svg>',
     flip: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21.5 2v6h-6"/><path d="M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/></svg>',
+    volume: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>',
     end: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7 2 2 0 0 1 1.72 2v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.42 19.42 0 0 1-6-6 19.8 19.8 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 1.72 1.84 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91"/></svg>',
   };
 
@@ -64,13 +65,9 @@
   function clearLkIdentity() { try { sessionStorage.removeItem("justus_lk_id"); } catch {} }
 
   // ── SDK loader ─────────────────────────────────────────────────────────────
-  function loadLiveKitSDK(cb) {
-    if (window.LivekitClient) { cb(); return; }
-    const s = document.createElement("script");
-    s.src = "https://cdn.jsdelivr.net/npm/livekit-client@2.6.0/dist/livekit-client.umd.min.js";
-    s.onload = () => { if (window.LivekitClient) cb(); };
-    s.onerror = () => addEventLog("⚠️ Could not load video SDK", "System");
-    (document.head || document.documentElement).appendChild(s);
+  async function loadLiveKitSDK() {
+    if (window.LivekitClient) return;
+    await loadScript("https://cdn.jsdelivr.net/npm/livekit-client@2.6.0/dist/livekit-client.umd.min.js");
   }
 
   // ── PIP DOM builder ────────────────────────────────────────────────────────
@@ -134,26 +131,35 @@
     const wait = document.createElement("div");
     wait.id = "justus-pip-wait";
     wait.style.cssText = "position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;background:#0d0f1a;z-index:1;pointer-events:none;";
-    wait.innerHTML = `
+    setHtml(wait, `
       <div style="width:10px;height:10px;border-radius:50%;background:#6366f1;"></div>
       <span id="justus-pip-status" style="color:#94a3b8;font-size:11px;font-weight:600;text-align:center;padding:0 12px;">Connecting…</span>
-    `;
+    `);
     pip.appendChild(wait);
 
     // ── controls overlay (tap to reveal) ──────────────────────────────────────
     const ctrl = document.createElement("div");
     ctrl.id = "justus-pip-ctrl";
     ctrl.style.cssText = "position:absolute;inset:0;display:flex;flex-direction:column;justify-content:space-between;padding:6px;z-index:3;opacity:0;pointer-events:none;transition:opacity 0.2s;background:linear-gradient(to bottom,rgba(0,0,0,0.65) 0%,transparent 40%,transparent 55%,rgba(0,0,0,0.85) 100%);";
-    ctrl.innerHTML = `
+    setHtml(ctrl, `
       <button id="justus-btn-close" title="Close" style="align-self:flex-end;width:26px;height:26px;border-radius:13px;background:rgba(0,0,0,0.7);border:1px solid rgba(255,255,255,0.3);color:#fff;cursor:pointer;display:flex;align-items:center;justify-content:center;touch-action:manipulation;padding:0;">${PIP_ICONS.close}</button>
       <div style="display:flex;align-items:center;justify-content:center;gap:6px;padding:4px 8px;background:rgba(8,10,20,0.92);border:1px solid rgba(255,255,255,0.15);border-radius:20px;">
         <button id="justus-btn-mic" title="Mic" style="${PIP_BTN} opacity:0.35;">${PIP_ICONS.micOff}</button>
         <button id="justus-btn-cam" title="Camera" style="${PIP_BTN}">${PIP_ICONS.cam}</button>
         <button id="justus-btn-flip" title="Flip" style="${PIP_BTN}">${PIP_ICONS.flip}</button>
+        <button id="justus-btn-volume" title="Volume" style="${PIP_BTN}">${PIP_ICONS.volume}</button>
         <button id="justus-btn-end" title="End call" style="${PIP_BTN} background:#7f1d1d;border-color:rgba(239,68,68,0.4);">${PIP_ICONS.end}</button>
       </div>
-    `;
+    `);
     pip.appendChild(ctrl);
+
+    // ── volume sheet (opened from the volume button) ──────────────────────────
+    const sheet = document.createElement("div");
+    sheet.id = "justus-pip-volume";
+    sheet.style.cssText = "position:absolute;inset:0;display:none;flex-direction:column;padding:6px 10px 8px;z-index:4;background:rgba(9,10,20,0.95);";
+    setHtml(sheet, `<button id="justus-btn-volume-close" title="Close volume" style="align-self:flex-end;width:26px;height:26px;border-radius:13px;background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.2);color:#fff;cursor:pointer;display:flex;align-items:center;justify-content:center;touch-action:manipulation;padding:0;flex:none;">${PIP_ICONS.close}</button>`);
+    sheet.appendChild(createVolumePanel());
+    pip.appendChild(sheet);
 
     document.body.appendChild(pip);
 
@@ -162,6 +168,7 @@
     pipLocalVideo  = lv;
     pipWaitOverlay = wait;
     pipCtrlOverlay = ctrl;
+    pipVolumeSheet = sheet;
     pipStatusText  = wait.querySelector("#justus-pip-status");
 
     setupPipInteractions(pip, ctrl);
@@ -180,7 +187,7 @@
     }
 
     function onStart(e) {
-      if (e.target.closest("button")) return;
+      if (e.target.closest("button, #justus-pip-volume")) return;
       const pt = getPoint(e);
       dragStartX = pt.clientX;
       dragStartY = pt.clientY;
@@ -243,6 +250,8 @@
     pipBtn("justus-btn-mic",   () => { toggleMic(); });
     pipBtn("justus-btn-cam",   () => { toggleCam(); });
     pipBtn("justus-btn-flip",  () => { flipCamera(); });
+    pipBtn("justus-btn-volume",       () => { unlockCallAudio(); refreshVolumePanels(); pipVolumeSheet.style.display = "flex"; });
+    pipBtn("justus-btn-volume-close", () => { pipVolumeSheet.style.display = "none"; });
   }
 
   function togglePipControls() {
@@ -283,169 +292,11 @@
     const camBtn = pipContainer?.querySelector("#justus-btn-cam");
     if (micBtn) {
       micBtn.style.opacity = isMicEnabled ? "1" : "0.35";
-      micBtn.innerHTML = isMicEnabled ? PIP_ICONS.mic : PIP_ICONS.micOff;
+      setHtml(micBtn, isMicEnabled ? PIP_ICONS.mic : PIP_ICONS.micOff);
     }
     if (camBtn) {
       camBtn.style.opacity = isCamEnabled ? "1" : "0.35";
-      camBtn.innerHTML = isCamEnabled ? PIP_ICONS.cam : PIP_ICONS.camOff;
-    }
-  }
-
-  function notifyNativePrepareCallAudio() {
-    try {
-      if (window.webkit?.messageHandlers?.prepareCallAudio) {
-        window.webkit.messageHandlers.prepareCallAudio.postMessage({});
-      }
-      if (window.AndroidPrepareCallAudio?.prepareCallAudio) {
-        window.AndroidPrepareCallAudio.prepareCallAudio();
-      }
-    } catch {}
-  }
-
-  // iOS: capture mic+camera ONCE at join. Mic toggle only unmutes — never re-acquires.
-  async function startLocalCaptureIOS() {
-    if (!navigator.mediaDevices?.getUserMedia || livekitRoom?.state !== "connected") return;
-    const LK = window.LivekitClient;
-    if (!LK) return;
-
-    try {
-      notifyNativePrepareCallAudio();
-
-      if (lkLocalVideoTrack) {
-        try { await livekitRoom.localParticipant.unpublishTrack(lkLocalVideoTrack); } catch {}
-        lkLocalVideoTrack = null;
-      }
-      if (lkLocalAudioTrack) {
-        try { await livekitRoom.localParticipant.unpublishTrack(lkLocalAudioTrack); } catch {}
-        try { lkLocalAudioTrack.stop(); } catch {}
-        lkLocalAudioTrack = null;
-      }
-      iosHeldAudioTrack = null;
-
-      if (localCameraStream) {
-        localCameraStream.getTracks().forEach((t) => { try { t.stop(); } catch {} });
-        localCameraStream = null;
-      }
-      if (pipLocalVideo) pipLocalVideo.srcObject = null;
-
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: true,
-        video: {
-          facingMode: { ideal: currentFacingMode },
-          width: { ideal: 480 },
-          height: { ideal: 360 },
-          frameRate: { ideal: 24 },
-        },
-      });
-
-      localCameraStream = stream;
-      captureUsesCombinedAv = true;
-
-      const videoTrack = stream.getVideoTracks()[0];
-      const audioTrack = stream.getAudioTracks()[0];
-
-      if (audioTrack) {
-        audioTrack.enabled = false;
-        iosHeldAudioTrack = audioTrack;
-      }
-
-      if (pipLocalVideo && videoTrack && isCamEnabled) {
-        setVideoSrc(pipLocalVideo, new MediaStream([videoTrack]));
-        pipLocalVideo.style.display = "block";
-      }
-
-      if (videoTrack && isCamEnabled) await publishCameraTrack(videoTrack);
-    } catch (err) {
-      console.warn("[JustUS] iOS AV capture:", err);
-      captureUsesCombinedAv = false;
-      iosHeldAudioTrack = null;
-      addEventLog("⚠️ Camera — " + (err.message || err.name), "System");
-    }
-  }
-
-  async function enableMicFromHeldTrack() {
-    if (!livekitRoom || livekitRoom.state !== "connected") return;
-    const LK = window.LivekitClient;
-    if (!LK) return;
-
-    const audioTrack = iosHeldAudioTrack || localCameraStream?.getAudioTracks()[0];
-    if (!audioTrack) {
-      isMicEnabled = false;
-      updatePipCtrlButtons();
-      addEventLog("⚠️ Mic unavailable — rejoin the call", "System");
-      return;
-    }
-
-    notifyNativePrepareCallAudio();
-    audioTrack.enabled = true;
-
-    try {
-      if (!lkLocalAudioTrack) {
-        lkLocalAudioTrack = new LK.LocalAudioTrack(audioTrack, undefined, false);
-        await livekitRoom.localParticipant.publishTrack(lkLocalAudioTrack);
-      } else {
-        lkLocalAudioTrack.mediaStreamTrack.enabled = true;
-      }
-    } catch (err) {
-      console.warn("[JustUS] Mic publish:", err);
-      isMicEnabled = false;
-      audioTrack.enabled = false;
-      updatePipCtrlButtons();
-      return;
-    }
-
-    // Publishing audio can stall the camera preview on iOS — refresh without re-acquiring.
-    restoreLocalVideoPreview();
-    setTimeout(() => restoreLocalVideoPreview(), 200);
-    setTimeout(() => restoreLocalVideoPreview(), 600);
-  }
-
-  async function restartLocalCameraAfterMic() {
-    await new Promise((r) => setTimeout(r, 250));
-    const vt = localCameraStream?.getVideoTracks()[0];
-    if (vt && vt.readyState === "live") {
-      restoreLocalVideoPreview();
-      return;
-    }
-    await startLocalCamera(true);
-  }
-
-  async function startLocalMic() {
-    if (!navigator.mediaDevices?.getUserMedia || livekitRoom?.state !== "connected") return;
-
-    if (IS_IOS && captureUsesCombinedAv) {
-      await enableMicFromHeldTrack();
-      return;
-    }
-
-    if (captureUsesCombinedAv && lkLocalAudioTrack?.mediaStreamTrack) {
-      lkLocalAudioTrack.mediaStreamTrack.enabled = true;
-      return;
-    }
-
-    const LK = window.LivekitClient;
-    if (!LK) return;
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-      const rawTrack = stream.getAudioTracks()[0];
-      if (!rawTrack) return;
-
-      if (lkLocalAudioTrack) {
-        try { await livekitRoom.localParticipant.unpublishTrack(lkLocalAudioTrack); } catch {}
-        try { lkLocalAudioTrack.stop(); } catch {}
-        lkLocalAudioTrack = null;
-      }
-
-      lkLocalAudioTrack = new LK.LocalAudioTrack(rawTrack, undefined, false);
-      await livekitRoom.localParticipant.publishTrack(lkLocalAudioTrack);
-      lkLocalAudioTrack.mediaStreamTrack.enabled = true;
-
-      await restartLocalCameraAfterMic();
-    } catch (err) {
-      console.warn("[JustUS] Mic:", err);
-      isMicEnabled = false;
-      updatePipCtrlButtons();
-      addEventLog("⚠️ Mic unavailable — check permissions", "System");
+      setHtml(camBtn, isCamEnabled ? PIP_ICONS.cam : PIP_ICONS.camOff);
     }
   }
 
@@ -468,32 +319,21 @@
   // ── local camera via getUserMedia (bypasses LiveKit camera management) ─────
   async function startLocalCamera(force = false) {
     if (!navigator.mediaDevices?.getUserMedia) {
-      addEventLog("⚠️ getUserMedia not available", "System");
+      addEventLog("⚠️ Camera is not available here", "System");
       return;
     }
+    const request = ++cameraRequest;
     try {
-      if (!force && localCameraStream) {
-        const tracks = localCameraStream.getVideoTracks();
-        if (tracks.length && tracks[0].readyState === "live") {
-          tracks[0].enabled = isCamEnabled;
-          if (isCamEnabled && pipLocalVideo) {
-            setVideoSrc(pipLocalVideo, new MediaStream([tracks[0]]));
-            pipLocalVideo.style.display = "block";
-          }
-          return;
-        }
+      const current = localCameraStream?.getVideoTracks()[0];
+      if (!force && current?.readyState === "live") {
+        current.enabled = isCamEnabled;
+        restoreLocalVideoPreview();
+        if (cameraRoom !== livekitRoom) await publishCameraTrack(current);
+        return;
       }
 
-      if (localCameraStream) {
-        localCameraStream.getTracks().forEach((t) => { try { t.stop(); } catch {} });
-        localCameraStream = null;
-      }
-      if (lkLocalVideoTrack && livekitRoom?.state === "connected") {
-        try { await livekitRoom.localParticipant.unpublishTrack(lkLocalVideoTrack); } catch {}
-        lkLocalVideoTrack = null;
-      }
-
-      localCameraStream = await navigator.mediaDevices.getUserMedia({
+      await stopLocalCamera();
+      const stream = await navigator.mediaDevices.getUserMedia({
         video: {
           facingMode  : { ideal: currentFacingMode },
           width       : { ideal: 480 },
@@ -502,40 +342,45 @@
         },
         audio: false,
       });
-      captureUsesCombinedAv = false;
-
-      if (pipLocalVideo) {
-        const vt = localCameraStream.getVideoTracks()[0];
-        if (vt) {
-          setVideoSrc(pipLocalVideo, new MediaStream([vt]));
-        }
-        pipLocalVideo.style.display = isCamEnabled ? "block" : "none";
+      // Hung up, switched off or asked again while the camera was starting
+      if (request !== cameraRequest || !isCamEnabled || livekitRoom?.state !== "connected") {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
       }
-
-      // Publish the raw track to LiveKit so the remote sees it
-      if (livekitRoom?.state === "connected") {
-        await publishCameraTrack(localCameraStream.getVideoTracks()[0]);
-      }
+      localCameraStream = stream;
+      restoreLocalVideoPreview();
+      await publishCameraTrack(stream.getVideoTracks()[0]);
     } catch (err) {
       console.warn("[JustUS] Camera:", err);
       addEventLog("⚠️ Camera — " + (err.message || err.name), "System");
     }
   }
 
+  async function stopLocalCamera() {
+    localCameraStream?.getTracks().forEach((t) => { try { t.stop(); } catch {} });
+    localCameraStream = null;
+    if (pipLocalVideo) { pipLocalVideo.srcObject = null; pipLocalVideo.style.display = "none"; }
+    await unpublishCamera();
+  }
+
+  async function unpublishCamera() {
+    const track = lkLocalVideoTrack;
+    lkLocalVideoTrack = null;
+    cameraRoom = null;
+    if (!track || livekitRoom?.state !== "connected") return;
+    try { await livekitRoom.localParticipant.unpublishTrack(track, false); } catch {}
+  }
+
   async function publishCameraTrack(rawTrack) {
     if (!rawTrack || !livekitRoom) return;
     const LK = window.LivekitClient;
     try {
-      // Unpublish any existing camera track first
-      if (lkLocalVideoTrack) {
-        try { await livekitRoom.localParticipant.unpublishTrack(lkLocalVideoTrack); } catch {}
-        lkLocalVideoTrack = null;
-      }
-      lkLocalVideoTrack = new LK.LocalVideoTrack(rawTrack, undefined, false);
-      await livekitRoom.localParticipant.publishTrack(lkLocalVideoTrack, {
-        videoCodec: "vp8",
-        simulcast : false,
-      });
+      await unpublishCamera();
+      const room = livekitRoom;
+      const track = new LK.LocalVideoTrack(rawTrack, undefined, false);
+      await room.localParticipant.publishTrack(track, { videoCodec: "vp8", simulcast: false });
+      lkLocalVideoTrack = track;
+      cameraRoom = room;
     } catch (err) {
       console.warn("[JustUS] publishCamera:", err);
     }
@@ -565,98 +410,89 @@
     if (!activeRoomId || isLkConnecting) return;
     if (livekitRoom?.state === "connected") return;
 
+    const attempt = ++callAttempt;
+    const cancelled = () => attempt !== callAttempt; // hung up (or started again) meanwhile
     isLkConnecting = true;
     userHungUp = false;
     buildPip();
-
     if (pipStatusText) pipStatusText.textContent = "Connecting…";
 
-    loadLiveKitSDK(async () => {
-      try {
-        const LK = window.LivekitClient;
-        const td = await fetchLkToken(activeRoomId, getLkIdentity());
-        if (!td) throw new Error("Could not get video call token");
+    let room = null;
+    try {
+      await loadLiveKitSDK();
+      const LK = window.LivekitClient;
+      const td = await fetchLkToken(activeRoomId, getLkIdentity());
+      if (cancelled()) return;
+      if (!td) throw new Error("Could not get video call token");
 
-        const room = new LK.Room({
-          adaptiveStream : false,
-          dynacast       : false,
-          publishDefaults: { simulcast: false, videoCodec: "vp8" },
-        });
-        livekitRoom = room;
+      room = new LK.Room({
+        adaptiveStream : false,
+        dynacast       : false,
+        publishDefaults: { simulcast: false, videoCodec: "vp8" },
+      });
+      livekitRoom = room;
 
-        // Remote video ── use srcObject, not track.attach() on our element
-        room.on(LK.RoomEvent.TrackSubscribed, (track) => {
-          if (track.kind === LK.Track.Kind.Video && pipRemoteVideo) {
-            setVideoSrc(pipRemoteVideo, new MediaStream([track.mediaStreamTrack]));
-            if (pipWaitOverlay) pipWaitOverlay.style.display = "none";
-          }
-          if (track.kind === LK.Track.Kind.Audio) {
-            if (remoteAudioEl) { try { remoteAudioEl.remove(); } catch {} }
-            remoteAudioEl = track.attach(); // creates an <audio> element
-            remoteAudioEl.volume = 1.0;
-            document.body.appendChild(remoteAudioEl); // MUST be in body, not Shadow DOM
-          }
-        });
-
-        room.on(LK.RoomEvent.TrackUnsubscribed, (track) => {
-          if (track.kind === LK.Track.Kind.Video) {
-            if (pipRemoteVideo) pipRemoteVideo.srcObject = null;
-            if (pipWaitOverlay) pipWaitOverlay.style.display = "flex";
-          }
-          try { track.detach(); } catch {}
-        });
-
-        room.on(LK.RoomEvent.ParticipantDisconnected, () => {
-          if (pipRemoteVideo) pipRemoteVideo.srcObject = null;
-          if (pipWaitOverlay) { pipWaitOverlay.style.display = "flex"; }
-          if (pipStatusText) pipStatusText.textContent = "Friend left call";
-        });
-
-        // iOS: WebKit pauses videos when app backgrounds; resume them
-        room.on(LK.RoomEvent.VideoPlaybackStatusChanged, () => {
-          if (!room.canPlaybackVideo) room.startVideo().catch(() => {});
-        });
-
-        room.on(LK.RoomEvent.Disconnected, onLkDisconnected);
-
-        await room.connect(td.wsUrl, td.token);
-        isVideoCallActive = true;
-        updateVideoPillState();
-
-        // iOS: one combined capture at join; mic is unmuted later without re-acquiring.
-        if (isCamEnabled) {
-          if (IS_IOS) await startLocalCaptureIOS();
-          else await startLocalCamera();
+      // Remote video ── use srcObject, not track.attach() on our element
+      room.on(LK.RoomEvent.TrackSubscribed, (track) => {
+        if (livekitRoom !== room) return;
+        if (track.kind === LK.Track.Kind.Video && pipRemoteVideo) {
+          setVideoSrc(pipRemoteVideo, new MediaStream([track.mediaStreamTrack]));
+          if (pipWaitOverlay) pipWaitOverlay.style.display = "none";
         }
+        if (track.kind === LK.Track.Kind.Audio) playRemoteAudio(track);
+      });
 
-        // Pick up tracks already in room
-        room.remoteParticipants.forEach((p) => {
-          p.videoTrackPublications.forEach((pub) => {
-            if (pub.track && pub.isSubscribed && pipRemoteVideo) {
-              setVideoSrc(pipRemoteVideo, new MediaStream([pub.track.mediaStreamTrack]));
-              if (pipWaitOverlay) pipWaitOverlay.style.display = "none";
-            }
-          });
-        });
+      room.on(LK.RoomEvent.TrackUnsubscribed, (track) => {
+        if (track.kind === LK.Track.Kind.Video && livekitRoom === room) {
+          if (pipRemoteVideo) pipRemoteVideo.srcObject = null;
+          if (pipWaitOverlay) pipWaitOverlay.style.display = "flex";
+        }
+        if (track.kind === LK.Track.Kind.Audio) stopRemoteAudio(track);
+        try { track.detach(); } catch {}
+      });
 
-        if (pipStatusText) pipStatusText.textContent = "Waiting for friend…";
-      } catch (err) {
-        console.error("[JustUS] LiveKit:", err);
-        if (pipStatusText) pipStatusText.textContent = "Error: " + (err.message || "failed");
-      } finally {
-        isLkConnecting = false;
-      }
-    });
+      room.on(LK.RoomEvent.ParticipantDisconnected, () => {
+        if (livekitRoom !== room) return;
+        if (pipRemoteVideo) pipRemoteVideo.srcObject = null;
+        if (pipWaitOverlay) { pipWaitOverlay.style.display = "flex"; }
+        if (pipStatusText) pipStatusText.textContent = "Friend left call";
+      });
+
+      // iOS: WebKit pauses videos when app backgrounds; resume them
+      room.on(LK.RoomEvent.VideoPlaybackStatusChanged, () => {
+        if (!room.canPlaybackVideo) room.startVideo().catch(() => {});
+      });
+
+      room.on(LK.RoomEvent.Disconnected, () => onLkDisconnected(room));
+
+      await room.connect(td.wsUrl, td.token);
+      if (cancelled()) { room.disconnect(true); return; }
+      isVideoCallActive = true;
+      updateVideoPillState();
+      if (pipStatusText) pipStatusText.textContent = "Waiting for friend…";
+
+      syncMic(); // sets the audio session, and restores the mic after a dropped connection
+      if (isCamEnabled) await startLocalCamera();
+    } catch (err) {
+      if (cancelled()) return;
+      console.error("[JustUS] LiveKit:", err);
+      if (livekitRoom === room) livekitRoom = null; // so the next tap tries again
+      if (pipStatusText) pipStatusText.textContent = "Could not connect. Close and tap Video Call to retry.";
+    } finally {
+      if (!cancelled()) isLkConnecting = false;
+    }
   }
 
   // ── disconnect ─────────────────────────────────────────────────────────────
-  function onLkDisconnected() {
+  function onLkDisconnected(room) {
+    if (livekitRoom !== room) return; // an earlier call finishing its shutdown
+    const wasActive = isVideoCallActive;
     livekitRoom = null;
     isVideoCallActive = false;
-    isLkConnecting = false;
-    if (remoteAudioEl) { try { remoteAudioEl.remove(); } catch {} remoteAudioEl = null; }
+    stopRemoteAudio();
+    syncMic();
     updateVideoPillState();
-    if (!userHungUp && activeRoomId) {
+    if (wasActive && activeRoomId) {
       clearTimeout(reconnectTimer);
       reconnectTimer = setTimeout(() => {
         if (!userHungUp && activeRoomId && !livekitRoom) connectLiveKitCall();
@@ -667,53 +503,30 @@
   // ── hang up ────────────────────────────────────────────────────────────────
   function leaveLiveKitCall() {
     userHungUp = true;
+    callAttempt++;
+    isLkConnecting = false;
     autoCallScheduled = false;
     clearTimeout(reconnectTimer);
     clearLkIdentity();
-    captureUsesCombinedAv = false;
-    iosHeldAudioTrack = null;
 
-    // Stop camera hardware (safe to stop on hangup — not toggling)
-    if (localCameraStream) {
-      localCameraStream.getTracks().forEach((t) => { try { t.stop(); } catch {} });
-      localCameraStream = null;
-    }
-    lkLocalVideoTrack = null;
-
-    if (lkLocalAudioTrack) {
-      try { lkLocalAudioTrack.stop(); } catch {}
-      lkLocalAudioTrack = null;
-    }
-    if (remoteAudioEl) { try { remoteAudioEl.remove(); } catch {} remoteAudioEl = null; }
+    const room = livekitRoom;
+    livekitRoom = null;
+    isVideoCallActive = false;
+    isMicEnabled = false;
+    cameraRequest++;
+    stopLocalCamera(); // safe to stop hardware on hang up, unlike toggling
+    stopRemoteAudio();
+    syncMic();
+    try { callAudioCtx?.suspend(); } catch {}
+    if (room) { try { room.disconnect(true); } catch {} }
 
     if (pipRemoteVideo) pipRemoteVideo.srcObject = null;
-    if (pipLocalVideo)  { pipLocalVideo.srcObject = null; pipLocalVideo.style.display = "none"; }
     if (pipWaitOverlay) { pipWaitOverlay.style.display = "flex"; }
     if (pipStatusText)  { pipStatusText.textContent = "Call ended"; }
+    if (pipVolumeSheet) { pipVolumeSheet.style.display = "none"; }
     if (pipContainer)   { pipContainer.style.display = "none"; }
-
-    if (livekitRoom) { try { livekitRoom.disconnect(true); } catch {} livekitRoom = null; }
-
-    isVideoCallActive = false;
-    updateVideoPillState();
-  }
-
-  // ── mic toggle ─────────────────────────────────────────────────────────────
-  async function toggleMic() {
-    if (!livekitRoom || livekitRoom.state !== "connected") return;
-
-    isMicEnabled = !isMicEnabled;
     updatePipCtrlButtons();
-
-    if (isMicEnabled) {
-      await startLocalMic();
-    } else {
-      if (iosHeldAudioTrack) iosHeldAudioTrack.enabled = false;
-      if (lkLocalAudioTrack?.mediaStreamTrack) {
-        lkLocalAudioTrack.mediaStreamTrack.enabled = false;
-      }
-      restoreLocalVideoPreview();
-    }
+    updateVideoPillState();
   }
 
   // ── camera toggle ──────────────────────────────────────────────────────────
@@ -729,28 +542,15 @@
     }
 
     if (pipLocalVideo) pipLocalVideo.style.display = isCamEnabled ? "block" : "none";
+    // The call may have started with the camera off, or iOS may have ended the capture
+    if (isCamEnabled && livekitRoom?.state === "connected") await startLocalCamera();
   }
 
   // ── flip camera ────────────────────────────────────────────────────────────
   async function flipCamera() {
     currentFacingMode = currentFacingMode === "user" ? "environment" : "user";
-    if (IS_IOS) {
-      const micWasOn = isMicEnabled;
-      isMicEnabled = false;
-      await startLocalCaptureIOS();
-      if (micWasOn) {
-        isMicEnabled = true;
-        updatePipCtrlButtons();
-        await enableMicFromHeldTrack();
-      }
-      return;
-    }
-    if (localCameraStream) {
-      localCameraStream.getVideoTracks().forEach((t) => { try { t.stop(); } catch {} });
-      localCameraStream = null;
-    }
-    if (pipLocalVideo) { pipLocalVideo.srcObject = null; pipLocalVideo.style.display = "none"; }
-    await startLocalCamera();
+    if (isCamEnabled) await startLocalCamera(true);
+    else await stopLocalCamera(); // stay off; the new side is used when it is switched on
   }
 
   // ── show / hide PIP ────────────────────────────────────────────────────────
@@ -760,6 +560,7 @@
       toggleDrawer();
       return;
     }
+    unlockCallAudio();
     buildPip();
     const pip = pipContainer;
     if (!pip) return;

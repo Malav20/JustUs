@@ -4,8 +4,7 @@
     if (!activeRoomId || !isHost) return;
     const currentUrl = window.location.href;
     if (isSameVideoUrl(currentUrl, lastRecordedUrl)) return;
-    const isVideoPage = currentUrl.includes("/watch") || currentUrl.includes("/title/") || currentUrl.includes("/video/");
-    if (isVideoPage) {
+    if (isVideoPageUrl(currentUrl)) {
       lastRecordedUrl = currentUrl;
       fetch(`${API_BASE}/api/rooms`, {
         method: "PATCH",
@@ -62,6 +61,8 @@
       if (playing !== isWakeLockRequested) {
         setWakeLock(playing);
       }
+      // Nobody left to sync with: don't stay on the slightly fast or slow catch-up speed
+      if (Date.now() - lastHeartbeatAt > SYNC.HEARTBEAT_INTERVAL_MS * 4) setPlaybackRate(1.0);
     } finally {
       watcherBusy = false;
     }

@@ -7,7 +7,7 @@
 // (the SYNC object). Change both together.
 
 (function () {
-  window.__JUSTUS_OVERLAY_VERSION__ = "android-netflix-v1";
+  window.__JUSTUS_OVERLAY_VERSION__ = "ios-audio-v10";
   if (window.__JUSTUS_PARTY_OVERLAY_LOADED__) {
     if (typeof window.__JUSTUS_ENSURE_MOUNTED__ === "function") {
       window.__JUSTUS_ENSURE_MOUNTED__();
@@ -19,6 +19,57 @@
   let SUPABASE_URL = window.__JUSTUS_CONFIG__?.supabaseUrl || "";
   let SUPABASE_ANON_KEY = window.__JUSTUS_CONFIG__?.supabaseAnonKey || "";
   const API_BASE = window.__JUSTUS_CONFIG__?.appUrl || "https://just-us-web.vercel.app";
+
+  // Keep a generated name: peers identify each other by it, so it must survive page loads.
+  function loadUserName() {
+    const saved = readSetting("justus_username");
+    if (saved) return saved;
+    const generated = "iPad_User_" + Math.floor(Math.random() * 100000);
+    saveSetting("justus_username", generated);
+    return generated;
+  }
+
+  function readSetting(key) {
+    try { return localStorage.getItem(key); } catch { return null; }
+  }
+  function saveSetting(key, value) {
+    try { localStorage.setItem(key, value); } catch {}
+  }
+
+  // YouTube enforces Trusted Types, which rejects plain strings for innerHTML,
+  // script.src and eval. Browsers without Trusted Types take the string as is.
+  const trustedPolicy = (() => {
+    try {
+      return window.trustedTypes?.createPolicy("justus-overlay", {
+        createHTML: (s) => s,
+        createScript: (s) => s,
+        createScriptURL: (s) => s,
+      }) || null;
+    } catch { return null; }
+  })();
+
+  /** Callers must escape any user-supplied text in `html` (see escapeOverlayHtml). */
+  function setHtml(el, html) {
+    el.innerHTML = trustedPolicy ? trustedPolicy.createHTML(html) : html;
+  }
+
+  /** Load a library. YouTube's CSP blocks outside <script> tags but allows fetch + eval. */
+  async function loadScript(url) {
+    try {
+      await new Promise((resolve, reject) => {
+        const script = document.createElement("script");
+        script.onload = resolve;
+        script.onerror = reject;
+        script.src = trustedPolicy ? trustedPolicy.createScriptURL(url) : url;
+        (document.head || document.documentElement).appendChild(script);
+      });
+    } catch {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`HTTP ${res.status} loading ${url}`);
+      const code = await res.text();
+      (0, eval)(trustedPolicy ? trustedPolicy.createScript(code) : code);
+    }
+  }
 
   async function ensureConfigLoaded() {
     if (SUPABASE_URL && SUPABASE_ANON_KEY) return;
@@ -37,7 +88,7 @@
   let supabaseClient = null;
   let activeChannel = null;
   let activeRoomId = null;
-  let currentUserName = localStorage.getItem("justus_username") || "iPad_User_" + Math.floor(Math.random() * 1000);
+  let currentUserName = loadUserName();
   let isHost = false;
   let isSyncActionInProgress = false;
   let isInitialSyncCompleted = false;
@@ -72,32 +123,26 @@
   // Storage of events & chat
   const eventLogs = [];
 
-  // Helper to load Supabase JS SDK dynamically
-  async function loadSupabase(callback) {
-    await ensureConfigLoaded();
-    if (window.supabase && window.supabase.createClient) {
-      if (SUPABASE_URL && SUPABASE_ANON_KEY) {
-        supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
-          auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
-        });
+  // Load the Supabase SDK and create one shared client. The callback always runs,
+  // so the drawer still updates when sync is unavailable.
+  let supabaseLoading = null;
+  function loadSupabase(callback) {
+    supabaseLoading = supabaseLoading || (async () => {
+      await ensureConfigLoaded();
+      if (!window.supabase?.createClient) {
+        await loadScript("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js");
       }
+      if (!SUPABASE_URL || !SUPABASE_ANON_KEY) throw new Error("Supabase is not configured");
+      supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+        auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+      });
+    })();
+    supabaseLoading.then(callback, (err) => {
+      supabaseLoading = null; // allow another try
+      console.warn("[JustUS] Sync service unavailable:", err);
       callback();
-      return;
-    }
-    const script = document.createElement("script");
-    script.src = "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js";
-    script.onload = function () {
-      if (window.supabase && window.supabase.createClient && SUPABASE_URL && SUPABASE_ANON_KEY) {
-        supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
-          auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
-        });
-      }
-      callback();
-    };
-    script.onerror = function () {
-      console.warn("[JustUS] Could not load Supabase SDK from CDN");
-    };
-    (document.head || document.documentElement).appendChild(script);
+      addEventLog("⚠️ Could not reach the sync service. Check your connection, then rejoin.", "System");
+    });
   }
 
   // ── Touch / mobile helpers (iPad WKWebView + YouTube gesture competition) ──

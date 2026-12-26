@@ -21,11 +21,12 @@
       const roomPayload = {
         id: newRoomId,
         host_id: currentUserName,
-        service: window.location.hostname.includes("prime")
+        // The rooms table only accepts netflix, prime and generic
+        service: /primevideo|amazon/.test(window.location.hostname)
           ? "prime"
-          : window.location.hostname.includes("youtube") || window.location.hostname.includes("youtu.be")
-          ? "youtube"
-          : "netflix",
+          : window.location.hostname.includes("netflix")
+          ? "netflix"
+          : "generic",
         video_url: window.location.href,
         title: document.title || "JustUS Watch Party",
         playback_time: 0,
@@ -42,7 +43,6 @@
           .then(({ error }) => {
             if (error) {
               console.warn("[JustUS] Direct room create warning:", error.message);
-              supabaseClient.from("rooms").insert(roomPayload).catch(() => {});
             } else {
               console.log("[JustUS] Room created in Supabase:", newRoomId);
             }
@@ -74,9 +74,9 @@
   function joinParty(codeOrUrl) {
     let cleanCode = codeOrUrl.trim().toUpperCase();
     if (cleanCode.includes("/JOIN/")) {
-      cleanCode = cleanCode.split("/JOIN/")[1].split("?")[0].split("/")[0];
+      cleanCode = cleanCode.split("/JOIN/")[1].split(/[?#/]/)[0];
     } else if (cleanCode.includes("/PARTY/")) {
-      cleanCode = cleanCode.split("/PARTY/")[1].split("?")[0].split("/")[0];
+      cleanCode = cleanCode.split("/PARTY/")[1].split(/[?#/]/)[0];
     } else if (cleanCode.includes("JUSTUS=")) {
       cleanCode = cleanCode.split("JUSTUS=")[1].split("&")[0];
     }
@@ -93,18 +93,57 @@
     });
   }
 
+  // Whether the URL is a page for one title, as opposed to a home or browse page.
+  function isVideoPageUrl(url) {
+    return ["/watch", "/title/", "/video/", "/detail/"].some((part) => url.includes(part));
+  }
+
+  // Tracking parameters differ between viewers, so comparing whole URLs would reload people
+  // who are already in the right place. Mirrors isSameVideo in extension/src/shared/room-utils.ts.
   function isSameVideoUrl(url1, url2) {
     if (!url1 || !url2) return false;
+    const key = (raw) => {
+      const url = new URL(raw, window.location.origin);
+      const youtubeId = url.searchParams.get("v");
+      if (youtubeId) return `v=${youtubeId}`;
+      const primeId = url.pathname.match(/\/detail\/([^/]+)/);
+      if (primeId) return `detail=${primeId[1]}`;
+      return url.pathname.replace(/\/ref=.*$/, "").replace(/\/$/, "");
+    };
     try {
-      const u1 = new URL(url1, window.location.origin);
-      const u2 = new URL(url2, window.location.origin);
-      const v1 = u1.searchParams.get("v");
-      const v2 = u2.searchParams.get("v");
-      if (v1 && v2) return v1 === v2;
-      return u1.pathname === u2.pathname && u1.search === u2.search;
+      return key(url1) === key(url2);
     } catch (e) {
       return url1.split("#")[0] === url2.split("#")[0];
     }
+  }
+
+  // Guests open the host's title if they are not on it yet. Returns true when navigating away.
+  function followHostTo(videoUrl) {
+    if (!videoUrl || isHost) return false;
+    const targetUrl = normalizeStreamingUrl(videoUrl);
+    if (!isVideoPageUrl(targetUrl) || isSameVideoUrl(window.location.href, targetUrl)) return false;
+
+    // Prime can answer one title's address with another's; don't reload forever over that
+    const FOLLOW_KEY = "justus_followed";
+    try {
+      const last = JSON.parse(sessionStorage.getItem(FOLLOW_KEY) || "null");
+      if (last && last.url === targetUrl && Date.now() - last.at < 60000) return false;
+      sessionStorage.setItem(FOLLOW_KEY, JSON.stringify({ url: targetUrl, at: Date.now() }));
+    } catch (e) {}
+
+    const url = new URL(targetUrl);
+    if (url.pathname.includes("/detail/")) url.searchParams.set("autoplay", "1"); // open Prime's player
+    url.hash = "justus=" + activeRoomId;
+    window.location.href = url.toString();
+    return true;
+  }
+
+  function requestPartyState() {
+    activeChannel?.send({
+      type: "broadcast",
+      event: "REQUEST_STATE",
+      payload: { sender: currentUserName, sentAt: Date.now() },
+    });
   }
 
   function normalizeStreamingUrl(rawUrl) {
@@ -119,6 +158,8 @@
       return rawUrl;
     }
   }
+
+  let historyLoadedFor = null; // room whose past messages are already in the feed
 
   function connectRealtimeChannel(roomId, asHost) {
     if (!supabaseClient) return;
@@ -152,15 +193,8 @@
         addEventLog(payload.text, payload.sender, "chat");
       })
       .on("broadcast", { event: "VIDEO_CHANGED" }, ({ payload }) => {
-        if (payload.videoUrl && !isHost) {
-          const currentUrl = window.location.href;
-          const targetUrl = normalizeStreamingUrl(payload.videoUrl);
-          const isVideoPage = targetUrl.includes("/watch") || targetUrl.includes("/title/") || targetUrl.includes("/video/");
-          if (!isSameVideoUrl(currentUrl, targetUrl) && isVideoPage) {
-            addEventLog(`🎬 Host opened: ${payload.title || "Selected Video"}`, payload.sender);
-            const sep = targetUrl.includes("#") ? "&" : "#";
-            window.location.href = targetUrl + sep + "justus=" + activeRoomId;
-          }
+        if (followHostTo(payload.videoUrl)) {
+          addEventLog(`🎬 Host opened: ${payload.title || "Selected Video"}`, payload.sender);
         }
       })
       .on("presence", { event: "sync" }, () => {
@@ -180,14 +214,11 @@
 
           startHeartbeat();
 
-          if (!asHost) {
-            // Request initial state from peers
-            activeChannel.send({
-              type: "broadcast",
-              event: "REQUEST_STATE",
-              payload: { sender: currentUserName, sentAt: Date.now() },
-            });
-          }
+          if (!asHost) requestPartyState();
+
+          // Reconnects land here again; the feed already has the past messages then
+          if (historyLoadedFor === roomId) return;
+          historyLoadedFor = roomId;
 
           // Fetch past chat messages from Supabase directly & API fallback
           if (supabaseClient) {
@@ -240,28 +271,23 @@
     activeChannel.send({ type: "broadcast", event: "CHAT", payload });
     addEventLog(text, currentUserName, "chat");
 
-    if (activeRoomId) {
-      if (supabaseClient) {
-        supabaseClient
-          .from("chat_messages")
-          .insert({
-            room_id: activeRoomId,
-            sender: currentUserName,
-            message: text.trim(),
-            created_at: new Date().toISOString(),
-          })
-          .then(() => {})
-          .catch(() => {});
-      }
+    if (activeRoomId) saveChatMessage(activeRoomId, text.trim());
+  }
 
-      fetch(`${API_BASE}/api/chat`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          roomId: activeRoomId,
-          sender: currentUserName,
-          text,
-        }),
-      }).catch(() => {});
-    }
+  // Save each message once: the API is only a fallback for the direct insert.
+  async function saveChatMessage(roomId, message) {
+    try {
+      const { error } = await supabaseClient.from("chat_messages").insert({
+        room_id: roomId,
+        sender: currentUserName,
+        message,
+        created_at: new Date().toISOString(),
+      });
+      if (!error) return;
+    } catch {}
+    fetch(`${API_BASE}/api/chat`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ roomId, sender: currentUserName, text: message }),
+    }).catch(() => {});
   }

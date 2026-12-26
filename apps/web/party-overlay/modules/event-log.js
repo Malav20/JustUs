@@ -19,13 +19,13 @@
   function feedItemNode(e) {
     const item = document.createElement("div");
     item.className = "feed-item" + (e.type === "chat" ? " chat" : "");
-    item.innerHTML = `
+    setHtml(item, `
         <div class="feed-header">
           <span class="feed-sender">${escapeOverlayHtml(e.sender)}</span>
           <span>${escapeOverlayHtml(e.time)}</span>
         </div>
         <div>${escapeOverlayHtml(e.text)}</div>
-      `;
+      `);
     return item;
   }
 

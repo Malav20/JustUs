@@ -3,17 +3,21 @@
     const hash = window.location.hash;
     if (hash.includes("justus=")) {
       const code = hash.split("justus=")[1].split("&")[0];
+      // Drop the code from the address, or every reload would rejoin a party the user has left
+      try { history.replaceState(history.state, "", location.pathname + location.search); } catch {}
       if (code) {
         joinParty(code);
+        return true;
       }
     }
+    return false;
   }
-  checkUrlHash();
+  const joinedFromHash = checkUrlHash();
 
   function leaveParty(isLocalInitiated = true) {
     setWakeLock(false);
+    setPlaybackRate(1.0); // sync may have left it slightly fast or slow
     leaveLiveKitCall();
-    if (pipContainer) pipContainer.style.display = "none";
     if (heartbeatTimer) clearInterval(heartbeatTimer);
 
     if (isLocalInitiated && isHost && activeRoomId) {

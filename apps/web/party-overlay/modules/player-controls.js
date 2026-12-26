@@ -65,6 +65,17 @@
     });
   }
 
+  // Move the player to a position (null to stay where it is) and leave it playing or paused.
+  function syncPlayerTo(time, playing) {
+    if (IS_PRIME_SITE) {
+      setWakeLock(playing);
+      return primeGoTo(time, playing);
+    }
+    if (!playing) pauseVideo();
+    if (time !== null) seekVideo(time);
+    if (playing && !isVideoPlaying()) playVideo();
+  }
+
   function playVideo() {
     setWakeLock(true);
     // 1. Netflix Player API
@@ -98,14 +109,6 @@
     if (ytpPlayBtn && v && v.paused) {
       try {
         ytpPlayBtn.click();
-      } catch (e) {}
-    }
-
-    // Prime Video Play Button
-    const primePlayBtn = document.querySelector("button.paused, button[aria-label*='Play'], button.atvwebplayersdk-playpause-button");
-    if (primePlayBtn && v && v.paused) {
-      try {
-        primePlayBtn.click();
       } catch (e) {}
     }
 
@@ -148,14 +151,6 @@
     if (ytpPlayBtn && v && !v.paused) {
       try {
         ytpPlayBtn.click();
-      } catch (e) {}
-    }
-
-    // Prime Video Pause Button
-    const primePauseBtn = document.querySelector("button[aria-label*='Pause']");
-    if (primePauseBtn && v && !v.paused) {
-      try {
-        primePauseBtn.click();
       } catch (e) {}
     }
 
@@ -215,6 +210,37 @@
     }
   }
 
+  // Site players keep their own volume, so go through their API when there is one.
+  function getPlayerVolume() {
+    try {
+      const netflixPlayer = getNetflixPlayer();
+      if (typeof netflixPlayer?.getVolume === "function") return netflixPlayer.getVolume();
+      const ytp = getYouTubePlayer();
+      if (typeof ytp?.getVolume === "function") return ytp.isMuted?.() ? 0 : ytp.getVolume() / 100;
+    } catch (e) {}
+    const v = findVideoElement();
+    if (!v) return 1;
+    return v.muted ? 0 : v.volume;
+  }
+
+  function setPlayerVolume(volume) {
+    try {
+      const netflixPlayer = getNetflixPlayer();
+      const ytp = getYouTubePlayer();
+      if (typeof netflixPlayer?.setVolume === "function") {
+        netflixPlayer.setVolume(volume);
+      } else if (typeof ytp?.setVolume === "function") {
+        ytp.setVolume(Math.round(volume * 100));
+        if (volume > 0) ytp.unMute?.();
+      } else {
+        const v = findVideoElement();
+        if (v) v.volume = volume;
+      }
+    } catch (e) {}
+    const v = findVideoElement();
+    if (v && volume > 0 && v.muted) v.muted = false;
+  }
+
   function getCurrentVideoTime() {
     const netflixPlayer = getNetflixPlayer();
     if (netflixPlayer && typeof netflixPlayer.getCurrentTime === "function") {
@@ -230,6 +256,7 @@
   }
 
   function isVideoPlaying() {
+    if (primeSeekWasPlaying !== null) return primeSeekWasPlaying;
     const netflixPlayer = getNetflixPlayer();
     if (netflixPlayer && typeof netflixPlayer.isPlaying === "function") {
       return netflixPlayer.isPlaying();

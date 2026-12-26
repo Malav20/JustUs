@@ -30,7 +30,11 @@
 
   // Auto-rejoin: If the script re-initializes (YouTube full page nav) and we have
   // a saved party in sessionStorage, reconnect to the realtime channel automatically.
-  if (restorePartyState() && activeRoomId) {
+  // (joinedFromHash: this page load has already joined through its #justus= link.)
+  if (!joinedFromHash && restorePartyState() && activeRoomId) {
+    // The host is the reference. Otherwise it sends no heartbeats after a page load,
+    // and jumps to whatever position a viewer reports first.
+    if (isHost) isInitialSyncCompleted = true;
     loadSupabase(() => {
       connectRealtimeChannel(activeRoomId, isHost);
       updatePillState();

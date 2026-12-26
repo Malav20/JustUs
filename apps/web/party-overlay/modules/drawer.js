@@ -5,7 +5,7 @@
   function renderDrawerContent() {
     if (!activeRoomId) {
       // Idle Screen (Host / Join)
-      drawer.innerHTML = `
+      setHtml(drawer, `
         <div class="drawer-header">
           <div class="brand-title">
             <img src="${API_BASE}/logo.png" style="width: 22px; height: 22px; border-radius: 6px; object-fit: cover;" />
@@ -22,7 +22,7 @@
         <div class="drawer-body">
           <div style="display: flex; flex-direction: column; gap: 4px;">
             <label style="font-size: 10px; font-weight: 700; color: #94A3B8;">YOUR NAME</label>
-            <input type="text" id="ju-username-input" class="input-field" value="${currentUserName}" placeholder="Enter your name" />
+            <input type="text" id="ju-username-input" class="input-field" value="${escapeOverlayHtml(currentUserName)}" placeholder="Enter your name" />
           </div>
 
           ${
@@ -42,7 +42,7 @@
           `
           }
         </div>
-      `;
+      `);
 
       shadow.getElementById("ju-close-drawer")?.addEventListener("click", (e) => closeDrawer(e));
       shadow.getElementById("ju-tab-host")?.addEventListener("click", () => {
@@ -58,7 +58,7 @@
       if (nameInput) {
         nameInput.addEventListener("change", (e) => {
           currentUserName = e.target.value.trim() || currentUserName;
-          localStorage.setItem("justus_username", currentUserName);
+          saveSetting("justus_username", currentUserName);
         });
       }
 
@@ -66,7 +66,7 @@
         const u = shadow.getElementById("ju-username-input")?.value.trim();
         if (u) {
           currentUserName = u;
-          localStorage.setItem("justus_username", u);
+          saveSetting("justus_username", u);
         }
         createParty();
       });
@@ -76,7 +76,7 @@
         const u = shadow.getElementById("ju-username-input")?.value.trim();
         if (u) {
           currentUserName = u;
-          localStorage.setItem("justus_username", u);
+          saveSetting("justus_username", u);
         }
         if (codeInput) {
           joinParty(codeInput);
@@ -85,7 +85,7 @@
     } else {
       // Active Party Screen (Event feed, Presence, Chat, Sync, Video Call)
       const inviteUrl = `${API_BASE}/join/${activeRoomId}`;
-      drawer.innerHTML = `
+      setHtml(drawer, `
         <div class="drawer-header">
           <div class="brand-title">
             <img src="${API_BASE}/logo.png" style="width: 20px; height: 20px; border-radius: 6px; object-fit: cover;" />
@@ -102,10 +102,10 @@
           <div class="party-active-card">
             <div style="display: flex; justify-content: space-between; align-items: center; font-size: 11px;">
               <span style="color: #94A3B8;">Room Code:</span>
-              <strong style="color: #fff; letter-spacing: 0.5px;">${activeRoomId}</strong>
+              <strong style="color: #fff; letter-spacing: 0.5px;">${escapeOverlayHtml(activeRoomId)}</strong>
             </div>
             <div class="room-badge">
-              <span style="color: #94A3B8; truncate; max-width: 170px;">${inviteUrl}</span>
+              <span style="color: #94A3B8; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${escapeOverlayHtml(inviteUrl)}</span>
               <button class="copy-btn" id="ju-copy-invite">📋 Copy</button>
             </div>
           </div>
@@ -124,6 +124,10 @@
             <button class="action-btn ${isVideoCallActive ? 'emerald' : 'indigo'}" id="ju-drawer-video-btn" style="padding: 10px; font-size: 12px; margin-top: 4px;">
               ${isVideoCallActive ? "📹 Open Video PIP Window" : "📹 Start / Join Video Call"}
             </button>
+          </div>
+
+          <div class="party-active-card" id="ju-drawer-volume">
+            <span style="font-size: 11px; font-weight: 700; color: #F1F5F9;">Volume</span>
           </div>
 
           <div style="display: flex; justify-content: space-between; align-items: center; font-size: 11px; font-weight: 700; color: #94A3B8; padding: 0 2px;">
@@ -147,7 +151,8 @@
             <button type="submit" class="action-btn indigo" style="width: auto; padding: 0 14px;">➔</button>
           </form>
         </div>
-      `;
+      `);
+      shadow.getElementById("ju-drawer-volume")?.appendChild(createVolumePanel());
 
       shadow.getElementById("ju-minimize-drawer")?.addEventListener("click", (e) => closeDrawer(e));
       shadow.getElementById("ju-leave-party")?.addEventListener("click", leaveParty);
