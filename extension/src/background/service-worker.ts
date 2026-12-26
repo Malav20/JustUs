@@ -1,8 +1,8 @@
 import { CONFIG } from "../shared/constants";
+import { inferServiceFromUrl, randomGuestName } from "../shared/room-utils";
 import { ExtensionMessage, RoomSession } from "../shared/types";
 
-// State cache
-let currentSession: RoomSession = {
+const EMPTY_SESSION: RoomSession = {
   roomId: "",
   userName: "",
   isHost: false,
@@ -11,13 +11,34 @@ let currentSession: RoomSession = {
   createdAt: 0,
 };
 
-// Initialize from chrome storage
-chrome.storage.local.get(["justus_session"], (result) => {
+// State cache
+let currentSession: RoomSession = EMPTY_SESSION;
+
+// Chrome stops this worker when idle and starts it again for the next message, so
+// everything that uses the session has to wait until it is loaded back.
+const sessionLoaded = chrome.storage.local.get(["justus_session"]).then((result) => {
   if (result.justus_session) {
     currentSession = result.justus_session;
     updateBadge();
   }
 });
+
+function saveSession(session: RoomSession) {
+  currentSession = session;
+  chrome.storage.local.set({ justus_session: session });
+  updateBadge();
+}
+
+function endSession(roomIdToDelete?: string) {
+  if (roomIdToDelete) {
+    fetch(`${CONFIG.WEB_API_URL}/api/rooms?id=${encodeURIComponent(roomIdToDelete)}`, {
+      method: "DELETE",
+    }).catch((err) => console.log("[JustUs SW] DB delete note:", err));
+  }
+  currentSession = EMPTY_SESSION;
+  chrome.storage.local.remove(["justus_session"]);
+  updateBadge();
+}
 
 function updateBadge() {
   if (currentSession.status === "connected") {
@@ -31,20 +52,20 @@ function updateBadge() {
   }
 }
 
-function isStreamingTabUrl(url: string): boolean {
-  return (
-    url.includes("netflix.com") ||
-    url.includes("primevideo.com") ||
-    url.includes("amazon.") ||
-    url.includes("youtube.com") ||
-    url.includes("youtu.be")
-  );
+async function getActiveTab(): Promise<chrome.tabs.Tab | undefined> {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  return tab;
+}
+
+function sendToTab(tabId: number, message: object) {
+  // Fails while the page is loading; the content script then picks the session up itself
+  chrome.tabs.sendMessage(tabId, message).catch(() => {});
 }
 
 // Runtime message listener
 chrome.runtime.onMessage.addListener((message: ExtensionMessage, sender, sendResponse) => {
   if (message.type === "GET_STATUS") {
-    sendResponse({ session: currentSession });
+    sessionLoaded.then(() => sendResponse({ session: currentSession, tabId: sender.tab?.id }));
     return true;
   }
 
@@ -72,113 +93,77 @@ chrome.runtime.onMessage.addListener((message: ExtensionMessage, sender, sendRes
   }
 
   if (message.type === "JOIN_ROOM") {
-    currentSession = {
-      ...currentSession,
-      roomId: message.payload.roomId,
-      userName: message.payload.userName || "User",
-      isHost: Boolean(message.payload.isHost),
-      service: message.payload.service || currentSession.service || "generic",
-      videoUrl: message.payload.videoUrl || currentSession.videoUrl,
-      status: "connecting",
-      createdAt: Date.now(),
-    };
-    chrome.storage.local.set({ justus_session: currentSession });
-    updateBadge();
+    sessionLoaded.then(async () => {
+      // Sent by a page that already runs the party, or by the popup for the tab in front
+      const tab = sender.tab ?? (await getActiveTab());
+      const { roomId, userName, isHost, service, videoUrl } = message.payload;
+      const isSameRoom = roomId === currentSession.roomId;
+      saveSession({
+        roomId,
+        userName: userName || "User",
+        isHost: Boolean(isHost),
+        service: service || inferServiceFromUrl(videoUrl || tab?.url || ""),
+        videoUrl: videoUrl || (isSameRoom ? currentSession.videoUrl : undefined),
+        status: "connecting",
+        createdAt: Date.now(),
+        tabId: tab?.id,
+      });
 
-    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-      const tab = tabs[0];
-      if (!tab?.id || !tab.url) return;
-
-      // Guest on a non-streaming tab: popup navigates to the host video; content script boots from #tp=
-      if (!message.payload.isHost && !isStreamingTabUrl(tab.url)) return;
-
-      chrome.tabs.sendMessage(
-        tab.id,
-        {
-          type: "START_PARTY",
-          session: currentSession,
-        },
-        () => {
-          if (chrome.runtime.lastError) {
-            // Content script will bootstrap from hash or storage after navigation
-          }
-        }
-      );
+      // A guest's tab is about to open the host's video, and starts the party from there
+      if (!sender.tab && isHost && tab?.id) {
+        sendToTab(tab.id, { type: "START_PARTY", session: currentSession });
+      }
+      sendResponse({ success: true, session: currentSession });
     });
-
-    sendResponse({ success: true, session: currentSession });
     return true;
   }
 
   if (message.type === "LEAVE_ROOM") {
-    const roomIdToDelete = message.payload?.roomId || currentSession.roomId;
-    const isHostLeaving = message.payload?.isHost ?? currentSession.isHost;
+    sessionLoaded.then(async () => {
+      const { roomId, tabId } = currentSession;
+      endSession(currentSession.isHost && roomId ? roomId : undefined);
 
-    // If host is leaving, clean up all room data from DB
-    if (isHostLeaving && roomIdToDelete) {
-      fetch(`${CONFIG.WEB_API_URL}/api/rooms?id=${encodeURIComponent(roomIdToDelete)}`, {
-        method: "DELETE",
-      }).catch((err) => console.log("[JustUs SW] DB delete note:", err));
-    }
-
-    currentSession = {
-      roomId: "",
-      userName: "",
-      isHost: false,
-      service: "generic",
-      status: "idle",
-      createdAt: 0,
-    };
-    chrome.storage.local.remove(["justus_session"]);
-    updateBadge();
-
-    // Broadcast to active tab safely
-    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-      if (tabs[0]?.id) {
-        chrome.tabs.sendMessage(tabs[0].id, { type: "STOP_PARTY" }, () => {
-          if (chrome.runtime.lastError) {}
-        });
-      }
+      const partyTabId = tabId ?? (await getActiveTab())?.id;
+      if (partyTabId) sendToTab(partyTabId, { type: "STOP_PARTY" });
+      sendResponse({ success: true });
     });
-
-    sendResponse({ success: true });
     return true;
   }
 
   if (message.type === "SET_STATUS") {
-    currentSession = { ...currentSession, ...message.payload };
-    chrome.storage.local.set({ justus_session: currentSession });
-    updateBadge();
-    sendResponse({ success: true, session: currentSession });
+    sessionLoaded.then(() => {
+      // A page that is shutting down reports in after the party has ended
+      if (currentSession.roomId) saveSession({ ...currentSession, ...message.payload });
+      sendResponse({ success: true, session: currentSession });
+    });
     return true;
   }
 });
 
 // Auto-detect join navigation
-chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
-  if (changeInfo.status === "complete" && tab.url) {
-    if (tab.url.includes("#tp=")) {
-      try {
-        const hash = new URL(tab.url).hash;
-        const params = new URLSearchParams(hash.replace(/^#/, ""));
-        const partyId = params.get("tp");
-        const user = params.get("user") || "Viewer";
-        if (partyId) {
-          currentSession = {
-            roomId: partyId,
-            userName: user,
-            isHost: false,
-            service: tab.url.includes("netflix.com") ? "netflix" : "prime",
-            videoUrl: tab.url,
-            status: "connecting",
-            createdAt: Date.now(),
-          };
-          chrome.storage.local.set({ justus_session: currentSession });
-          updateBadge();
-        }
-      } catch (e) {}
-    }
-  }
+chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
+  if (changeInfo.status !== "complete" || !tab.url?.includes("#tp=")) return;
+  await sessionLoaded;
+  const params = new URLSearchParams(new URL(tab.url).hash.replace(/^#/, ""));
+  const roomId = params.get("tp");
+  if (!roomId) return;
+  saveSession({
+    roomId,
+    userName: params.get("user") || randomGuestName(),
+    isHost: false,
+    service: inferServiceFromUrl(tab.url),
+    videoUrl: tab.url,
+    status: "connecting",
+    createdAt: Date.now(),
+    tabId,
+  });
+});
+
+// Closing the party's tab ends it, and the host's room with it
+chrome.tabs.onRemoved.addListener(async (tabId) => {
+  await sessionLoaded;
+  if (!currentSession.roomId || currentSession.tabId !== tabId) return;
+  endSession(currentSession.isHost ? currentSession.roomId : undefined);
 });
 
 console.log("[JustUs Service Worker] Loaded and ready.");

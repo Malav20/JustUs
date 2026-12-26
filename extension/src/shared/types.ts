@@ -25,6 +25,8 @@ export interface RoomSession {
   videoUrl?: string;
   status: "idle" | "connecting" | "connected" | "disconnected";
   createdAt: number;
+  /** The browser tab the party runs in */
+  tabId?: number;
 }
 
 export type ExtensionMessage =

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "JustUS - Watch Party + Video Call",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "JustUS synchronized watch party with 1-on-1 WebRTC video calling for Netflix and Amazon Prime Video.",
   "permissions": [
     "storage",

@@ -1,6 +1,7 @@
 import { CONFIG } from "../shared/constants";
 import {
   buildPartyNavigateUrl,
+  randomGuestName,
   fetchRoomById,
   inferServiceFromUrl,
   isStreamingUrl,
@@ -143,7 +144,7 @@ async function navigateTabToParty(videoUrl: string, roomId: string, userName: st
   activeTabUrl = targetUrl;
 }
 
-async function joinPartyWithCode(rawCode: string, userName = "Viewer", joinButton?: HTMLButtonElement) {
+async function joinPartyWithCode(rawCode: string, userName: string, joinButton?: HTMLButtonElement) {
   const code = parseRoomCode(rawCode);
   if (!code) return;
 
@@ -203,7 +204,7 @@ async function openHostVideoForSession() {
       videoUrl = room?.video_url || "";
     }
 
-    await navigateTabToParty(videoUrl, currentSession.roomId, currentSession.userName || "Viewer");
+    await navigateTabToParty(videoUrl, currentSession.roomId, currentSession.userName || randomGuestName());
 
     currentSession = { ...currentSession, videoUrl };
     chrome.runtime.sendMessage({
@@ -277,13 +278,13 @@ btnStartParty?.addEventListener("click", async () => {
 
 // Quick Join (streaming tab view)
 btnQuickJoin?.addEventListener("click", () => {
-  joinPartyWithCode(joinCodeInput.value, "Viewer", btnQuickJoin);
+  joinPartyWithCode(joinCodeInput.value, randomGuestName(), btnQuickJoin);
 });
 
 // Quick Join (inactive tab view)
 btnInactiveJoin?.addEventListener("click", () => {
   const code = inactiveJoinCodeInput?.value || joinCodeInput?.value || "";
-  joinPartyWithCode(code, "Viewer", btnInactiveJoin);
+  joinPartyWithCode(code, randomGuestName(), btnInactiveJoin);
 });
 
 btnOpenPartyVideo?.addEventListener("click", () => {

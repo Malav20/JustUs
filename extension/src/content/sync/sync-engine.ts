@@ -11,6 +11,7 @@ import {
   playTargetTime,
   shouldSeek,
 } from "../../shared/sync-core";
+import { buildPartyNavigateUrl, isSameVideo, isVideoPageUrl } from "../../shared/room-utils";
 import { setScreenWakeLock } from "./sync-wakelock";
 
 function getSupabaseClient() {
@@ -35,8 +36,13 @@ export class SyncEngine {
 
   // Handshake & Feedback loop prevention locks
   private isSyncActionInProgress = false;
+  private syncLockId = 0;
   private isInitialSyncCompleted = false;
   private lastUserActionTime = 0;
+  private lastHeartbeatAt = 0;
+  private savedVideoUrl = ""; // last page URL written to the room by the host
+  private rateNudged = false; // playing slightly fast or slow to catch up
+  private stopped = false;
   private heartbeatTimer: any = null;
   private stateRequestRetryTimer: any = null;
   private presenceLeaveTimers: Map<string, ReturnType<typeof setTimeout>> = new Map();
@@ -109,31 +115,18 @@ export class SyncEngine {
 
       if (roomData && !this.isHost) {
         console.log("[JustUs SyncEngine] Fetched room state from DB:", roomData);
-        if (roomData.video_url) {
-          const currentUrl = window.location.href.split("#")[0];
-          const targetUrl = roomData.video_url.split("#")[0];
-          const isVideoPage = targetUrl.includes("/watch") || targetUrl.includes("/title/") || targetUrl.includes("/video/");
-          if (currentUrl !== targetUrl && isVideoPage) {
-            console.log(`[JustUs SyncEngine] Room DB video is ${roomData.video_url} -> Redirecting`);
-            const sep = targetUrl.includes("#") ? "&" : "#";
-            window.location.href = `${targetUrl}${sep}tp=${encodeURIComponent(this.roomId)}&user=${encodeURIComponent(this.userName)}`;
-            return;
-          }
+        if (this.followHostTo(roomData.video_url)) return;
+        if (this.isPlayerReady()) {
+          await this.withSyncLock(() =>
+            this.movePlayer(roomData.playback_time > 1.0 ? roomData.playback_time : null, !!roomData.is_playing)
+          );
         }
-        await this.withSyncLock(async () => {
-          if (roomData.playback_time > 1.0) {
-            await this.adapter.seek(roomData.playback_time);
-          }
-          if (roomData.is_playing) {
-            await this.adapter.play();
-          } else {
-            await this.adapter.pause();
-          }
-        });
       }
     } catch (err) {
       console.warn("[JustUs SyncEngine] DB state fallback check:", err);
     }
+
+    if (this.stopped) return; // left while the room was loading
 
     // 2. Remove all existing channels from Supabase client registry to prevent callback collision
     try {
@@ -278,8 +271,42 @@ export class SyncEngine {
       .then(() => {}, () => {});
   }
 
+  /** Guests open the host's title if they are not on it yet. Returns true when navigating away. */
+  private followHostTo(videoUrl: string | undefined): boolean {
+    if (!videoUrl || this.isHost || !isVideoPageUrl(videoUrl)) return false;
+    if (isSameVideo(window.location.href, videoUrl)) return false;
+    if (this.justFollowed(videoUrl)) return false;
+    console.log(`[JustUs SyncEngine] Host is on ${videoUrl} -> Redirecting`);
+    window.location.href = buildPartyNavigateUrl(videoUrl, this.roomId, this.userName);
+    return true;
+  }
+
+  /** Prime can answer one title's address with another's; don't reload forever over that. */
+  private justFollowed(videoUrl: string): boolean {
+    const KEY = "justus_followed";
+    try {
+      const last = JSON.parse(sessionStorage.getItem(KEY) || "null");
+      if (last?.url === videoUrl && Date.now() - last.at < 60_000) return true;
+      sessionStorage.setItem(KEY, JSON.stringify({ url: videoUrl, at: Date.now() }));
+    } catch {}
+    return false;
+  }
+
+  private isPlayerReady(): boolean {
+    return this.adapter.isReady?.() ?? true;
+  }
+
+  /** Moves the player to a position (null to stay where it is) and leaves it playing or paused. */
+  private async movePlayer(time: number | null, playing: boolean): Promise<void> {
+    if (this.adapter.moveTo) return this.adapter.moveTo(time, playing);
+    if (!playing) await this.adapter.pause();
+    if (time !== null) await this.adapter.seek(time);
+    if (playing) await this.adapter.play();
+  }
+
   private requestLiveStateFromPeers() {
     if (!this.channel || this.isInitialSyncCompleted) return;
+    if (this.stateRequestRetryTimer) clearTimeout(this.stateRequestRetryTimer);
 
     console.log("[JustUs SyncEngine] Requesting live room state from peers...");
     this.channel.send({
@@ -302,7 +329,9 @@ export class SyncEngine {
   }
 
   private handleRequestState(payload: { sender: string; sentAt: number }) {
-    if (!this.channel || payload.sender === this.userName) return;
+    // A peer that has not synced yet would answer with the wrong position
+    if (!this.channel || !this.isInitialSyncCompleted) return;
+    if (!this.isHost && !this.isPlayerReady()) return;
 
     console.log(`[JustUs SyncEngine] Sending current playback state to new peer ${payload.sender}`);
     this.channel.send({
@@ -321,43 +350,32 @@ export class SyncEngine {
 
   private handleStateResponse(payload: SyncPayload) {
     if (this.isInitialSyncCompleted) return;
-    if (payload.sender === this.userName) return;
     console.log(`[JustUs SyncEngine] Initial state handshake received from ${payload.sender}:`, payload);
     
+    if (this.followHostTo(payload.videoUrl)) return;
+    if (!this.isPlayerReady()) return; // syncs once the guest opens the movie
+
     this.isInitialSyncCompleted = true;
     if (this.stateRequestRetryTimer) clearTimeout(this.stateRequestRetryTimer);
 
-    if (payload.videoUrl && !this.isHost) {
-      const currentUrl = window.location.href.split("#")[0];
-      const targetUrl = payload.videoUrl.split("#")[0];
-      const isVideoPage = targetUrl.includes("/watch") || targetUrl.includes("/title/") || targetUrl.includes("/video/");
-      if (currentUrl !== targetUrl && isVideoPage) {
-        console.log(`[JustUs SyncEngine] Handshake video target is ${payload.videoUrl} -> Redirecting`);
-        const sep = targetUrl.includes("#") ? "&" : "#";
-        window.location.href = `${targetUrl}${sep}tp=${encodeURIComponent(this.roomId)}&user=${encodeURIComponent(this.userName)}`;
-        return;
-      }
-    }
-
-    this.withSyncLock(async () => {
+    this.withSyncLock(() => {
       const latency = (Date.now() - payload.sentAt) / 1000;
       const targetTime = payload.time + (payload.isPlaying && latency > 0 && latency < 2 ? latency : 0);
-
-      if (targetTime > 1.0) {
-        await this.adapter.seek(targetTime);
-      }
-      if (payload.isPlaying) {
-        await this.adapter.play();
-      } else {
-        await this.adapter.pause();
-      }
+      return this.movePlayer(targetTime > 1.0 ? targetTime : null, !!payload.isPlaying);
     });
   }
 
   private handleLocalEvent(event: PlayerEventType, time: number) {
+    // A guest who opens the movie late joins at the party's position, rather than
+    // pulling everyone to wherever the site resumes for them
+    if (event === "loadstart") {
+      if (!this.isHost) this.isInitialSyncCompleted = false;
+      return;
+    }
+
     // Prevent sending outbound events until initial sync with the room is complete
     if (!this.isInitialSyncCompleted) {
-      console.log(`[JustUs] Ignored local event "${event}" before initial sync completed.`);
+      if (event === "play" && !this.isSyncActionInProgress) this.requestLiveStateFromPeers();
       return;
     }
 
@@ -405,11 +423,15 @@ export class SyncEngine {
 
   private persistRoomState(playbackTime: number, isPlaying: boolean) {
     if (!this.isHost) return;
+    // Guests open this URL when they join, so it must follow the host
+    const url = window.location.href.split("#")[0];
+    this.savedVideoUrl = url;
     this.supabase
       .from("rooms")
       .update({
         playback_time: playbackTime,
         is_playing: isPlaying,
+        ...(isVideoPageUrl(url) ? { video_url: url } : {}),
         updated_at: new Date().toISOString(),
       })
       .eq("id", this.roomId)
@@ -418,40 +440,35 @@ export class SyncEngine {
   }
 
   private handleRemotePlay(payload: SyncPayload) {
-    if (payload.sender === this.userName) return;
     const senderName = payload.sender || "Friend";
     console.log(`[JustUs] Remote PLAY received from ${senderName} at ${payload.time.toFixed(2)}s`);
     this.isInitialSyncCompleted = true;
     this.lastUserActionTime = Date.now();
     this.applyScreenWakeLock(true);
     if (this.onPlaybackAction) this.onPlaybackAction("play", payload.time, senderName);
-    this.withSyncLock(async () => {
+    if (!this.isPlayerReady()) return;
+    this.withSyncLock(() => {
       const targetTime = playTargetTime(payload.time, payload.sentAt, Date.now());
-      if (shouldSeek(this.adapter.getCurrentTime(), targetTime)) {
-        await this.adapter.seek(targetTime);
-      }
-      await this.adapter.play();
+      const isOff = shouldSeek(this.adapter.getCurrentTime(), targetTime);
+      return this.movePlayer(isOff ? targetTime : null, true);
     });
   }
 
   private handleRemotePause(payload: SyncPayload) {
-    if (payload.sender === this.userName) return;
     const senderName = payload.sender || "Friend";
     console.log(`[JustUs] Remote PAUSE received from ${senderName} at ${payload.time.toFixed(2)}s`);
     this.isInitialSyncCompleted = true;
     this.lastUserActionTime = Date.now();
     this.applyScreenWakeLock(false);
     if (this.onPlaybackAction) this.onPlaybackAction("pause", payload.time, senderName);
-    this.withSyncLock(async () => {
-      await this.adapter.pause();
-      if (payload.time > 1.0 && Math.abs(this.adapter.getCurrentTime() - payload.time) > 0.25) {
-        await this.adapter.seek(payload.time);
-      }
+    if (!this.isPlayerReady()) return;
+    this.withSyncLock(() => {
+      const isOff = payload.time > 1.0 && Math.abs(this.adapter.getCurrentTime() - payload.time) > 0.25;
+      return this.movePlayer(isOff ? payload.time : null, false);
     });
   }
 
   private handleRemoteSeek(payload: SyncPayload) {
-    if (payload.sender === this.userName) return;
     if (!payload || payload.time <= 1.0) return;
     const current = this.adapter.getCurrentTime();
     if (Math.abs(current - payload.time) < 0.35) return;
@@ -461,13 +478,16 @@ export class SyncEngine {
     this.isInitialSyncCompleted = true;
     this.lastUserActionTime = Date.now();
     if (this.onPlaybackAction) this.onPlaybackAction("seek", payload.time, senderName);
+    if (!this.isPlayerReady()) return;
     this.withSyncLock(async () => {
       await this.adapter.seek(payload.time);
     });
   }
 
+  // Handlers do not filter on sender name: the channel never echoes our own events
+  // (self: false), and two people may have picked the same name.
   private handleRemoteHeartbeat(payload: SyncPayload) {
-    if (payload.sender === this.userName) return;
+    this.lastHeartbeatAt = Date.now();
     if (this.isSyncActionInProgress) return;
 
     // Grace window: If an explicit play/pause/seek occurred in the last 3.5s,
@@ -476,17 +496,8 @@ export class SyncEngine {
       return;
     }
 
-    if (payload.videoUrl && !this.isHost) {
-      const currentUrl = window.location.href.split("#")[0];
-      const targetUrl = payload.videoUrl.split("#")[0];
-      const isVideoPage = targetUrl.includes("/watch") || targetUrl.includes("/title/") || targetUrl.includes("/video/");
-      if (currentUrl !== targetUrl && isVideoPage) {
-        console.log(`[JustUs SyncEngine] Heartbeat indicates host is on ${payload.videoUrl} -> Redirecting`);
-        const sep = targetUrl.includes("#") ? "&" : "#";
-        window.location.href = `${targetUrl}${sep}tp=${encodeURIComponent(this.roomId)}&user=${encodeURIComponent(this.userName)}`;
-        return;
-      }
-    }
+    if (this.followHostTo(payload.videoUrl)) return;
+    if (!this.isPlayerReady()) return;
 
     const now = Date.now();
     const latency = clampLatencySeconds(payload.sentAt, now, SYNC.HEARTBEAT_MAX_LATENCY_S);
@@ -501,16 +512,9 @@ export class SyncEngine {
     if (!this.isInitialSyncCompleted) {
       this.isInitialSyncCompleted = true;
       console.log(`[JustUS] Initial room state established: ${expectedTime.toFixed(2)}s (isPlaying: ${payload.isPlaying})`);
-      this.withSyncLock(async () => {
-        if (expectedTime > SYNC.MIN_MEANINGFUL_TIME_S) {
-          await this.adapter.seek(expectedTime);
-        }
-        if (payload.isPlaying) {
-          await this.adapter.play();
-        } else {
-          await this.adapter.pause();
-        }
-      });
+      this.withSyncLock(() =>
+        this.movePlayer(expectedTime > SYNC.MIN_MEANINGFUL_TIME_S ? expectedTime : null, !!payload.isPlaying)
+      );
       return;
     }
 
@@ -531,18 +535,31 @@ export class SyncEngine {
       const rate = correction.playbackRate;
       this.withSyncLock(async () => {
         await this.adapter.seek(target);
-        if (rate !== undefined) this.adapter.setPlaybackRate(rate);
+        if (rate !== undefined) this.setRate(rate);
       });
     } else if (correction.playbackRate !== undefined) {
-      this.adapter.setPlaybackRate(correction.playbackRate);
+      this.setRate(correction.playbackRate);
     }
+  }
+
+  private setRate(rate: number) {
+    this.adapter.setPlaybackRate(rate);
+    this.rateNudged = rate !== 1.0;
   }
 
   private startHeartbeatLoop() {
     if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
 
     this.heartbeatTimer = setInterval(() => {
+      // Nobody left to sync with: don't stay on the catch-up speed
+      if (this.rateNudged && Date.now() - this.lastHeartbeatAt > SYNC.HEARTBEAT_INTERVAL_MS * 4) this.setRate(1.0);
+      if (this.isHost && window.location.href.split("#")[0] !== this.savedVideoUrl) {
+        this.persistRoomState(this.adapter.getCurrentTime(), this.adapter.isPlaying());
+      }
+
       if (!this.channel || this.isSyncActionInProgress || !this.isInitialSyncCompleted) return;
+      // With no movie open, "paused at 0" would pause everyone else
+      if (this.adapter.getCurrentTime() < SYNC.MIN_MEANINGFUL_TIME_S && !this.adapter.isPlaying()) return;
 
       this.channel.send({
         type: "broadcast",
@@ -578,52 +595,47 @@ export class SyncEngine {
       this.onChatReceived(message);
     }
 
-    // Persist chat message directly to Supabase table & API fallback
-    this.supabase
-      .from("chat_messages")
-      .insert({
+    this.saveChatMessage(text.trim());
+  }
+
+  /** Saves each message once: the API is only a fallback for the direct insert. */
+  private async saveChatMessage(message: string) {
+    try {
+      const { error } = await this.supabase.from("chat_messages").insert({
         room_id: this.roomId,
         sender: this.userName,
-        message: text.trim(),
+        message,
         created_at: new Date().toISOString(),
-      })
-      .then(() => {}, () => {});
-
+      });
+      if (!error) return;
+    } catch {}
     fetch(`${CONFIG.WEB_API_URL}/api/chat`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        roomId: this.roomId,
-        sender: this.userName,
-        text: text.trim(),
-      }),
+      body: JSON.stringify({ roomId: this.roomId, sender: this.userName, text: message }),
     }).catch(() => {});
   }
 
   private handleVideoChanged(payload: { videoUrl?: string; title?: string; sender?: string }) {
-    if (!payload?.videoUrl || this.isHost) return;
-    const currentUrl = window.location.href.split("#")[0];
-    const targetUrl = payload.videoUrl.split("#")[0];
-    const isVideoPage = targetUrl.includes("/watch") || targetUrl.includes("/title/") || targetUrl.includes("/video/");
-    if (currentUrl !== targetUrl && isVideoPage) {
-      console.log(`[JustUs SyncEngine] Host opened video: ${payload.videoUrl} -> Redirecting participant`);
-      const sep = targetUrl.includes("#") ? "&" : "#";
-      window.location.href = `${targetUrl}${sep}tp=${encodeURIComponent(this.roomId)}&user=${encodeURIComponent(this.userName)}`;
-    }
+    this.followHostTo(payload?.videoUrl);
   }
 
   private async withSyncLock(action: () => Promise<void>) {
     this.isSyncActionInProgress = true;
+    const lockId = ++this.syncLockId;
     try {
       await action();
     } finally {
       setTimeout(() => {
-        this.isSyncActionInProgress = false;
+        // A newer action holds the lock until it is done too
+        if (lockId === this.syncLockId) this.isSyncActionInProgress = false;
       }, SYNC.SYNC_ACTION_COOLDOWN_MS);
     }
   }
 
   public stop() {
+    this.stopped = true;
+    if (this.rateNudged) this.setRate(1.0);
     this.applyScreenWakeLock(false);
     if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
     if (this.stateRequestRetryTimer) clearTimeout(this.stateRequestRetryTimer);

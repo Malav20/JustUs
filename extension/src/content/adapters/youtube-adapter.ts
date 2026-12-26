@@ -1,47 +1,18 @@
 import { IPlayerAdapter, PlayerEventType } from "./base-adapter";
+import { VideoTracker } from "./video-tracker";
 
 export class YouTubeAdapter implements IPlayerAdapter {
-  private videoEl: HTMLVideoElement | null = null;
   private listeners: Array<(event: PlayerEventType, time: number) => void> = [];
-  private isDestroyed = false;
+  private tracker = new VideoTracker("#movie_player video", (event, time) =>
+    this.listeners.forEach((cb) => cb(event, time))
+  );
 
   async init(): Promise<boolean> {
-    return new Promise((resolve) => {
-      const checkVideo = () => {
-        const video = (document.querySelector(".html5-main-video") ||
-          document.querySelector("video")) as HTMLVideoElement;
-        if (video) {
-          this.videoEl = video;
-          this.attachEventListeners();
-          resolve(true);
-          return;
-        }
-
-        if (this.isDestroyed) {
-          resolve(false);
-          return;
-        }
-
-        setTimeout(checkVideo, 500);
-      };
-
-      checkVideo();
-    });
+    return this.tracker.start();
   }
 
-  private attachEventListeners() {
-    if (!this.videoEl) return;
-
-    this.videoEl.addEventListener("play", () => this.emit("play"));
-    this.videoEl.addEventListener("pause", () => this.emit("pause"));
-    this.videoEl.addEventListener("seeked", () => this.emit("seeked"));
-    this.videoEl.addEventListener("timeupdate", () => this.emit("timeupdate"));
-  }
-
-  private emit(event: PlayerEventType) {
-    if (!this.videoEl) return;
-    const time = this.videoEl.currentTime;
-    this.listeners.forEach((cb) => cb(event, time));
+  private get videoEl(): HTMLVideoElement | null {
+    return this.tracker.video;
   }
 
   private getMoviePlayer(): any {
@@ -148,6 +119,17 @@ export class YouTubeAdapter implements IPlayerAdapter {
     this.listeners.push(cb);
   }
 
+  getVolume(): number {
+    if (!this.videoEl) return 1;
+    return this.videoEl.muted ? 0 : this.videoEl.volume;
+  }
+
+  setVolume(volume: number): void {
+    if (!this.videoEl) return;
+    this.videoEl.volume = volume;
+    if (volume > 0) this.videoEl.muted = false;
+  }
+
   setPlaybackRate(rate: number): void {
     const moviePlayer = this.getMoviePlayer();
     if (moviePlayer && typeof moviePlayer.setPlaybackRate === "function") {
@@ -163,7 +145,7 @@ export class YouTubeAdapter implements IPlayerAdapter {
   }
 
   destroy(): void {
-    this.isDestroyed = true;
+    this.tracker.stop();
     this.listeners = [];
   }
 }

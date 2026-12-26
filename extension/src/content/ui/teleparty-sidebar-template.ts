@@ -67,6 +67,14 @@ export function buildTelepartySidebarHtml(userName: string, avatarColor: string)
     <div class="tp-audio-panel hidden" id="tp-audio-panel">
       <div class="tp-slider-row">
         <span class="tp-slider-label">
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="20" height="15" x="2" y="4" rx="2"/><path d="m10 8 5 3.5-5 3.5V8Z"/></svg>
+          Video Vol
+        </span>
+        <input type="range" class="tp-slider-input" id="slider-video-volume" min="0" max="100" value="100" />
+        <span class="tp-slider-val" id="val-video-volume">100%</span>
+      </div>
+      <div class="tp-slider-row">
+        <span class="tp-slider-label">
           <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
           Friend Vol
         </span>

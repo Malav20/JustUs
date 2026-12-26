@@ -5,6 +5,7 @@ import { YouTubeAdapter } from "./adapters/youtube-adapter";
 import { GenericAdapter } from "./adapters/generic-adapter";
 import { SyncEngine } from "./sync/sync-engine";
 import { TelepartySidebarUI } from "./ui/teleparty-sidebar";
+import { randomGuestName } from "../shared/room-utils";
 import { RoomSession } from "../shared/types";
 
 let currentAdapter: IPlayerAdapter | null = null;
@@ -42,11 +43,11 @@ export function startPartySession(session: RoomSession) {
     console.log("[JustUs / Teleparty] Session already running for room:", session.roomId);
     return;
   }
-  activeRoomId = session.roomId;
   console.log("[JustUs / Teleparty] Starting party session:", session);
 
   // 1. Clean previous session if any
   stopPartySession();
+  activeRoomId = session.roomId;
 
   // 2. Mount Teleparty sidebar IMMEDIATELY (0ms delay)
   const sidebarUI = new TelepartySidebarUI({
@@ -60,6 +61,8 @@ export function startPartySession(session: RoomSession) {
       chrome.runtime.sendMessage({ type: "LEAVE_ROOM" });
       stopPartySession();
     },
+    getVideoVolume: () => currentAdapter?.getVolume() ?? 1,
+    onVideoVolumeChange: (volume) => currentAdapter?.setVolume(volume),
   });
   currentSidebarUI = sidebarUI;
   sidebarUI.mount(session.roomId, session.userName || "Host", session.isHost);
@@ -158,7 +161,7 @@ async function checkInitialSession() {
     console.log("[JustUs / Teleparty] Auto-launching from party parameter:", partyId);
     const session: RoomSession = {
       roomId: partyId,
-      userName: userName || "Viewer_" + Math.floor(Math.random() * 1000),
+      userName: userName || randomGuestName(),
       isHost: false,
       service: detectService(),
       status: "connecting",
@@ -172,11 +175,12 @@ async function checkInitialSession() {
     return;
   }
 
-  // Check Chrome Storage
-  chrome.storage.local.get(["justus_session"], (res) => {
-    if (res.justus_session?.roomId && res.justus_session?.status !== "idle") {
-      startPartySession(res.justus_session);
-    }
+  // Continue the party after a page load, but only in the tab it belongs to: a second
+  // tab would join as the same person and drop the first one from the call
+  chrome.runtime.sendMessage({ type: "GET_STATUS" }, (res) => {
+    if (chrome.runtime.lastError || !res?.session?.roomId || res.session.status === "idle") return;
+    if (res.session.tabId !== undefined && res.session.tabId !== res.tabId) return;
+    startPartySession(res.session);
   });
 }
 

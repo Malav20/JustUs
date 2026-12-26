@@ -34,7 +34,6 @@ export class TelepartySidebarUI {
   private isHost: boolean = false;
   private avatarColor: string = "#E50914";
   private localMediaTracks: MediaStreamTrack[] = [];
-  private remoteAudioEl: HTMLAudioElement | null = null;
   private callVolume = 0.8;
   private micVolume = 1.0;
   private isAudioSettingsOpen = false;
@@ -48,15 +47,23 @@ export class TelepartySidebarUI {
   private onSendMessage?: (text: string) => void;
   private onSendReaction?: (emoji: string) => void;
   private onLeaveParty?: () => void;
+  private getVideoVolume: () => number;
+  private onVideoVolumeChange?: (volume: number) => void;
+  private isDestroyed = false;
+  private readonly handlePageHide = () => this.destroy();
 
   constructor(options?: {
     onSendMessage?: (text: string) => void;
     onSendReaction?: (emoji: string) => void;
     onLeaveParty?: () => void;
+    getVideoVolume?: () => number;
+    onVideoVolumeChange?: (volume: number) => void;
   }) {
     this.onSendMessage = options?.onSendMessage;
     this.onSendReaction = options?.onSendReaction;
     this.onLeaveParty = options?.onLeaveParty;
+    this.getVideoVolume = options?.getVideoVolume ?? (() => 1);
+    this.onVideoVolumeChange = options?.onVideoVolumeChange;
     
     // Pick random Teleparty-style avatar color
     const colors = ["#FF6B6B", "#4ECDC4", "#FFE66D", "#1A535C", "#F7B731", "#5f27cd", "#ff9ff3", "#00d2d3"];
@@ -82,9 +89,14 @@ export class TelepartySidebarUI {
     this.adjustPageLayout(true);
     this.bindEvents();
 
-    // Auto-cleanup on tab close or page navigation
-    window.addEventListener("beforeunload", () => this.destroy());
-    window.addEventListener("pagehide", () => this.destroy());
+    // Auto-cleanup on tab close or page navigation. (Not beforeunload: the user can still
+    // choose to stay on the page then.)
+    window.addEventListener("pagehide", this.handlePageHide);
+
+    // Typing in the chat must not trigger the site's shortcuts, such as space for pause
+    ["keydown", "keyup", "keypress"].forEach((type) =>
+      this.container?.addEventListener(type, (e) => e.stopPropagation())
+    );
 
     if (this.isHost) {
       this.addEventLog(`${this.escapeHtml(userName)} created the party 🎉`, this.avatarColor);
@@ -126,7 +138,8 @@ export class TelepartySidebarUI {
     this.addEventLog(`${this.escapeHtml(userName)} left the party 👋`, "#FF6B6B");
   }
 
-  private logVideoCallEvent(kind: "join" | "leave", displayName: string) {
+  private logVideoCallEvent(kind: "join" | "leave", rawName: string) {
+    const displayName = this.escapeHtml(rawName);
     const key = `${kind}:${displayName}`;
     const now = Date.now();
     const last = this.recentVideoCallLogs.get(key) || 0;
@@ -141,18 +154,21 @@ export class TelepartySidebarUI {
 
   public adjustPageLayout(open: boolean) {
     try {
-      const netflixPlayer = document.querySelector(".watch-video, .sizing-wrapper, video") as HTMLElement;
+      // Prime's title page has a trailer <video> as well, before its player
+      const player =
+        document.querySelector<HTMLElement>("#dv-web-player") ??
+        document.querySelector<HTMLElement>(".watch-video, .sizing-wrapper, video");
       if (open) {
         document.documentElement.style.marginRight = "330px";
         document.documentElement.style.transition = "margin-right 0.2s ease";
-        if (netflixPlayer) {
-          netflixPlayer.style.width = "calc(100vw - 330px)";
-          netflixPlayer.style.transition = "width 0.2s ease";
+        if (player) {
+          player.style.width = "calc(100vw - 330px)";
+          player.style.transition = "width 0.2s ease";
         }
       } else {
         document.documentElement.style.marginRight = "0px";
-        if (netflixPlayer) {
-          netflixPlayer.style.width = "100vw";
+        if (player) {
+          player.style.width = "100vw";
         }
       }
     } catch (e) {}
@@ -244,6 +260,7 @@ export class TelepartySidebarUI {
         );
       });
 
+      if (this.isDestroyed) return;
       const token = tokenRes?.token;
       const wsUrl = tokenRes?.wsUrl || CONFIG.LIVEKIT_WS_URL;
 
@@ -297,7 +314,6 @@ export class TelepartySidebarUI {
         }
         if (track.kind === Track.Kind.Audio) {
           const audio = track.attach();
-          this.remoteAudioEl = audio;
           audio.volume = this.callVolume;
           if (this.shadow) this.shadow.appendChild(audio);
         }
@@ -311,10 +327,15 @@ export class TelepartySidebarUI {
       });
 
       room.on(RoomEvent.TrackUnsubscribed, (track: RemoteTrack) => {
-        track.detach();
+        const elements = track.detach();
+        if (track.kind === Track.Kind.Audio) elements.forEach((el) => el.remove());
       });
 
       await room.connect(wsUrl, token);
+      if (this.isDestroyed) {
+        room.disconnect(true); // left while connecting, so don't start the camera
+        return;
+      }
       this.livekitRoom = room;
 
       // Ensure room engine is connected before publishing tracks
@@ -328,6 +349,7 @@ export class TelepartySidebarUI {
           setTimeout(resolve, 2000);
         });
       }
+      if (this.isDestroyed) return;
 
       if (room.state === ConnectionState.Connected) {
         this.subscribeRemoteVideoPublications(room);
@@ -341,7 +363,7 @@ export class TelepartySidebarUI {
           }
         }
 
-        if (this.micEnabled) {
+        if (this.micEnabled && !this.isDestroyed) {
           try {
             await room.localParticipant.setMicrophoneEnabled(true);
             const micPub = room.localParticipant.getTrackPublication(Track.Source.Microphone);
@@ -426,7 +448,7 @@ export class TelepartySidebarUI {
     item.innerHTML = `
       <div class="tp-msg-header">
         <span class="tp-msg-sender">${this.escapeHtml(msg.sender)}</span>
-        <span class="tp-msg-time">${msg.time}</span>
+        <span class="tp-msg-time">${this.escapeHtml(msg.time)}</span>
       </div>
       <div class="tp-msg-body">${this.escapeHtml(msg.text)}</div>
     `;
@@ -590,12 +612,27 @@ export class TelepartySidebarUI {
       } catch (e) {}
     });
 
+    // Movie volume, separate from the friend's
+    const sliderVideoVol = this.shadow.getElementById("slider-video-volume") as HTMLInputElement;
+    const valVideoVol = this.shadow.getElementById("val-video-volume");
+    const showVideoVolume = (volume: number) => {
+      const percent = Math.round(volume * 100);
+      if (sliderVideoVol) sliderVideoVol.value = String(percent);
+      if (valVideoVol) valVideoVol.textContent = `${percent}%`;
+    };
+    sliderVideoVol?.addEventListener("input", () => {
+      const volume = Number(sliderVideoVol.value) / 100;
+      this.onVideoVolumeChange?.(volume);
+      showVideoVolume(volume);
+    });
+
     // Audio & Volume Settings Toggle
     audioSettingsBtn?.addEventListener("click", () => {
       this.isAudioSettingsOpen = !this.isAudioSettingsOpen;
       if (audioPanel) {
         audioPanel.classList.toggle("hidden", !this.isAudioSettingsOpen);
       }
+      showVideoVolume(this.getVideoVolume());
       audioSettingsBtn.classList.toggle("active", this.isAudioSettingsOpen);
     });
 
@@ -604,9 +641,7 @@ export class TelepartySidebarUI {
       const volPercent = Number(e.target.value);
       this.callVolume = volPercent / 100;
       if (valCallVol) valCallVol.textContent = `${volPercent}%`;
-      if (this.remoteAudioEl) {
-        this.remoteAudioEl.volume = this.callVolume;
-      }
+      this.shadow?.querySelectorAll("audio").forEach((audio) => (audio.volume = this.callVolume));
     });
 
     // My Mic Sensitivity / Volume Slider (0% - 100%)
@@ -641,11 +676,14 @@ export class TelepartySidebarUI {
     });
   }
 
-  private escapeHtml(str: string): string {
-    return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  private escapeHtml(str: string | undefined): string {
+    return String(str ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   }
 
   public destroy() {
+    if (this.isDestroyed) return;
+    this.isDestroyed = true;
+    window.removeEventListener("pagehide", this.handlePageHide);
     this.adjustPageLayout(false);
 
     // 1. Direct hardware release of LocalVideoTrack & LocalAudioTrack
@@ -744,17 +782,8 @@ export class TelepartySidebarUI {
       this.livekitRoom = null;
     }
 
-    // 4. If host leaves, delete room and all associated data from DB
-    if (this.isHost && this.roomId) {
-      try {
-        fetch(`${CONFIG.WEB_API_URL}/api/rooms?id=${encodeURIComponent(this.roomId)}`, {
-          method: "DELETE",
-          keepalive: true,
-        }).catch(() => {});
-      } catch (e) {}
-    }
-
-    // 5. Remove DOM container from page
+    // 5. Remove DOM container from page. (The service worker deletes the host's room, and only
+    // when the party ends: this also runs on every page change.)
     if (this.container && this.container.parentNode) {
       this.container.parentNode.removeChild(this.container);
       this.container = null;
