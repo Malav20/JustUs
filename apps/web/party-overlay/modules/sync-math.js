@@ -1,4 +1,4 @@
-// Mirrors extension/src/shared/sync-core.ts — keep in lock-step with that file.
+  // Timing rules for playback sync. Tested in apps/web/tests.
 const SYNC = {
   HEARTBEAT_INTERVAL_MS: 2000,
   USER_ACTION_GRACE_MS: 3500,

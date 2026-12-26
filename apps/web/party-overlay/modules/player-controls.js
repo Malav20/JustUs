@@ -40,30 +40,9 @@
     } catch (e) {}
   }
 
-  // Resilient visibility and network reconnect handlers
-  if (typeof document !== "undefined") {
-    document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "visible") {
-        if (isWakeLockRequested || isVideoPlaying()) {
-          setWakeLock(true);
-        }
-        // Re-verify and restore channel connectivity on tab resume
-        if (activeRoomId && supabaseClient) {
-          if (!activeChannel || activeChannel.state === "errored" || activeChannel.state === "closed") {
-            console.log("[JustUS] Tab resumed, reconnecting Realtime channel...");
-            connectRealtimeChannel(activeRoomId, isHost);
-          }
-        }
-      }
-    });
-
-    window.addEventListener("online", () => {
-      console.log("[JustUS] Network back online, restoring party state...");
-      if (activeRoomId && supabaseClient) {
-        connectRealtimeChannel(activeRoomId, isHost);
-      }
-    });
-  }
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && (isWakeLockRequested || isVideoPlaying())) setWakeLock(true);
+  });
 
   // Move the player to a position (null to stay where it is) and leave it playing or paused.
   function syncPlayerTo(time, playing) {
@@ -280,5 +259,3 @@
     const formattedSecs = secs < 10 ? `0${secs}` : `${secs}`;
     return `${formattedMins}:${formattedSecs}`;
   }
-
-  // ─────────────────────────────────────────────────────────────────

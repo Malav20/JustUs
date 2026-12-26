@@ -1,4 +1,4 @@
-  // ─── Call audio: microphone, friend's voice, and volume balance ────────────
+  // ─── Call audio: microphone, the others' voices, and volume balance ─────────
   //
   // Why the video used to get quieter in a call: on iOS, capturing the mic with
   // echo cancelling on starts Apple's voice processing, which turns down every
@@ -22,11 +22,8 @@
   let micSyncRunning    = false;
   let audioMode         = "idle"; // idle | listen | talk
 
-  let remoteAudioEl     = null;   // <audio> in body for the friend's voice
-  let remoteAudioTrack  = null;
+  const voices          = new Map(); // person's id → { track, el, source, gain }
   let callAudioCtx      = null;
-  let callSourceNode    = null;
-  let callGainNode      = null;
 
   let volumesLocked     = false;  // true on iPhone: media element volume has no effect
   let nativeAudio       = null;   // { volume, headphones } reported by the iOS app
@@ -34,7 +31,6 @@
   let chosenVideoVolume = null;   // set with our slider; re-applied when the player is replaced
   let videoVolumeSetAt  = 0;
   let callGain          = readCallGain();
-  let fullVideoVolume   = readSetting("justus_full_video_volume"); // "1", "0", or null = decide from headphones
 
   function clampVolume(v) {
     return Math.max(0, Math.min(1, Number(v) || 0));
@@ -71,16 +67,15 @@
 
   // ── microphone ────────────────────────────────────────────────────────────
   function wantsEchoCancelling() {
-    if (!IS_IOS) return true; // only iOS turns the video down for it
-    if (fullVideoVolume !== null) return fullVideoVolume !== "1";
-    return !nativeAudio?.headphones;
+    return !IS_IOS || !nativeAudio?.headphones; // only iOS turns the video down for it
   }
 
   function toggleMic() {
     if (livekitRoom?.state !== "connected") return;
     isMicEnabled = !isMicEnabled;
     if (!isMicEnabled && lkLocalAudioTrack) lkLocalAudioTrack.mediaStreamTrack.enabled = false; // silent at once
-    updatePipCtrlButtons();
+    saveParty();
+    renderPanel();
     syncMic();
   }
 
@@ -136,8 +131,8 @@
       if (!stillWanted()) return; // muted, hung up or dropped meanwhile: not a mic problem
       console.warn("[JustUS] Mic:", err);
       isMicEnabled = false;
-      updatePipCtrlButtons();
-      addEventLog("⚠️ Mic unavailable. Check permissions, then try again.", "System");
+      renderPanel();
+      showNotice("Can't use the microphone. Allow it in the settings, then try again.");
     }
   }
 
@@ -163,7 +158,7 @@
 
   // Changing the audio session can stall or end the camera on iOS.
   function checkCameraAfterAudioChange() {
-    [200, 600].forEach((ms) => setTimeout(restoreLocalVideoPreview, ms));
+    [200, 600].forEach((ms) => setTimeout(renderOwnCamera, ms));
     setTimeout(() => {
       if (!isCamEnabled || livekitRoom?.state !== "connected") return;
       const vt = localCameraStream?.getVideoTracks()[0];
@@ -171,22 +166,27 @@
     }, 1500);
   }
 
-  // ── friend's voice ────────────────────────────────────────────────────────
-  function playRemoteAudio(track) {
-    stopRemoteAudio();
-    remoteAudioTrack = track;
-    remoteAudioEl = track.attach();
-    document.body.appendChild(remoteAudioEl); // MUST be in body, not Shadow DOM
+  // ── the others' voices ────────────────────────────────────────────────────
+  function playVoice(id, track) {
+    stopVoice(id);
+    const el = track.attach();
+    voices.set(id, { track, el, source: null, gain: null });
+    document.body.appendChild(el); // in body, so it keeps playing when the call window moves or hides
     applyCallVolume();
   }
 
-  function stopRemoteAudio(track) {
-    if (track && track !== remoteAudioTrack) return;
-    try { callSourceNode?.disconnect(); } catch {}
-    try { callGainNode?.disconnect(); } catch {}
-    callSourceNode = callGainNode = null;
-    try { remoteAudioEl?.remove(); } catch {}
-    remoteAudioEl = remoteAudioTrack = null;
+  function stopVoice(id, track) {
+    const voice = voices.get(id);
+    if (!voice || (track && track !== voice.track)) return;
+    voices.delete(id);
+    try { voice.source?.disconnect(); } catch {}
+    try { voice.gain?.disconnect(); } catch {}
+    try { voice.track.detach(voice.el); } catch {}
+    voice.el.remove();
+  }
+
+  function stopAllVoices() {
+    [...voices.keys()].forEach((id) => stopVoice(id));
   }
 
   /** iPhone only. iOS starts audio contexts from a tap, so call this from tap handlers. */
@@ -205,34 +205,35 @@
     } catch {}
   }
 
-  function connectCallGain() {
+  function connectGain(voice) {
     if (callAudioCtx?.state !== "running") return false;
-    if (callGainNode) return true;
+    if (voice.gain) return true;
     try {
-      callSourceNode = callAudioCtx.createMediaStreamSource(new MediaStream([remoteAudioTrack.mediaStreamTrack]));
-      callGainNode = callAudioCtx.createGain();
-      callSourceNode.connect(callGainNode);
-      callGainNode.connect(callAudioCtx.destination);
+      voice.source = callAudioCtx.createMediaStreamSource(new MediaStream([voice.track.mediaStreamTrack]));
+      voice.gain = callAudioCtx.createGain();
+      voice.source.connect(voice.gain);
+      voice.gain.connect(callAudioCtx.destination);
       return true;
     } catch (err) {
       console.warn("[JustUS] Call volume:", err);
-      callSourceNode = callGainNode = null;
+      voice.source = voice.gain = null;
       return false;
     }
   }
 
   function applyCallVolume() {
-    if (!remoteAudioEl) return;
-    const gain = getCallVolume() / outputBase();
-    if (!volumesLocked) {
-      remoteAudioEl.muted = false;
-      remoteAudioEl.volume = gain;
-      return;
+    const level = getCallVolume() / outputBase();
+    for (const voice of voices.values()) {
+      if (!volumesLocked) {
+        voice.el.muted = false;
+        voice.el.volume = level;
+        continue;
+      }
+      const viaWebAudio = connectGain(voice);
+      if (viaWebAudio) voice.gain.gain.value = level;
+      // Without a running audio context, play the element itself so the call is never lost.
+      voice.el.muted = viaWebAudio || level === 0;
     }
-    const viaWebAudio = connectCallGain();
-    if (viaWebAudio) callGainNode.gain.value = gain;
-    // Without a running audio context, play the element itself so the call is never lost.
-    remoteAudioEl.muted = viaWebAudio || gain === 0;
   }
 
   // ── volume levels (0..1, as shown on the sliders) ─────────────────────────
@@ -254,7 +255,7 @@
     saveSetting("justus_call_gain", String(callGain));
     unlockCallAudio();
     applyCallVolume();
-    refreshVolumePanels();
+    renderVolumes();
   }
 
   function canSetVideoVolume() {
@@ -279,14 +280,7 @@
     chosenVideoVolume = v;
     videoVolumeSetAt = Date.now();
     setPlayerVolume(v);
-    refreshVolumePanels();
-  }
-
-  function setFullVideoVolume(on) {
-    fullVideoVolume = on ? "1" : "0";
-    saveSetting("justus_full_video_volume", fullVideoVolume);
-    refreshVolumePanels();
-    syncMic();
+    renderVolumes();
   }
 
   // Follow volume changes made with the site's own controls, and carry our
@@ -301,15 +295,15 @@
       const changed = Math.abs(videoEl.volume - lastVolume) > 0.01;
       lastVolume = videoEl.volume;
       if (changed && Date.now() - videoVolumeSetAt > 500) chosenVideoVolume = null;
-      refreshVolumePanels();
+      renderVolumes();
     });
-    refreshVolumePanels();
+    renderVolumes();
   }
 
   // ── iPhone detection and native app state ─────────────────────────────────
   (function detectVolumeLock() {
     if (!IS_IOS) return;
-    const setLocked = (locked) => { volumesLocked = locked; refreshVolumePanels(); };
+    const setLocked = (locked) => { volumesLocked = locked; renderVolumes(); };
     const probe = document.createElement("audio");
     try {
       if (probe.matches(":volume-locked")) { setLocked(true); return; }
@@ -326,7 +320,7 @@
       headphones: !!state?.headphones,
     };
     applyCallVolume();
-    refreshVolumePanels();
+    renderVolumes();
     if (isMicEnabled) syncMic(); // headphones in or out changes the echo setting
   };
   postNative("callAudio", { action: "ready" });

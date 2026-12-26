@@ -1,9 +1,11 @@
-
-  // Handlers do not filter on sender name: the channel never echoes our own events
-  // (self: false), and two people may have picked the same name.
+  // ─────────────────────────────────────────────────────────────────
+  // PLAYBACK SYNC
+  // Play, pause and jumps from anyone apply to everyone. The regular position corrections
+  // come from the leader only: with three or more devices, one that is buffering would
+  // otherwise keep pulling the rest back.
+  // ─────────────────────────────────────────────────────────────────
   let lastUserActionTime = 0;
   let lastHeartbeatAt = 0;
-
   let syncLockId = 0;
 
   // Blocks outgoing events while a remote action runs, including one that takes a while (Prime).
@@ -23,33 +25,57 @@
     }
   }
 
-  // Before a guest has opened the movie there is nothing to move; they sync once it plays.
-  function isWaitingForPlayer(sender) {
-    if (isPlayerReady()) return false;
-    addEventLog("🍿 Is watching. Press play on the movie to join in", sender);
-    return true;
+  // Someone still on another movie must not move this one.
+  function isAboutMyMovie(payload) {
+    return Number.isFinite(payload.time) && isSameVideo(payload.url, movieUrl());
   }
 
+  function goToParty(payload, isPlaying) {
+    isSynced = true;
+    applySyncPlayerAction(() => {
+      const now = Date.now();
+      const target = isPlaying ? playTargetTime(payload.time, payload.sentAt || now, now) : payload.time;
+      return syncPlayerTo(target > SYNC.MIN_MEANINGFUL_TIME_S ? target : null, isPlaying);
+    });
+    if (isPlaying) checkItStarted();
+  }
+
+  // Browsers may refuse to start a video that nobody touched.
+  let startCheck = null;
+  function checkItStarted() {
+    clearTimeout(startCheck);
+    startCheck = setTimeout(() => {
+      if (isInParty() && lastRemotePlaying && isWatching() && !isVideoPlaying()) {
+        showNotice("Press play on the movie to catch up");
+      }
+    }, 6000);
+  }
+  let lastRemotePlaying = false;
+
   function handleRemotePlay(payload) {
-    isInitialSyncCompleted = true;
-    const sender = payload.sender || "Friend";
-    const timeStr = formatTime(payload.time);
-    addEventLog(`▶️ Played video at ${timeStr}`, sender);
-    if (isWaitingForPlayer(sender)) return;
+    if (!isAboutMyMovie(payload)) return;
+    lastRemotePlaying = true;
+    if (!isWatching()) {
+      showNotice(`${labelOf(payload.from)} is watching. Press play to join in`);
+      return;
+    }
+    showNotice(`Played by ${labelOf(payload.from)}`);
     lastUserActionTime = Date.now();
+    if (!isSynced) { goToParty(payload, true); return; }
     applySyncPlayerAction(() => {
       const now = Date.now();
       const target = playTargetTime(payload.time, payload.sentAt || now, now);
       return syncPlayerTo(shouldSeek(getCurrentVideoTime(), target) ? target : null, true);
     });
+    checkItStarted();
   }
 
   function handleRemotePause(payload) {
-    isInitialSyncCompleted = true;
-    const sender = payload.sender || "Friend";
-    const timeStr = formatTime(payload.time);
-    addEventLog(`⏸️ Paused video at ${timeStr}`, sender);
-    if (!isPlayerReady()) return;
+    if (!isAboutMyMovie(payload)) return;
+    lastRemotePlaying = false;
+    if (!isWatching()) return;
+    showNotice(`Paused by ${labelOf(payload.from)}`);
+    isSynced = true;
     lastUserActionTime = Date.now();
     applySyncPlayerAction(() => {
       const isOff =
@@ -60,40 +86,25 @@
   }
 
   function handleRemoteSeek(payload) {
-    if (!payload || payload.time < SYNC.MIN_MEANINGFUL_TIME_S) return;
-    isInitialSyncCompleted = true;
-    const sender = payload.sender || "Friend";
-    const timeStr = formatTime(payload.time);
-    const current = getCurrentVideoTime();
-    if (Math.abs(current - payload.time) < SYNC.EVENT_SEEK_THRESHOLD_S) return;
-
-    addEventLog(`⏩ Jumped to ${timeStr}`, sender);
-    if (!isPlayerReady()) return;
+    if (!isAboutMyMovie(payload) || payload.time < SYNC.MIN_MEANINGFUL_TIME_S || !isWatching()) return;
+    if (Math.abs(getCurrentVideoTime() - payload.time) < SYNC.EVENT_SEEK_THRESHOLD_S) return;
+    showNotice(`${labelOf(payload.from)} jumped to ${formatTime(payload.time)}`);
     lastUserActionTime = Date.now();
+    if (!isSynced) { goToParty(payload, !!payload.isPlaying); return; }
     applySyncPlayerAction(() => syncPlayerTo(payload.time, isVideoPlaying()));
   }
 
   function handleRemoteHeartbeat(payload) {
+    if (payload.from !== pickLeader(members)?.id || !isAboutMyMovie(payload)) return;
     lastHeartbeatAt = Date.now();
-    if (isSyncActionInProgress) return;
-
+    lastRemotePlaying = !!payload.isPlaying;
+    if (isSyncActionInProgress || !isWatching()) return;
     if (Date.now() - lastUserActionTime < SYNC.USER_ACTION_GRACE_MS) return;
-
-    if (followHostTo(payload.videoUrl)) return;
-    if (!isPlayerReady()) return;
 
     const now = Date.now();
     const localPlaying = isVideoPlaying();
     const remotePlaying = !!payload.isPlaying;
-
-    if (!isInitialSyncCompleted) {
-      isInitialSyncCompleted = true;
-      applySyncPlayerAction(() => {
-        const target = playTargetTime(payload.time, payload.sentAt || now, now);
-        return syncPlayerTo(target > SYNC.MIN_MEANINGFUL_TIME_S ? target : null, remotePlaying);
-      });
-      return;
-    }
+    if (!isSynced) { goToParty(payload, remotePlaying); return; }
 
     // Reconcile play state when explicit PLAY/PAUSE was missed (safe: sync lock blocks echo).
     if (remotePlaying !== localPlaying) {
@@ -111,7 +122,6 @@
       },
       localPlaying
     );
-
     applySyncPlayerAction(() => {
       if (correction.playbackRate !== undefined) setPlaybackRate(correction.playbackRate);
       if (correction.seekTo !== undefined) return syncPlayerTo(correction.seekTo, remotePlaying);
@@ -119,96 +129,52 @@
   }
 
   function handleRequestState(payload) {
-    // A peer that has not synced yet would answer with the wrong position
-    if (!activeChannel || !isInitialSyncCompleted) return;
-    if (!isHost && !isPlayerReady()) return;
-    activeChannel.send({
-      type: "broadcast",
-      event: "STATE_RESPONSE",
-      payload: {
-        time: getCurrentVideoTime(),
-        isPlaying: isVideoPlaying(),
-        videoUrl: window.location.href,
-        title: document.title,
-        sender: currentUserName,
-        isHost: isHost,
-        sentAt: Date.now(),
-      },
-    });
+    // Someone who has not caught up yet would answer with the wrong position
+    if (!isSynced || !isWatching() || !isSameVideo(payload.url, movieUrl())) return;
+    sendToParty("STATE_RESPONSE", { to: payload.from, time: getCurrentVideoTime(), isPlaying: isVideoPlaying() });
   }
 
   function handleStateResponse(payload) {
-    if (isInitialSyncCompleted) return;
-    if (followHostTo(payload.videoUrl)) return;
-    if (!isPlayerReady()) return;
-    isInitialSyncCompleted = true;
-
-    const now = Date.now();
-    applySyncPlayerAction(() => {
-      const target = playTargetTime(payload.time, payload.sentAt || now, now);
-      return syncPlayerTo(target > SYNC.MIN_MEANINGFUL_TIME_S ? target : null, !!payload.isPlaying);
-    });
+    if (payload.to !== myId || isSynced || !isAboutMyMovie(payload) || !isWatching()) return;
+    lastRemotePlaying = !!payload.isPlaying;
+    goToParty(payload, lastRemotePlaying);
   }
 
-  function startHeartbeat() {
-    if (heartbeatTimer) clearInterval(heartbeatTimer);
-    heartbeatTimer = setInterval(() => {
-      if (!activeChannel || isSyncActionInProgress || !isInitialSyncCompleted) return;
-      const current = getCurrentVideoTime();
-      if (current < SYNC.MIN_MEANINGFUL_TIME_S && !isVideoPlaying()) return;
-
-      activeChannel.send({
-        type: "broadcast",
-        event: "SYNC_HEARTBEAT",
-        payload: {
-          time: current,
-          isPlaying: isVideoPlaying(),
-          videoUrl: window.location.href,
-          title: document.title,
-          sender: currentUserName,
-          isHost: isHost,
-          sentAt: Date.now(),
-        },
-      });
-    }, SYNC.HEARTBEAT_INTERVAL_MS);
-  }
+  setInterval(() => {
+    if (!isSynced || isSyncActionInProgress || !isWatching() || !isLeader()) return;
+    setPlaybackRate(1.0); // may have been catching up with an earlier leader
+    const time = getCurrentVideoTime();
+    const isPlaying = isVideoPlaying();
+    if (time < SYNC.MIN_MEANINGFUL_TIME_S && !isPlaying) return;
+    sendToParty("SYNC_HEARTBEAT", { time, isPlaying });
+  }, SYNC.HEARTBEAT_INTERVAL_MS);
 
   function attachLocalPlayerListeners() {
     const v = findVideoElement();
-    if (!v) {
-      setTimeout(attachLocalPlayerListeners, 1000);
-      return;
-    }
-
-    if (boundVideoEl === v) return;
+    if (!v || boundVideoEl === v) return;
     boundVideoEl = v;
     trackVideoVolume(v);
     // The site may replace its player; events from the old element must not reach the party
     const isStale = () => v !== boundVideoEl;
 
-    // Until a guest has synced, their player's own start-up must not move the whole party
-    const canSend = () => activeChannel && !isSyncActionInProgress && (isHost || isInitialSyncCompleted);
-    const report = (event, time, isPlaying, logText) => {
+    // Until this device has caught up, its player's own start-up must not move the whole party
+    const report = (event, time, isPlaying) => {
+      if (!isInParty() || isSyncActionInProgress || !isSynced) return;
       lastUserActionTime = Date.now();
-      activeChannel.send({
-        type: "broadcast",
-        event,
-        payload: { time, isPlaying, sender: currentUserName, isHost: isHost, sentAt: Date.now() },
-      });
-      addEventLog(`${logText} ${formatTime(time)}`, currentUserName);
+      lastRemotePlaying = isPlaying;
+      sendToParty(event, { time, isPlaying });
     };
     const localActions = {
       play() {
         setWakeLock(true);
-        if (canSend()) report("PLAY", v.currentTime, true, "▶️ You played the video at");
+        report("PLAY", v.currentTime, true);
       },
       pause() {
         setWakeLock(false);
-        if (canSend()) report("PAUSE", v.currentTime, false, "⏸️ You paused the video at");
+        report("PAUSE", v.currentTime, false);
       },
       seeked() {
-        if (!canSend() || v.currentTime < SYNC.MIN_MEANINGFUL_TIME_S) return;
-        report("SEEK", v.currentTime, !v.paused, "⏩ You jumped to");
+        if (v.currentTime >= SYNC.MIN_MEANINGFUL_TIME_S) report("SEEK", v.currentTime, !v.paused);
       },
     };
 
