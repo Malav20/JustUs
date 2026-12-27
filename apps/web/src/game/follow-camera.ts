@@ -75,11 +75,11 @@ export class FollowCamera {
     this.rideShare += ((ride ? 1 : 0) - this.rideShare) * (1 - Math.exp(-2.2 * dt));
 
     const speed = ride ? ride.speed : walker.motion.speed;
-    if (speed > 0.5 && this.restedFor > (ride ? 2.5 : 1.2)) {
+    if (speed > 0.5 && this.restedFor > (ride ? 1.6 : 1.2)) {
       const heading = ride ? ride.heading : walker.heading;
       const away = Math.atan2(Math.sin(heading - this.yaw), Math.cos(heading - this.yaw));
-      // Not when walking towards the camera, or it would spin round
-      if (Math.abs(away) < 2.3) this.yaw += away * (1 - Math.exp(-1.1 * dt));
+      // Not when walking towards the camera, or it would spin round. In a boat you steer from behind
+      if (ride || Math.abs(away) < 2.3) this.yaw += away * (1 - Math.exp(-1.1 * dt));
     }
 
     this.eyeLine.copy(walker.position);
