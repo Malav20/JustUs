@@ -32,7 +32,8 @@ apps/web/public/party-overlay.js ──► iPad and Android apps load it from th
 - **The party ID** is 20 random characters, and it is the only key. Treat it like a password.
 - **`/api/code`** gives a six-digit code that stands for that ID for ten minutes, to set up another
   device. The server keeps it as the metadata of an empty LiveKit room, which only it can read.
-- `/api/keepalive` runs daily (see `apps/web/vercel.json`), because Supabase pauses unused free projects.
+- **Nothing is saved in the database.** `/api/cleanup` runs daily (see `apps/web/vercel.json`) and deletes
+  what versions before 2 left there. It also keeps Supabase awake, which pauses unused free projects.
 
 ## Working on it
 
