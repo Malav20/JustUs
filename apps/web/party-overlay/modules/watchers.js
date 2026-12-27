@@ -10,7 +10,7 @@
       const playing = isVideoPlaying();
       if (playing !== isWakeLockRequested) setWakeLock(playing);
       // Nobody to follow: don't stay on the slightly fast or slow catch-up speed
-      if (Date.now() - lastHeartbeatAt > SYNC.HEARTBEAT_INTERVAL_MS * 4) setPlaybackRate(1.0);
+      if (isInParty() && !isMyAd && Date.now() - lastHeartbeatAt > SYNC.HEARTBEAT_INTERVAL_MS * 4) restorePlaybackRate();
       renderPanel();
     } catch (err) {
       console.warn("[JustUS]", err);

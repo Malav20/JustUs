@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { load } from "./load.mjs";
 import * as web from "../src/lib/party.ts";
 
-const core = load(["party-core.js"], "{ makePartyId, readPartyId, videoKey, isSameVideo, pickLeader, movieToFollow, isSomeoneAhead, arrivalTime, labelMembers, tileLayout, OUR_NAMES, withEmoji, partnerOf }");
+const core = load(["party-core.js"], "{ makePartyId, readPartyId, videoKey, isSameVideo, pickLeader, pickMovieChooser, withTitle, addressOf, movieToFollow, isSomeoneAhead, arrivalTime, labelMembers, tileLayout, OUR_NAMES, withEmoji, partnerOf }");
 const ID = "abcdefghjkmnpqrstuvw";
 const M1 = "https://www.netflix.com/watch/111";
 const M2 = "https://www.netflix.com/watch/222";
@@ -65,19 +65,36 @@ test("while people move to the next movie, someone already there sets the time",
   assert.equal(core.pickLeader([member("a", 1, M2, false), member("b", 2, M1), member("c", 3, M2)]).id, "c");
 });
 
-test("everyone opens the first person's movie", () => {
-  const members = [member("a", 1, M2), member("b", 2, M1), member("c", 3, "")];
-  assert.equal(core.movieToFollow(members, "a", M2), null);
-  assert.equal(core.movieToFollow(members, "b", M1), M2);
-  assert.equal(core.movieToFollow(members, "c", ""), M2);
-  assert.equal(core.movieToFollow(members, "b", `${M2}?t=1`), null);
+const EP = (n) => `https://www.primevideo.com/region/eu/detail/0SEASON#title=amzn1.dv.gti.${n}`;
+
+test("whoever opens a movie takes everyone along, whenever they arrived", () => {
+  const me = (more) => ({ id: "me", since: 1, url: "", seen: 0, chose: 0, ...more });
+  const last = member("last", 9, M2, true, { chose: 1 });
+  assert.equal(core.movieToFollow([last], me()), M2); // from a home page, though "last" came later
+  assert.equal(core.movieToFollow([last], me({ url: `${M2}?t=1` })), null); // already there
+  assert.equal(core.movieToFollow([last], me({ seen: 1 })), null); // left it to browse
+  assert.equal(core.movieToFollow([{ ...last, url: M1, chose: 2 }], me({ url: M2, seen: 1, chose: 1 })), M1); // the next movie
+  assert.equal(core.movieToFollow([{ ...last, chose: 0 }], me()), null); // only looking at its page
+  assert.equal(core.movieToFollow([], me()), null);
 });
 
-test("the first person can browse without being pulled back", () => {
-  const members = [member("a", 1, "", false), member("b", 2, M1), member("c", 3, M1)];
-  assert.equal(core.movieToFollow(members, "a", ""), null);
-  assert.equal(core.movieToFollow(members, "c", M1), null);
-  assert.equal(core.movieToFollow(members, "someone not announced yet", ""), null);
+test("two movies opened at the same moment: everyone ends up on the same one", () => {
+  const [a, b] = [member("a", 1, M1, true, { chose: 2 }), member("b", 2, M2, true, { chose: 2 })];
+  assert.equal(core.movieToFollow([b], { ...a, seen: 2 }), null);
+  assert.equal(core.movieToFollow([a], { ...b, seen: 2 }), M1);
+  assert.equal(core.pickMovieChooser([b, a]).id, "a");
+});
+
+test("episodes of one season are different movies, though they share an address", () => {
+  assert.ok(!core.isSameVideo(EP(1), EP(2)));
+  assert.ok(core.isSameVideo(EP(1), "https://www.primevideo.com/detail/0OTHER#title=amzn1.dv.gti.1"));
+  assert.ok(core.isSameVideo(EP(1), EP(1).split("#")[0])); // nothing playing there yet
+  assert.ok(core.isSameVideo(EP(2), "https://www.primevideo.com/detail/amzn1.dv.gti.2"));
+  assert.ok(!core.isSameVideo(EP(2), "https://www.primevideo.com/detail/amzn1.dv.gti.1"));
+  assert.equal(core.addressOf(EP(2)).href, "https://www.primevideo.com/region/eu/detail/amzn1.dv.gti.2");
+  assert.equal(core.addressOf("https://www.amazon.com/gp/video/detail/B0X/x#title=amzn1.dv.gti.2").href, "https://www.amazon.com/gp/video/detail/amzn1.dv.gti.2");
+  assert.equal(core.addressOf(M1).href, M1);
+  assert.equal(core.withTitle(EP(1), ""), EP(1).split("#")[0]);
 });
 
 test("a newcomer comes last, even with a slow clock", () => {
