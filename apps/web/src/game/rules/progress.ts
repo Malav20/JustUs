@@ -35,6 +35,11 @@ const HEARTS: [start: string, hearts: number][] = [
   ["both-", 20],
   ["dates-", 15],
   ["date-", 5],
+  ["path-done-lights", 20],
+  ["path-done-", 15],
+  ["path-", 2],
+  ["way-done-", 8],
+  ["way-", 1],
 ];
 
 export function heartsFor(mark: string): number {
@@ -69,10 +74,15 @@ export function friendshipOf(hearts: number): Friendship {
 
 export const countMarks = (marks: Marks, start: string) => [...marks].filter((mark) => mark.startsWith(start)).length;
 
+/** The single tasks of a daily path. Once its day is over, only that it was finished matters. */
+const DAY_TASK = /^way-(\d{8})-/;
+const KEEP_MS = 3 * 864e5; // longer than a day, for two devices whose clocks differ
+
 /** Reads marks that were saved or came from another device. Anything odd is left out. */
-export function readMarks(saved: unknown): Set<string> {
+export function readMarks(saved: unknown, now = Date.now()): Set<string> {
   const list = Array.isArray(saved) ? saved : [];
-  return new Set(list.filter((mark) => typeof mark === "string" && mark.length <= 60 && MARK.test(mark)).slice(0, MOST_MARKS));
+  const oldest = new Date(now - KEEP_MS).toISOString().slice(0, 10).replaceAll("-", "");
+  return new Set(list.filter((mark) => typeof mark === "string" && mark.length <= 60 && MARK.test(mark) && !((DAY_TASK.exec(mark)?.[1] ?? "9") < oldest)).slice(0, MOST_MARKS));
 }
 
 export function joinMarks(a: Marks, b: Marks): Set<string> {

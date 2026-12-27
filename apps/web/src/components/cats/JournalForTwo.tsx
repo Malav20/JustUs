@@ -7,13 +7,15 @@ import { listRecords } from "@/game/rules/records";
 import { nextOwnDay } from "@/game/rules/seasons";
 import { MOST_SKIES, STARS, colorOf, readLines, type Line } from "@/game/rules/stars";
 import { heading, type JournalProps } from "./Journal";
+import { TwoPaths } from "./JournalPaths";
 
 const NOTE_ICONS = { letter: "💌", rose: "🌹", tulip: "🌷", heart: "❤️" };
 const DAY_ICONS = ["🎂", "💍", "💕", "✈️", "🎓", "🏡"];
 const MONTHS = Array.from({ length: 12 }, (_, i) => new Date(2028, i, 1).toLocaleDateString(undefined, { month: "long" }));
 
 /** Notes for each other, days that belong to you, and your own constellations. */
-export function Us({ screen, shared, myName, today }: JournalProps) {
+export function Us(props: JournalProps) {
+  const { screen, shared, myName, today } = props;
   const notes = listRecords(screen.records, "note").sort((a, b) => b[1].written - a[1].written);
   const waiting = notes.filter(([, note]) => note.from !== myName && !note.isRead);
   const days = listRecords(screen.records, "day").sort((a, b) => a[1].month - b[1].month || a[1].date - b[1].date);
@@ -21,6 +23,7 @@ export function Us({ screen, shared, myName, today }: JournalProps) {
   const skies = listRecords(screen.records, "sky").sort((a, b) => (a[0] < b[0] ? -1 : 1));
   return (
     <div className="space-y-7">
+      <TwoPaths {...props} />
       <section>
         <h2 className={heading}>Notes on the island</h2>
         {waiting.length > 0 && <p className="mt-2 rounded-2xl bg-rose-100 px-4 py-3 text-base font-semibold">{waiting.length === 1 ? "A note is waiting for you!" : `${waiting.length} notes are waiting for you!`}</p>}

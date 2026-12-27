@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useRef } from "react";
 import type { Compass, PlayState } from "@/game/play/quests";
 import type { ScreenState } from "@/game/play/stage";
 import { PAIR_NAMES } from "@/game/play/together";
 import { countHearts, friendshipOf } from "@/game/rules/progress";
+import { Arrow } from "./Arrow";
+import { PathCard } from "./PathCard";
 
 const panel = "rounded-2xl bg-slate-900/60 text-white shadow-lg backdrop-blur-md";
 
@@ -13,13 +14,15 @@ interface HudProps {
   screen: ScreenState;
   compass: { current: Compass | null };
   friendCompass: { current: Compass | null };
+  pathCompass: { current: Compass | null };
   isTouch: boolean;
   onJournal: () => void;
+  onPaths: () => void;
   onAnswer: (isYes: boolean) => void;
 }
 
 /** The goal and which way it is, where your partner is, what the paw button does, and good news. */
-export function Hud({ state, screen, compass, friendCompass, isTouch, onJournal, onAnswer }: HudProps) {
+export function Hud({ state, screen, compass, friendCompass, pathCompass, isTouch, onJournal, onPaths, onAnswer }: HudProps) {
   const { goal, favours, action, toasts, popup } = state;
   const { partners, invite, asked, clock, cover, gauge } = screen;
   return (
@@ -35,6 +38,7 @@ export function Hud({ state, screen, compass, friendCompass, isTouch, onJournal,
             </span>
           </span>
         </button>
+        {screen.path && !screen.gauge && <PathCard path={screen.path} compass={pathCompass} onOpen={onPaths} />}
         {partners.length > 0 && (
           <p className={`flex items-center gap-3 px-3.5 py-2 text-[15px] font-semibold ${panel}`}>
             <Arrow compass={friendCompass} color="fill-rose-300" />
@@ -59,7 +63,7 @@ export function Hud({ state, screen, compass, friendCompass, isTouch, onJournal,
         <div className={`pointer-events-none absolute left-1/2 top-[max(1rem,env(safe-area-inset-top))] flex -translate-x-1/2 items-center gap-3 px-5 py-2.5 text-base font-bold ${panel}`}>
           <span aria-hidden="true" className="text-xl">{gauge.icon}</span>
           {gauge.text}
-          <span className="h-2.5 w-24 overflow-hidden rounded-full bg-white/25"><span className="block h-full rounded-full bg-sky-300" style={{ width: `${Math.round(gauge.share * 100)}%` }} /></span>
+          {gauge.share !== null && <span className="h-2.5 w-24 overflow-hidden rounded-full bg-white/25"><span className="block h-full rounded-full bg-sky-300" style={{ width: `${Math.round(gauge.share * 100)}%` }} /></span>}
         </div>
       )}
       {cover && (
@@ -111,33 +115,6 @@ export function Hearts({ state }: { state: PlayState }) {
       <span className="h-2 w-14 overflow-hidden rounded-full bg-white/25">
         <span className="block h-full rounded-full bg-rose-400 transition-[width] duration-500" style={{ width: `${(into / span) * 100}%` }} />
       </span>
-    </span>
-  );
-}
-
-/** Turns with the camera, many times a second, without redrawing the page. */
-function Arrow({ compass, color = "fill-amber-300" }: { compass: { current: Compass | null }; color?: string }) {
-  const arrow = useRef<HTMLSpanElement>(null);
-  const metres = useRef<HTMLSpanElement>(null);
-  const box = useRef<HTMLSpanElement>(null);
-  useEffect(() => {
-    const timer = setInterval(() => {
-      const { current } = compass;
-      if (!box.current || !arrow.current || !metres.current) return;
-      box.current.style.display = current ? "" : "none";
-      if (!current) return;
-      arrow.current.style.transform = `rotate(${current.turn}rad)`;
-      const text = current.metres < 3 ? "here" : `${Math.round(current.metres)} m`;
-      if (metres.current.textContent !== text) metres.current.textContent = text;
-    }, 50);
-    return () => clearInterval(timer);
-  }, [compass]);
-  return (
-    <span ref={box} className="flex w-11 shrink-0 flex-col items-center" aria-hidden="true">
-      <span ref={arrow} className="block h-7 w-7">
-        <svg viewBox="0 0 24 24" className={`h-full w-full ${color}`}><path d="M12 2 20 21 12 16.5 4 21z" /></svg>
-      </span>
-      <span ref={metres} className="mt-0.5 whitespace-nowrap text-xs font-semibold text-amber-200" />
     </span>
   );
 }

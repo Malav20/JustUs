@@ -3,6 +3,7 @@
 import type * as THREE from "three";
 import type { Partner, Partners } from "../net/partners";
 import type { PairKind } from "../rules/messages";
+import type { Role } from "../rules/paths";
 import { joinRecords, listRecords, packRecords, readRecord, type Entry, type Kind, type Records, type Value } from "../rules/records";
 import type { Celebration } from "../rules/seasons";
 import type { Sound } from "../sound";
@@ -12,6 +13,19 @@ import type { FollowCamera } from "../follow-camera";
 import type { Input } from "../input";
 import type { Island } from "../world/island";
 import type { Offer, Quests } from "./quests";
+
+export interface PathView {
+  role: Role;
+  icon: string;
+  title: string;
+  text: string;
+  count: string | null;
+  /** Steps that are done, and all of them. */
+  mine: { done: number; all: number };
+  theirs: { done: number; all: number };
+  /** Whoever walks the other path, if they are here. */
+  partner: string | null;
+}
 
 export interface ScreenState {
   partners: { id: string; name: string; isAway: boolean }[];
@@ -29,8 +43,10 @@ export interface ScreenState {
   isHome: boolean;
   /** A piece of furniture that you are moving. */
   placing: { id: string; name: string } | null;
-  /** A bar at the top of the screen, such as how much water is in the boat. share is from 0 to 1. */
-  gauge: { icon: string; text: string; share: number } | null;
+  /** A bar at the top of the screen, such as how much water is in the boat. share is from 0 to 1, or null for the words alone. */
+  gauge: { icon: string; text: string; share: number | null } | null;
+  /** Your own path, and how far your partner is on the other one. */
+  path: PathView | null;
   /** You are at the fire, with the recipes open. */
   isCooking: boolean;
   /** What is on the fire, and since when (performance.now). */
@@ -56,7 +72,7 @@ export interface ScreenState {
 }
 
 export const emptyScreen = (records: Records): ScreenState => ({
-  partners: [], records, invite: null, asked: null, pair: null, clock: null, cover: null, fishing: null, isHome: false, placing: null, gauge: null, isCooking: false, cooking: null, fireside: null, effect: null, dream: null, gazing: null, dance: null, celebrations: [], photos: 0, flashes: 0,
+  partners: [], records, invite: null, asked: null, pair: null, clock: null, cover: null, fishing: null, isHome: false, placing: null, gauge: null, path: null, isCooking: false, cooking: null, fireside: null, effect: null, dream: null, gazing: null, dance: null, celebrations: [], photos: 0, flashes: 0,
 });
 
 /** Changes that both of you can make, see rules/records.ts. */

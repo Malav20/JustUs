@@ -23,6 +23,7 @@ import { Home } from "./play/home";
 import { Meals } from "./play/meals";
 import { Notes } from "./play/notes";
 import { Quests, type Compass } from "./play/quests";
+import { Paths } from "./play/paths";
 import { Race } from "./play/race";
 import { Sleep } from "./play/sleep";
 import { Stars } from "./play/stars";
@@ -34,6 +35,7 @@ import type { Marks } from "./rules/progress";
 import { packRecords, type Records } from "./rules/records";
 import { seasonOf } from "./rules/seasons";
 import { ALL_CHAPTERS } from "./rules/story";
+import { PATH_KEEP_CLEAR } from "./rules/adventures";
 import { CAMP_KEEP_CLEAR } from "./rules/camps";
 import { PATCHES } from "./rules/food";
 import { PLACES, groundHeight } from "./rules/terrain";
@@ -86,6 +88,8 @@ export interface Game {
   readonly stars: Stars;
   /** Which way your partner is. */
   readonly friendCompass: { current: (Compass & { name: string }) | null };
+  /** Which way your own path goes on, see play/paths.ts. */
+  readonly pathCompass: { current: Compass | null };
   /** Lets you walk, and connects you to the others. */
   enter(wire: Wire | null): void;
   setLook(look: AnimalLook): void;
@@ -103,7 +107,7 @@ const PHOTO_WAIT_S = 3;
 const KEEP_CLEAR = [
   ...ALL_CHAPTERS.flatMap((chapter) => chapter.steps.flatMap((step) => step.spots || [])),
   ...VILLAGERS.flatMap((villager) => [villager.at, ...villager.favour.spots]), ...YARN, ...FISH, ...BELLS,
-  ...RACE_RINGS, RACE_START, ...CAMP_KEEP_CLEAR, ...BLANKETS, ...PADS.flatMap(({ x, z }) => [-3.5, 0, 3.5].flatMap((dx) => [-3.5, 0, 3.5].map((dz) => ({ x: x + dx, z: z + dz })))), ...PATCHES, ...CARRY_JOBS.flatMap(({ from, to }) => [from, to]),
+  ...RACE_RINGS, RACE_START, ...PATH_KEEP_CLEAR, ...CAMP_KEEP_CLEAR, ...BLANKETS, ...PADS.flatMap(({ x, z }) => [-3.5, 0, 3.5].flatMap((dx) => [-3.5, 0, 3.5].map((dz) => ({ x: x + dx, z: z + dz })))), ...PATCHES, ...CARRY_JOBS.flatMap(({ from, to }) => [from, to]),
   ...[-6, 0, 6].flatMap((dx) => [-5, 0, 5, 9].map((dz) => ({ x: COTTAGE.x + dx, z: COTTAGE.z + dz }))),
 ];
 const START = { x: PLACES.village.x, z: PLACES.village.z + 5 };
@@ -197,7 +201,8 @@ export async function startGame(canvas: HTMLCanvasElement, options: GameOptions)
   const meals = new Meals(stage);
   const fire = new Campfire(stage);
   const stars = new Stars(stage);
-  const parts: Part[] = [new Fishing(stage), race, ball, carry, together, notes, home, new Celebrations(stage, options.today), new Boat(stage), new Diving(stage), fire, meals, new Sleep(stage), new Balloon(stage), stars, new DateNight(stage)];
+  const paths = new Paths(stage);
+  const parts: Part[] = [paths, new Fishing(stage), race, ball, carry, together, notes, home, new Celebrations(stage, options.today), new Boat(stage), new Diving(stage), fire, meals, new Sleep(stage), new Balloon(stage), stars, new DateNight(stage)];
   let ownedFor = quests.read().marks;
   quests.subscribe(() => {
     const { marks } = quests.read();
@@ -339,7 +344,7 @@ export async function startGame(canvas: HTMLCanvasElement, options: GameOptions)
   });
 
   const game: Game = {
-    input, mouse, quests, sound, screen, shared, together, notes, home, meals, fire, stars, friendCompass,
+    input, mouse, quests, sound, screen, shared, together, notes, home, meals, fire, stars, friendCompass, pathCompass: paths.compass,
     enter(wire) {
       input.isPaused = false;
       if (!wire) return;

@@ -14,11 +14,12 @@ import type { Sound } from "../sound";
 import type { Walker } from "../walker";
 import { makeBuildingMaterials } from "../world/builder";
 import type { Island } from "../world/island";
+import { Beacons } from "./beacon";
 import { Folk } from "./folk";
 import { freeItem, makeItem, yarnColor } from "./item-shapes";
 import { thingsToFind, type Lying } from "./quest-items";
 import { tellFind, tellNews } from "./quest-news";
-import type { Compass, Offer, PlayState, Popup } from "./quest-types";
+import type { Compass, Errand, Offer, PlayState, Popup } from "./quest-types";
 import { Sparkles } from "./sparkles";
 import { isWishTrue } from "./wishes";
 
@@ -45,6 +46,8 @@ export class Quests {
   readonly compass: { current: Compass | null } = { current: null };
   /** Points the arrow somewhere else for a while, such as at the next ring in a race. */
   target: { x: number; z: number } | null = null;
+  /** Somebody on the island has something to say for your own path, see paths.ts. */
+  private errand: Errand | null = null;
   private marks: Set<string>;
   private state: PlayState;
   private readonly watchers = new Set<() => void>();
@@ -53,8 +56,7 @@ export class Quests {
   private readonly folk: Folk[];
   readonly sparkles: Sparkles;
   private readonly materials = makeBuildingMaterials();
-  private readonly beaconShape = makeBeaconShape();
-  private readonly beaconMaterial = new THREE.MeshBasicMaterial({ color: "#ffd76a", vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false });
+  private readonly beacons: Beacons;
   private readonly chatted = new Map<VillagerId, number>();
   private readonly chattedToday = new Set<VillagerId>();
   private toastCount = 0;
@@ -72,6 +74,7 @@ export class Quests {
   ) {
     this.marks = new Set(saved);
     this.sparkles = new Sparkles(scene);
+    this.beacons = new Beacons(scene, "#ffd76a");
     this.folk = VILLAGERS.map((villager) => new Folk(scene, island.solids, villager));
     this.state = { marks: this.marks, day: dayOf(new Date()), land: landAt(me.position.z), goal: { title: "", text: "", count: null }, favours: [], action: null, popup: null, toasts: [] };
     this.refresh();
@@ -161,6 +164,12 @@ export class Quests {
     this.refresh();
   }
 
+  setErrand(errand: Errand | null) {
+    if (errand?.id === this.errand?.id) return;
+    this.errand = errand;
+    this.refresh();
+  }
+
   /** Works out the goal, and puts things on the islands or takes them away. */
   private refresh() {
     const { marks } = this;
@@ -185,7 +194,8 @@ export class Quests {
 
     for (const folk of this.folk) {
       const state = favourState(folk.villager, marks);
-      const isInStory = step?.kind === "talk" && step.villager === folk.villager.id;
+      const { id } = folk.villager;
+      const isInStory = (step?.kind === "talk" && step.villager === id) || this.errand?.villager === id;
       folk.setSign(isInStory ? "story" : state === "ready" ? "thanks" : state === "none" ? "favour" : null);
       folk.isPlaying = folk.villager.favour.item === "tag" && state === "busy";
     }
@@ -265,14 +275,7 @@ export class Quests {
       object.rotation.y = number * 1.3;
       this.scene.add(object);
     }
-    let beacon: THREE.Mesh | null = null;
-    if (item.isStory) {
-      beacon = new THREE.Mesh(this.beaconShape, this.beaconMaterial);
-      beacon.position.copy(at);
-      beacon.renderOrder = 3;
-      this.scene.add(beacon);
-    }
-    return { ...item, object, beacon };
+    return { ...item, object, beacon: item.isStory ? this.beacons.put(at) : null };
   }
 
   // ── every frame ───────────────────────────────────────────────────────────
@@ -285,12 +288,11 @@ export class Quests {
       this.toast("📖", `${BOOKS[land].title}: ${this.state.goal.text}`);
     }
     this.sparkles.update(dt);
-    this.beaconMaterial.opacity = 0.2 + 0.06 * Math.sin(seconds * 2.4);
+    this.beacons.shimmer(seconds);
     for (const folk of this.folk) folk.update(dt, seconds, me.position, camera, fur);
     for (const item of this.items.values()) {
       const { object, at, look, isStill, beacon } = item;
-      // Thinner as you come close, so that it never hides what it points at
-      if (beacon) beacon.scale.x = beacon.scale.z = Math.max(0.001, Math.min(1.6, (camera.distanceTo(at) - 5) / 14));
+      if (beacon) Beacons.thin(beacon, camera);
       if (!object) continue;
       object.visible = camera.distanceTo(at) < DRAWN_FROM;
       if (!object.visible) continue;
@@ -400,6 +402,8 @@ export class Quests {
 
     const step = storyPlace(marks, this.state.land)?.step;
     if (step?.kind === "talk" && step.villager === villager.id) return say(step.lines!, () => this.add(`${step.id}-1`));
+    const { errand } = this;
+    if (errand?.villager === villager.id) return say(errand.lines, errand.onHeard);
     const { favour, id } = villager;
     const state = favourState(villager, marks);
     if (state === "ready") {
@@ -467,20 +471,9 @@ export class Quests {
       item.beacon?.removeFromParent();
     });
     this.sparkles.dispose();
-    this.beaconShape.dispose();
-    this.beaconMaterial.dispose();
+    this.beacons.dispose();
     this.materials.plain.dispose();
     this.materials.glow.dispose();
     this.watchers.clear();
   }
-}
-
-/** A shaft of light that fades out towards the top. */
-function makeBeaconShape(): THREE.BufferGeometry {
-  const shape = new THREE.CylinderGeometry(0.34, 0.42, 16, 16, 6, true).translate(0, 8, 0);
-  const position = shape.getAttribute("position");
-  const colors = new Float32Array(position.count * 3);
-  for (let i = 0; i < position.count; i++) colors.fill(Math.max(0, 1 - position.getY(i) / 16) ** 1.5, i * 3, i * 3 + 3);
-  shape.setAttribute("color", new THREE.BufferAttribute(colors, 3));
-  return shape;
 }

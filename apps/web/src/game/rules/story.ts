@@ -32,7 +32,8 @@ export interface Step {
   /** What to call the button, for example "Light the lantern". */
   action?: string;
   look?: "bottle" | "glass" | "cog" | "lantern" | "pearl" | "cross" | "stone" | "none"
-    | "plank" | "cloth" | "honeycomb" | "crystal" | "page" | "bee";
+    | "plank" | "cloth" | "honeycomb" | "crystal" | "page" | "bee"
+    | "apple" | "jar" | "lily" | "shell" | "mushroom" | "leaf" | "note" | "firefly";
   color?: string;
   /** Said when the step is done. */
   after?: string;

@@ -307,7 +307,7 @@ function Screens({ running, isTouch, options }: { running: Running; isTouch: boo
     <>
       {/* Nothing in front of the stars: the goal is the first thing in there */}
       <div className={`contents ${screen.gazing ? "[&>*:first-child]:hidden" : ""}`}>
-      <Hud state={state} screen={screen} compass={quests.compass} friendCompass={game.friendCompass} isTouch={isTouch} onJournal={() => openJournal("story")} onAnswer={(isYes) => game.together.answer(isYes)} />
+      <Hud state={state} screen={screen} compass={quests.compass} friendCompass={game.friendCompass} pathCompass={game.pathCompass} isTouch={isTouch} onJournal={() => openJournal("story")} onPaths={() => openJournal("us")} onAnswer={(isYes) => game.together.answer(isYes)} />
       </div>
       <div className="absolute right-[max(1rem,env(safe-area-inset-right))] top-[max(1rem,env(safe-area-inset-top))] flex gap-2">
         {isTouch && <button type="button" aria-label="Take a photo" onClick={(e) => { e.currentTarget.blur(); game.takePhoto(); }} className={round}>📸</button>}

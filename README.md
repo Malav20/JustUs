@@ -50,6 +50,11 @@ call. It runs in any browser and in the apps, and uses the party ID like the mov
   notes, cottage and games, **`net/`** connects the devices. **`components/cats/`** has the screens.
 - **LiveKit** carries the game as well as the call. Each device moves its own animal and tells the others,
   15 times a second.
+- **The call looks after itself.** `net/pictures.ts` notices within seconds when a face stands still and starts
+  it again, `net/camera.ts` does the same for your own camera, and `call.ts` comes back with a new connection
+  when nothing else helps. Next to a call the game leaves a part of the graphics chip free.
+- **Two paths:** in `rules/adventures.ts` each adventure has a path for Lion, one for Strawberry, and a place
+  where they meet. What they do there together is in `play/reunion.ts`.
 - **Progress stays on your devices.** What was done is a list of marks that only grows; notes, furniture and
   special days are records where the latest change wins. Both are put together whenever you meet, so a
   note reaches the other device the next time you are both on the island. Photos are kept in the browser.

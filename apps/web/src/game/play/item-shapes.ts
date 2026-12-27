@@ -7,7 +7,8 @@ import { Builder, type BuildingMaterials } from "../world/builder";
 export type ItemLook =
   | "bottle" | "glass" | "cog" | "pearl" | "cross" | "yarn" | "fish" | "present"
   | "compass" | "chick" | "mushroom" | "lily" | "shell" | "apple" | "musicbox"
-  | "plank" | "cloth" | "honeycomb" | "crystal" | "page" | "bee" | "bell" | "float" | "hammer" | "leaf" | "jar" | "towel";
+  | "plank" | "cloth" | "honeycomb" | "crystal" | "page" | "bee" | "bell" | "float" | "hammer" | "leaf" | "jar" | "towel"
+  | "note" | "firefly";
 
 const SHAPES: Record<Exclude<ItemLook, "glass">, (b: Builder, color: string) => void> = {
   bottle(b) {
@@ -185,6 +186,23 @@ const SHAPES: Record<Exclude<ItemLook, "glass">, (b: Builder, color: string) => 
   towel(b) {
     for (let i = 0; i < 3; i++) b.box(0, -0.16 + i * 0.105, 0, 0.52 - i * 0.015, 0.095, 0.34 - i * 0.012, ["#bfe3ea", "#fffaf0", "#bfe3ea"][i]);
     b.box(0.12, -0.165, 0, 0.055, 0.325, 0.352, "#4f8fb0");
+  },
+  note(b, color) {
+    // Two notes that hold hands
+    for (const s of [-1, 1]) {
+      b.ball(s * 0.15 - 0.03, -0.17, 0, 0.085, color, [1.25, 0.9, 0.8], { roll: 0.35 });
+      b.tube(s * 0.15 + 0.055, -0.16, 0, 0.014, 0.014, 0.42, color, {}, 8);
+    }
+    b.box(0.055, 0.2, 0, 0.33, 0.075, 0.035, color, { roll: 0.12 });
+  },
+  firefly(b) {
+    b.ball(0, 0, -0.05, 0.075, "#e9ff8a", [1, 1, 1.35], { glows: true });
+    b.ball(0, 0.015, 0.075, 0.055, "#4a3a2a");
+    for (const s of [-1, 1]) {
+      b.ball(s * 0.085, 0.075, -0.01, 0.075, "#eef6ff", [1.1, 0.12, 0.7], { roll: s * 0.45 });
+      b.ball(s * 0.024, 0.04, 0.12, 0.014, "#ffffff");
+      b.tube(s * 0.02, 0.055, 0.09, 0.004, 0.004, 0.07, "#4a3a2a", { roll: -s * 0.4 }, 5);
+    }
   },
 };
 

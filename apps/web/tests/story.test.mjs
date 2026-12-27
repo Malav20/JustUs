@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { countHearts, friendshipOf, heartsToReach, joinMarks, readMarks } from "../src/game/rules/progress.ts";
 import { BOOKS, BOTH_MARK, CHAPTERS, awakeOf, glassesFound, isStepDone, marksOf, storyPlace } from "../src/game/rules/story.ts";
 import { VILLAGERS, favourMarks, favourState } from "../src/game/rules/villagers.ts";
+import { ADVENTURES } from "../src/game/rules/adventures.ts";
 import { WISHES_A_DAY, dayOf, presentOf, treatOf, wishesOf } from "../src/game/rules/daily.ts";
 import { LEVEL_OUTFITS, OUTFITS, howToGet, ownedOutfits } from "../src/game/rules/outfits.ts";
 import { FISH, HIDDEN_PLACES, YARN } from "../src/game/rules/treasures.ts";
@@ -84,6 +85,7 @@ test("everything to wear can be earned, and says how", () => {
   const marks = playStory();
   BOOKS.shore.chapters.forEach((chapter) => marks.add(`chapter-${chapter.id}`));
   marks.add(BOTH_MARK);
+  ADVENTURES.forEach(({ mark }) => marks.add(mark));
   ["date-dance-20270101", "date-stars-20270101", "date-balloon-20270101", "dates-20270101"].forEach((mark) => marks.add(mark));
   VILLAGERS.forEach((v) => marks.add(`favour-done-${v.id}`));
   YARN.forEach((_, i) => marks.add(`yarn-${i + 1}`));

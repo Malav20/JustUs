@@ -4,7 +4,7 @@ import type { Marks } from "../rules/progress";
 import type { NoteValue } from "../rules/records";
 import type { Chapter } from "../rules/story";
 import type { LandId } from "../rules/terrain";
-import type { Villager } from "../rules/villagers";
+import type { Villager, VillagerId } from "../rules/villagers";
 
 export type Popup =
   | { kind: "talk"; villager: Villager; lines: string[]; onEnd?: () => void }
@@ -36,6 +36,14 @@ export interface Compass {
   /** From straight ahead, positive to the right. */
   turn: number;
   metres: number;
+}
+
+/** What a villager says to whoever comes for it. */
+export interface Errand {
+  id: string;
+  villager: VillagerId;
+  lines: string[];
+  onHeard: () => void;
 }
 
 /** Something that the paw button could do right here. */

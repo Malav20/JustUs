@@ -1,5 +1,6 @@
 // What your animal can wear, and how you get it.
 
+import { ADVENTURES } from "./adventures.ts";
 import { countDates } from "./date.ts";
 import { countHearts, countMarks, friendshipOf, type Marks } from "./progress.ts";
 import { ALL_CHAPTERS, BOOKS, BOTH_LIGHTS, BOTH_MARK } from "./story.ts";
@@ -51,6 +52,11 @@ export const OUTFITS: Outfit[] = [
   { id: "moonpin", name: "Moon and star hairpin", icon: "🌙", slot: "head" },
   { id: "pilot", name: "Pilot's scarf", icon: "🎈", slot: "neck" },
   { id: "tophat", name: "Top hat", icon: "🎩", slot: "head" },
+  { id: "gingham", name: "Picnic scarf", icon: "🧺", slot: "neck" },
+  { id: "treasure", name: "Treasure hunter's hat", icon: "🏴‍☠️", slot: "head" },
+  { id: "headphones", name: "Headphones", icon: "🎧", slot: "head" },
+  { id: "leftheart", name: "Left half of a heart", icon: "💞", slot: "neck" },
+  { id: "rightheart", name: "Right half of a heart", icon: "💞", slot: "neck" },
 ];
 
 export const findOutfit = (id: string | null): Outfit | undefined => OUTFITS.find((outfit) => outfit.id === id);
@@ -75,6 +81,8 @@ export function howToGet(id: string): string {
     const chapter = chapters.findIndex((c) => c.outfit === id);
     if (chapter >= 0) return `Finish chapter ${chapter + 1}${land === "shore" ? " on Bramble's island" : ""}`;
   }
+  const adventure = ADVENTURES.find(({ outfits }) => outfits && Object.values(outfits).includes(id));
+  if (adventure) return `Two paths: ${adventure.title}`;
   const villager = VILLAGERS.find((v) => v.favour.outfit === id);
   if (villager) return `Do ${villager.name} a favour`;
   const level = Object.keys(LEVEL_OUTFITS).find((l) => LEVEL_OUTFITS[Number(l)] === id);
@@ -86,6 +94,7 @@ export function ownedOutfits(marks: Marks): Set<string> {
   for (const chapter of ALL_CHAPTERS) if (marks.has(`chapter-${chapter.id}`)) owned.add(chapter.outfit);
   if (marks.has(BOTH_MARK)) owned.add(BOTH_LIGHTS.outfit);
   for (const villager of VILLAGERS) if (marks.has(`favour-done-${villager.id}`)) owned.add(villager.favour.outfit);
+  for (const { mark, outfits } of ADVENTURES) if (outfits && marks.has(mark)) Object.values(outfits).forEach((id) => owned.add(id));
   for (const [id, { isOwned }] of Object.entries(DATES)) if (isOwned(marks)) owned.add(id);
   const { level } = friendshipOf(countHearts(marks));
   for (const [needed, id] of Object.entries(LEVEL_OUTFITS)) if (level >= Number(needed)) owned.add(id);
