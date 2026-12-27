@@ -8,6 +8,8 @@ import type { Celebration } from "../rules/seasons";
 import type { Sound } from "../sound";
 import { Store } from "../store";
 import type { Steering, Walker } from "../walker";
+import type { FollowCamera } from "../follow-camera";
+import type { Input } from "../input";
 import type { Island } from "../world/island";
 import type { Offer, Quests } from "./quests";
 
@@ -27,6 +29,18 @@ export interface ScreenState {
   isHome: boolean;
   /** A piece of furniture that you are moving. */
   placing: { id: string; name: string } | null;
+  /** A bar at the top of the screen, such as how much water is in the boat. share is from 0 to 1. */
+  gauge: { icon: string; text: string; share: number } | null;
+  /** You are at the fire, with the recipes open. */
+  isCooking: boolean;
+  /** What is on the fire, and since when (performance.now). */
+  cooking: { dish: string; since: number } | null;
+  /** You sit by this fire. With somebody next to you there is something to talk about. */
+  fireside: { fire: string; with: string | null; question: string | null } | null;
+  /** What the last meal does, and until when (Date.now). */
+  effect: { id: string; until: number } | null;
+  /** You sleep: the screen gets dark, with a few words. */
+  dream: string | null;
   celebrations: Celebration[];
   /** Counts up when the album has changed, and when you have just taken a photo. */
   photos: number;
@@ -34,7 +48,7 @@ export interface ScreenState {
 }
 
 export const emptyScreen = (records: Records): ScreenState => ({
-  partners: [], records, invite: null, asked: null, pair: null, clock: null, cover: null, fishing: null, isHome: false, placing: null, celebrations: [], photos: 0, flashes: 0,
+  partners: [], records, invite: null, asked: null, pair: null, clock: null, cover: null, fishing: null, isHome: false, placing: null, gauge: null, isCooking: false, cooking: null, fireside: null, effect: null, dream: null, celebrations: [], photos: 0, flashes: 0,
 });
 
 /** Changes that both of you can make, see rules/records.ts. */
@@ -93,6 +107,10 @@ export interface Stage {
   /** Your name, and an ID that stays the same on this device. */
   name: string;
   person: string;
+  view: FollowCamera;
+  input: Input;
+  /** Milliseconds that the island's clock is ahead of the real one, after sleeping through the night. */
+  clock: { ahead: number };
   /** Today's wish for two comes true, if it is this one. */
   grant(pairWish: string): void;
 }
@@ -112,6 +130,10 @@ export interface Part {
   /** May change where you go, for example when you hold tails. */
   update(frame: Frame): Steering | void;
   offers?(): Offer[];
+  /** Points the arrow somewhere for a while. */
+  readonly target?: { x: number; z: number } | null;
+  /** Another player has left the island. */
+  onGone?(id: string): void;
   dispose(): void;
 }
 

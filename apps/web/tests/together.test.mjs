@@ -8,6 +8,8 @@ import { CARRY_JOBS, COTTAGE, FISH_KINDS, FURNITURE, RACE_RINGS, ROOM, carryJobN
 import { PAIR_WISHES, dayOf, pairWishOf } from "../src/game/rules/daily.ts";
 import { groundHeight, steepness } from "../src/game/rules/terrain.ts";
 import { heartsFor } from "../src/game/rules/progress.ts";
+import { ALL_CHAPTERS } from "../src/game/rules/story.ts";
+import { VILLAGERS } from "../src/game/rules/villagers.ts";
 
 const NOW = 1_800_000_000_000;
 const note = (text, at, by, more = {}) => [`note-abc`, { kind: "letter", text, x: 1, y: 2, z: 3, from: "Lion", written: 5, isRead: false, ...more }, at, by];
@@ -81,7 +83,7 @@ test("the shortest way round for a turn", () => {
 });
 
 test("a position survives the trip, and stays small", () => {
-  const state = { t: NOW, x: 1.23456, y: -2, z: 150, heading: 3, speed: 5.6, turning: -1, isInAir: true, isSwimming: false, verticalSpeed: 6, pose: "nuzzle", lookYaw: 0.4, slopeX: 0.1, slopeY: 0 };
+  const state = { t: NOW, x: 1.23456, y: -2, z: 150, heading: 3, speed: 5.6, turning: -1, isInAir: true, isSwimming: false, isDiving: false, verticalSpeed: 6, pose: "nuzzle", lookYaw: 0.4, slopeX: 0.1, slopeY: 0 };
   const packed = packState(state);
   assert.ok(packed.length < 200, `${packed.length} bytes`);
   assert.deepEqual(readMessage(packed, NOW), { type: "state", ...state, x: 1.235 });
@@ -138,7 +140,10 @@ test("every kind of fish bites in its own water", () => {
 
 test("furniture can be earned, and fits into the room", () => {
   const all = new Set();
-  for (let i = 1; i <= 12; i++) all.add(`yarn-${i}`).add(`fish-${i}`).add(`chapter-${i}`).add(`favour-done-${i}`).add(`catch-${i}`);
+  for (let i = 1; i <= 12; i++) all.add(`yarn-${i}`).add(`fish-${i}`).add(`catch-${i}`);
+  ALL_CHAPTERS.forEach((chapter) => all.add(`chapter-${chapter.id}`));
+  VILLAGERS.forEach((v) => all.add(`favour-done-${v.id}`));
+  all.add("sea-chest").add("both-lights");
   CARRY_JOBS.forEach((job) => all.add(`carried-${job.id}`));
   all.add("raced-once").add("photo-once");
   assert.ok(FURNITURE.every((f) => f.isOwned(all)));

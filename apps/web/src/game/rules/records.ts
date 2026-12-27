@@ -31,12 +31,19 @@ export interface BestValue {
   who: string;
 }
 
+/** Anything else that both of you can change, such as a fire that burns or what is in the pantry. */
+export interface StateValue {
+  n: number;
+  text: string;
+}
+
 interface Kinds {
   note: NoteValue;
   day: DayValue;
   home: PlaceValue;
   carry: PlaceValue;
   best: BestValue;
+  state: StateValue;
 }
 
 export type Kind = keyof Kinds;
@@ -54,7 +61,7 @@ export type Records = ReadonlyMap<string, Entry>;
 export type PackedRecord = [key: string, value: Value | null, at: number, by: string];
 
 export const NOTE_LENGTH = 240;
-const KEY = /^(note|day|home|carry|best)-[a-z0-9-]{1,40}$/;
+const KEY = /^(note|day|home|carry|best|state)-[a-z0-9-]{1,40}$/;
 const MOST = 600;
 const LEAD_MS = 60 * 1000; // how far ahead another device's clock may be
 
@@ -80,6 +87,10 @@ function clean(kind: Kind, raw: unknown): Value | undefined {
   if (kind === "best") {
     const who = text(v.who, 30);
     return who !== null && isNumber(v.score, 1e6) ? { score: v.score, who } : undefined;
+  }
+  if (kind === "state") {
+    const words = text(v.text, 60);
+    return words !== null && isNumber(v.n, 1e15) ? { n: v.n, text: words } : undefined;
   }
   return isNumber(v.x) && isNumber(v.z) && isNumber(v.turn, 7) ? { x: v.x, z: v.z, turn: v.turn } : undefined;
 }

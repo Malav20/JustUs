@@ -1,25 +1,35 @@
 // All sounds are made here, without recordings: voices, chimes, sea, wind and crickets.
 
-export type Tune = "find" | "heart" | "letter" | "talk" | "level" | "wake" | "jump" | "splash" | "finale";
+export type Tune = "find" | "heart" | "letter" | "talk" | "level" | "wake" | "jump" | "splash" | "finale" | "bell" | "fireside" | "birds" | "yum" | "buoy";
 
 const NOTES: Record<Exclude<Tune, "splash">, { notes: number[]; gap: number; long: number; loud: number; wave: OscillatorType }> = {
   find: { notes: [659, 880, 1319], gap: 0.07, long: 0.35, loud: 0.16, wave: "triangle" },
+  bell: { notes: [1568, 2093, 1568], gap: 0.16, long: 1.2, loud: 0.09, wave: "sine" },
   heart: { notes: [523, 784], gap: 0.09, long: 0.4, loud: 0.15, wave: "sine" },
   letter: { notes: [392, 494, 587, 784], gap: 0.16, long: 0.9, loud: 0.12, wave: "sine" },
   talk: { notes: [440], gap: 0, long: 0.12, loud: 0.07, wave: "triangle" },
   level: { notes: [523, 659, 784, 1047, 1319], gap: 0.1, long: 0.7, loud: 0.17, wave: "triangle" },
   wake: { notes: [262, 392, 523, 659, 784, 1047], gap: 0.13, long: 1.1, loud: 0.14, wave: "sine" },
   jump: { notes: [330, 440], gap: 0.04, long: 0.1, loud: 0.035, wave: "sine" },
+  fireside: { notes: [262, 330, 392, 494, 392, 330, 294, 349, 440, 523, 440, 392], gap: 0.42, long: 1.9, loud: 0.05, wave: "sine" },
+  birds: { notes: [2093, 2637, 2349, 0, 2637, 3136, 2794, 0, 2093, 2349, 2637, 3136], gap: 0.13, long: 0.14, loud: 0.045, wave: "sine" },
+  yum: { notes: [392, 523, 494, 659], gap: 0.12, long: 0.4, loud: 0.12, wave: "triangle" },
+  buoy: { notes: [523, 1047], gap: 0.01, long: 2.2, loud: 0.03, wave: "sine" },
   finale: { notes: [392, 523, 659, 784, 659, 784, 1047, 1319, 1568], gap: 0.2, long: 1.4, loud: 0.17, wave: "triangle" },
 };
+
+const OPEN_HZ = 20000, UNDER_HZ = 520;
 
 export class Sound {
   private context: AudioContext | null = null;
   private out: GainNode | null = null;
+  private water: BiquadFilterNode | null = null;
+  private isMuffled = false;
   private noise: AudioBuffer | null = null;
   private sea: GainNode | null = null;
   private wind: GainNode | null = null;
   private crickets: GainNode | null = null;
+  private fire: GainNode | null = null;
   private volume: number;
   private readonly listeners = new AbortController();
 
@@ -45,7 +55,10 @@ export class Sound {
       this.context = context;
       this.out = context.createGain();
       this.out.gain.value = this.volume;
-      this.out.connect(context.destination);
+      this.water = context.createBiquadFilter();
+      this.water.type = "lowpass";
+      this.water.frequency.value = this.isMuffled ? UNDER_HZ : OPEN_HZ;
+      this.out.connect(this.water).connect(context.destination);
       const noise = context.createBuffer(1, context.sampleRate * 3, context.sampleRate);
       const samples = noise.getChannelData(0);
       for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
@@ -53,6 +66,7 @@ export class Sound {
       this.sea = this.murmur(420, 0.11);
       this.wind = this.murmur(900, 0.23, 0.6);
       this.crickets = this.chirping();
+      this.fire = this.murmur(260, 0.9);
     } catch {
       this.context = null; // no sound on this device; the game goes on
     }
@@ -111,6 +125,12 @@ export class Sound {
     return level;
   }
 
+  /** Under water everything sounds dull and far away. */
+  muffle(isUnder: boolean) {
+    this.isMuffled = isUnder;
+    if (this.context && this.water) this.water.frequency.setTargetAtTime(isUnder ? UNDER_HZ : OPEN_HZ, this.context.currentTime, 0.12);
+  }
+
   /** Each from 0 to 1. */
   setSurroundings(sea: number, wind: number, night: number) {
     if (!this.context) return;
@@ -158,6 +178,21 @@ export class Sound {
     level.gain.exponentialRampToValueAtTime(0.0008, now + seconds);
     source.connect(filter).connect(level).connect(out);
     source.start(now, Math.random() * 2, seconds + 0.05);
+  }
+
+  /** The low roar of a fire nearby, from 0 to 1. */
+  setFire(level: number) {
+    if (this.context) this.fire?.gain.setTargetAtTime(level * 0.16, this.context.currentTime, 0.4);
+  }
+
+  /** Dry wood that snaps, or somebody who chews. */
+  crackle(loud: number, tone = 2200 + Math.random() * 2600) {
+    this.hiss(tone, 0.018 + Math.random() * 0.03, loud);
+  }
+
+  /** Something wet in a hot pan. */
+  sizzle(seconds: number) {
+    this.hiss(3800, seconds, 0.05);
   }
 
   /** loud is from 0 to 1, for someone further away. */

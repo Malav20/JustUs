@@ -2,71 +2,33 @@
 // screens in components/cats what to show.
 
 import * as THREE from "three";
-import { dayOf, presentOf, treatOf, wishMark, wishesOf } from "../rules/daily";
+import { dayOf, treatOf, wishMark, wishesOf } from "../rules/daily";
 import { LEVEL_OUTFITS, findOutfit, ownedOutfits } from "../rules/outfits";
 import { FISH_COUNT, YARN_COUNT, countHearts, countMarks, friendshipOf, joinMarks, type Marks } from "../rules/progress";
-import { CHAPTERS, awakeOf, marksOf, storyPlace, type Chapter, type Spot } from "../rules/story";
-import { groundHeight } from "../rules/terrain";
-import type { NoteValue } from "../rules/records";
-import { FISH, HIDDEN_PLACES, YARN } from "../rules/treasures";
-import { VILLAGERS, favourMarks, favourState, hasMet, type Villager, type VillagerId } from "../rules/villagers";
+import { BEACON_HEIGHT, SHORE_PLACES } from "../rules/shore";
+import { BOOKS, BOTH_LIGHTS, BOTH_MARK, awakeOf, isBothOver, marksOf, storyPlace, type Chapter } from "../rules/story";
+import { groundHeight, landAt, type LandId } from "../rules/terrain";
+import { BELLS, HIDDEN_PLACES } from "../rules/treasures";
+import { VILLAGERS, favourMarks, favourState, hasMet, landOf, type Villager, type VillagerId } from "../rules/villagers";
 import type { Sound } from "../sound";
 import type { Walker } from "../walker";
 import { makeBuildingMaterials } from "../world/builder";
 import type { Island } from "../world/island";
 import { Folk } from "./folk";
-import { freeItem, makeItem, yarnColor, type ItemLook } from "./item-shapes";
+import { freeItem, makeItem, yarnColor } from "./item-shapes";
+import { thingsToFind, type Lying } from "./quest-items";
+import { tellFind, tellNews } from "./quest-news";
+import type { Compass, Offer, PlayState, Popup } from "./quest-types";
 import { Sparkles } from "./sparkles";
 import { isWishTrue } from "./wishes";
 
-export type Popup =
-  | { kind: "talk"; villager: Villager; lines: string[]; onEnd?: () => void }
-  | { kind: "letter"; chapter: Chapter; onEnd?: () => void }
-  | { kind: "reward"; title: string; text: string; outfit: string; onEnd?: () => void }
-  | { kind: "note"; id: string; note: NoteValue; isMine: boolean; onEnd?: () => void };
+export type { Compass, Offer, PlayState, Popup, Toast } from "./quest-types";
 
-export interface Toast {
-  id: number;
-  icon: string;
-  text: string;
-}
-
-export interface PlayState {
-  marks: Marks;
-  day: string;
-  goal: { title: string; text: string; count: string | null };
-  favours: { text: string; count: string | null }[];
-  /** What the paw button does here, or null. */
-  action: string | null;
-  popup: Popup | null;
-  toasts: Toast[];
-}
-
-/** Which way the goal is. Changes all the time, so it is read and not announced. */
-export interface Compass {
-  /** From straight ahead, positive to the right. */
-  turn: number;
-  metres: number;
-}
-
-interface Item {
-  mark: string;
-  look: ItemLook | null;
+interface Item extends Omit<Lying, "spot"> {
   at: THREE.Vector3;
   reach: number;
-  /** Null for things that you pick up by walking over them. */
-  action: string | null;
   object: THREE.Object3D | null;
   beacon: THREE.Mesh | null;
-  isStill: boolean;
-  isStory: boolean;
-}
-
-/** Something that the paw button could do right here. */
-export interface Offer {
-  distance: number;
-  action: string;
-  use: () => void;
 }
 
 export interface QuestHooks {
@@ -96,6 +58,8 @@ export class Quests {
   private readonly chatted = new Map<VillagerId, number>();
   private readonly chattedToday = new Set<VillagerId>();
   private toastCount = 0;
+  /** Where the bee was last, so that it flies on from there. */
+  private readonly beeFrom = new THREE.Vector3();
   private untilCheck = 0;
 
   constructor(
@@ -109,7 +73,7 @@ export class Quests {
     this.marks = new Set(saved);
     this.sparkles = new Sparkles(scene);
     this.folk = VILLAGERS.map((villager) => new Folk(scene, island.solids, villager));
-    this.state = { marks: this.marks, day: dayOf(new Date()), goal: { title: "", text: "", count: null }, favours: [], action: null, popup: null, toasts: [] };
+    this.state = { marks: this.marks, day: dayOf(new Date()), land: landAt(me.position.z), goal: { title: "", text: "", count: null }, favours: [], action: null, popup: null, toasts: [] };
     this.refresh();
   }
 
@@ -197,33 +161,19 @@ export class Quests {
     this.refresh();
   }
 
-  /** Works out the goal, and puts things on the island or takes them away. */
+  /** Works out the goal, and puts things on the islands or takes them away. */
   private refresh() {
     const { marks } = this;
+    const { land } = this.state;
     this.island.awake = awakeOf(marks);
-    const place = storyPlace(marks);
+    const place = storyPlace(marks, land);
+    const step = place?.step;
     const wanted = new Map<string, Omit<Item, "object" | "beacon">>();
-    const want = (mark: string, spot: Spot, look: ItemLook | null, options: { action?: string | null; isStory?: boolean; isStill?: boolean } = {}) => {
-      if (marks.has(mark)) return;
+    for (const { spot, ...thing } of thingsToFind(marks, place, this.state.day)) {
       // Things in the water float
       const y = spot.y ?? (spot.onGround ? groundHeight(spot.x, spot.z) : Math.max(groundHeight(spot.x, spot.z), this.island.solids.floorAt(spot.x, spot.z, 500)));
-      wanted.set(mark, { mark, look, at: new THREE.Vector3(spot.x, Math.max(-0.12, y), spot.z), reach: spot.reach ?? 2.1, action: options.action ?? null, isStory: Boolean(options.isStory), isStill: Boolean(options.isStill) });
-    };
-
-    const step = place?.step;
-    if (place && step && step.kind !== "talk") {
-      const look = step.look && !["none", "lantern", "stone"].includes(step.look) ? (step.look as ItemLook) : null;
-      for (const { mark, spot } of place.open) want(mark, spot, look, { action: step.kind === "visit" ? null : step.action, isStory: true, isStill: look === "cross" });
+      wanted.set(thing.mark, { ...thing, at: new THREE.Vector3(spot.x, Math.max(-0.12, y), spot.z), reach: spot.reach ?? 2.1 });
     }
-    for (const villager of VILLAGERS) {
-      const { item, spots } = villager.favour;
-      if (item === "tag" || favourState(villager, marks) !== "busy") continue;
-      spots.forEach((spot, i) => want(`favour-${villager.id}-${i + 1}`, spot, item, { isStill: item === "mushroom" || item === "lily" }));
-    }
-    YARN.forEach((spot, i) => want(`yarn-${i + 1}`, spot, "yarn"));
-    FISH.forEach((spot, i) => want(`fish-${i + 1}`, spot, "fish"));
-    const present = presentOf(this.state.day);
-    want(present.mark, present, "present", { action: "Open the present" });
 
     for (const [mark, item] of this.items) {
       if (wanted.has(mark)) continue;
@@ -245,7 +195,7 @@ export class Quests {
       marks,
       goal: place
         ? { title: `${place.number + 1}. ${place.chapter.title}`, text: step?.goal ?? "Read the letter", count: parts.length > 1 ? `${parts.filter((mark) => marks.has(mark)).length}/${parts.length}` : null }
-        : { title: "Your island", text: this.leftToFind(), count: null },
+        : { title: land === "home" ? "Your island" : "Bramble's island", text: this.leftToFind(land), count: null },
       favours: VILLAGERS.filter((v) => ["busy", "ready"].includes(favourState(v, marks))).map((v) => {
         const all = favourMarks(v);
         const isReady = favourState(v, marks) === "ready";
@@ -253,9 +203,14 @@ export class Quests {
       }),
     });
     if (place && !step) this.finishChapter(place.chapter);
+    if (isBothOver(marks) && !marks.has(BOTH_MARK)) this.tellOfBothLights();
   }
 
-  private leftToFind(): string {
+  private leftToFind(land: LandId): string {
+    if (land === "shore") {
+      const bells = BELLS.length - countMarks(this.marks, "bell-");
+      return bells ? `Still hidden: ${bells} little bell${bells > 1 ? "s" : ""}` : "The lamp is lit, and there is always room in the spring";
+    }
     const yarn = YARN_COUNT - countMarks(this.marks, "yarn-"), fish = FISH_COUNT - countMarks(this.marks, "fish-");
     if (yarn + fish) return `Still hidden: ${yarn} yarn balls and ${fish} golden fish`;
     return "Every day brings new wishes and a present";
@@ -263,33 +218,50 @@ export class Quests {
 
   private finishChapter(chapter: Chapter) {
     if (this.popups.some((popup) => popup.kind === "letter")) return;
-    const isLast = chapter === CHAPTERS[CHAPTERS.length - 1];
-    if (isLast) this.celebrate();
+    const { land, chapters } = BOOKS[this.state.land];
+    const isLast = chapter === chapters[chapters.length - 1];
+    const atHome = land === "home";
+    if (isLast) this.celebrate(land);
     this.open({
       kind: "letter", chapter,
       onEnd: () => {
         this.open({
           kind: "reward", outfit: chapter.outfit,
-          title: isLast ? "The light is back" : `Chapter ${CHAPTERS.indexOf(chapter) + 1} complete`,
-          text: isLast ? "From tonight on, everyone at sea can see it: somebody is here." : "This was tucked in with the letter.",
+          title: !isLast ? `Chapter ${chapters.indexOf(chapter) + 1} complete` : atHome ? "The light is back" : "The Answer is ready",
+          text: !isLast ? `This was tucked in with the ${atHome ? "letter" : "page"}.` : atHome ? "From tonight on, everyone at sea can see it: somebody is here." : "Two seats, one sail, and a lamp that knows where home is.",
         });
         this.add(`chapter-${chapter.id}`);
       },
     });
   }
 
-  private celebrate() {
+  private celebrate(land: LandId) {
     this.sound.play("finale");
-    this.sparkles.fireworks(116, 34, 6, 26);
+    if (land === "home") this.sparkles.fireworks(116, 34, 6, 26);
+    else this.sparkles.fireworks(SHORE_PLACES.beacon.x, BEACON_HEIGHT + 22, SHORE_PLACES.beacon.z, 26);
+  }
+
+  /** Once the lamps on both islands burn, whichever story was over first. */
+  private tellOfBothLights() {
+    if (this.popups.some((popup) => popup.kind === "letter")) return;
+    this.open({
+      kind: "letter", chapter: BOTH_LIGHTS,
+      onEnd: () => {
+        this.celebrate("home");
+        this.celebrate("shore");
+        this.open({ kind: "reward", outfit: BOTH_LIGHTS.outfit, title: "Two lights", text: "From now on the two lamps answer each other, every single night.  +20 ❤" });
+        this.add(BOTH_MARK);
+      },
+    });
   }
 
   private putDown(item: Omit<Item, "object" | "beacon">): Item {
     const { look, mark, at } = item;
     const number = Number(mark.split("-").pop());
-    const color = look === "yarn" ? yarnColor(number) : look === "glass" ? storyPlace(this.marks)?.step?.color : undefined;
+    const color = look === "yarn" ? yarnColor(number) : look === "glass" ? storyPlace(this.marks, this.state.land)?.step?.color : undefined;
     const object = look && makeItem(look, this.materials, color);
     if (object) {
-      object.position.copy(at);
+      object.position.copy(look === "bee" && this.beeFrom.distanceTo(at) < 60 ? this.beeFrom : at);
       object.rotation.y = number * 1.3;
       this.scene.add(object);
     }
@@ -306,6 +278,12 @@ export class Quests {
   // ── every frame ───────────────────────────────────────────────────────────
   update(dt: number, seconds: number, camera: THREE.Vector3, yaw: number, isUsing: boolean, isSpeaking: boolean, fur: number, offers: Offer[]) {
     const { me } = this;
+    const land = landAt(me.position.z);
+    if (land !== this.state.land) {
+      this.show({ land });
+      this.refresh();
+      this.toast("📖", `${BOOKS[land].title}: ${this.state.goal.text}`);
+    }
     this.sparkles.update(dt);
     this.beaconMaterial.opacity = 0.2 + 0.06 * Math.sin(seconds * 2.4);
     for (const folk of this.folk) folk.update(dt, seconds, me.position, camera, fur);
@@ -316,6 +294,10 @@ export class Quests {
       if (!object) continue;
       object.visible = camera.distanceTo(at) < DRAWN_FROM;
       if (!object.visible) continue;
+      if (look === "bee") {
+        this.buzz(object, at, dt, seconds);
+        continue;
+      }
       const lift = look === "cross" ? 0.05 : look === "chick" ? 0.23 + 0.16 * Math.abs(Math.sin(seconds * 5 + at.x)) : isStill ? 0.24 : 0.46 + 0.09 * Math.sin(seconds * 2 + at.x);
       object.position.y = at.y + lift;
       if (!isStill) object.rotation.y += dt * (look === "chick" ? 0.8 : 1.4);
@@ -350,9 +332,20 @@ export class Quests {
     }
   }
 
+  /** The bee flies over from the last blossom, and then goes round and round the next one. */
+  private buzz(bee: THREE.Object3D, at: THREE.Vector3, dt: number, seconds: number) {
+    const { x, z } = bee.position;
+    const goal = new THREE.Vector3(at.x + Math.cos(seconds * 2.2) * 0.45, at.y + 1.05 + 0.12 * Math.sin(seconds * 7), at.z + Math.sin(seconds * 2.2) * 0.45);
+    const gap = goal.distanceTo(bee.position);
+    bee.position.lerp(goal, Math.min(1, (5.5 * dt) / Math.max(0.05, gap))); // she never hurries
+    bee.position.y = Math.max(bee.position.y, groundHeight(bee.position.x, bee.position.z) + 0.7);
+    if (Math.hypot(bee.position.x - x, bee.position.z - z) > 1e-4) bee.rotation.y = Math.atan2(bee.position.x - x, bee.position.z - z);
+    this.beeFrom.copy(bee.position);
+  }
+
   private aim(yaw: number) {
     const { position } = this.me;
-    const step = storyPlace(this.marks)?.step;
+    const step = storyPlace(this.marks, this.state.land)?.step;
     let target: THREE.Vector3 | null = this.target && new THREE.Vector3(this.target.x, position.y, this.target.z);
     if (!target && step?.kind === "talk") target = this.folk.find((folk) => folk.villager.id === step.villager)!.walker.position;
     if (!target) {
@@ -373,20 +366,15 @@ export class Quests {
   private take(item: Item) {
     const { mark, look, at } = item;
     if (this.marks.has(mark)) return;
-    const step = item.isStory ? storyPlace(this.marks)?.step : null;
+    const step = item.isStory ? storyPlace(this.marks, this.state.land)?.step : null;
     this.sparkles.burst(at.x, at.y + 0.5, at.z, look === "glass" && step?.color ? [step.color, "#ffffff"] : SPARKLE);
-    this.sound.play(item.isStory ? "wake" : "find");
-    if (mark.startsWith("yarn-")) this.toast("🧶", `Yarn ball ${countMarks(this.marks, "yarn-") + 1} of ${YARN_COUNT}  +2 ❤`);
-    else if (mark.startsWith("fish-")) this.toast("🐟", `Golden fish ${countMarks(this.marks, "fish-") + 1} of ${FISH_COUNT}  +2 ❤`);
-    else if (mark.startsWith("present-")) this.toast("🎁", "Today's present is full of hearts!  +6 ❤");
-    else if (step?.id === "dig") {
-      const [icon, text] = [["🥾", "An old boot. Keep digging!"], ["🧅", "Another onion. Sunny will be proud."], ["🎶", "Something is singing down there!"]][countMarks(this.marks, "dig-")];
-      this.toast(icon, text);
-      this.me.animal.speak(0.3);
-    }
-    else if (mark.startsWith("favour-")) this.toast("🐾", "Got it!");
+    if (step?.id === "crystal") this.sound.play("bell", 0.6 * 1.16 ** countMarks(this.marks, "crystal-")); // each a little higher
+    else this.sound.play(item.isStory ? "wake" : mark.startsWith("bell-") ? "bell" : "find");
+    if (step?.id === "dig") this.me.animal.speak(0.3);
+    const news = tellFind(mark, step, this.marks);
+    if (news) this.toast(...news);
     this.add(mark);
-    if (step?.after && storyPlace(this.marks)?.step !== step) this.toast("✨", step.after);
+    if (step?.after && storyPlace(this.marks, this.state.land)?.step !== step) this.toast("✨", step.after);
   }
 
   private tag(folk: Folk) {
@@ -405,12 +393,12 @@ export class Quests {
     const { marks } = this;
     folk.face(this.me.position);
     this.me.faceTo(folk.walker.position);
-    this.sound.speak(folk.walker.animal.coat.species, 0.8, villager.id === "pepper" ? 1.35 : villager.id === "captain" ? 0.75 : 1);
+    this.sound.speak(folk.walker.animal.coat.species, 0.8, villager.voice ?? 1);
     folk.walker.animal.speak(0.5);
     this.chattedToday.add(villager.id);
     const say = (lines: string[], onEnd?: () => void) => this.open({ kind: "talk", villager, lines, onEnd });
 
-    const step = storyPlace(marks)?.step;
+    const step = storyPlace(marks, this.state.land)?.step;
     if (step?.kind === "talk" && step.villager === villager.id) return say(step.lines!, () => this.add(`${step.id}-1`));
     const { favour, id } = villager;
     const state = favourState(villager, marks);
@@ -439,7 +427,7 @@ export class Quests {
         this.add(treat.mark, ...(keepsake ? [`keep-${keepsake.id}`] : []));
       });
     }
-    const lines = this.island.sky.uniforms.uDark.value > 0.6 ? villager.chatAtNight : storyPlace(marks) ? villager.chat : [villager.chatAfterStory, ...villager.chat];
+    const lines = this.island.sky.uniforms.uDark.value > 0.6 ? villager.chatAtNight : storyPlace(marks, landOf(villager)) ? villager.chat : [villager.chatAfterStory, ...villager.chat];
     const turn = this.chatted.get(id) ?? 0;
     this.chatted.set(id, turn + 1);
     return say([lines[turn % lines.length]]);
@@ -460,8 +448,9 @@ export class Quests {
       this.toast("📍", `You found a secret place: ${place.name}  +5 ❤`);
       this.add(place.id);
     }
-    const doings = { me: this.me, isSpeaking, chats: this.chattedToday.size };
-    for (const wish of wishesOf(day)) {
+    const shoreChats = VILLAGERS.filter((v) => this.chattedToday.has(v.id) && landOf(v) === "shore").length;
+    const doings = { me: this.me, isSpeaking, chats: this.chattedToday.size, shoreChats };
+    for (const wish of wishesOf(day, this.state.land)) {
       const mark = wishMark(day, wish);
       if (this.marks.has(mark) || !isWishTrue(wish.id, doings)) continue;
       this.sparkles.burst(x, y + 1, z, ["#ff8fa8", "#ffe08a", "#ffffff"], 34);
@@ -484,22 +473,6 @@ export class Quests {
     this.materials.glow.dispose();
     this.watchers.clear();
   }
-}
-
-/** What the other one has just done, or null when it isn't worth telling. */
-function tellNews(mark: string, who: string): [icon: string, text: string] | null {
-  const [start] = mark.split("-");
-  const news: Record<string, [string, string]> = {
-    yarn: ["🧶", `${who} found a yarn ball!  +2 ❤`],
-    fish: ["🐟", `${who} found a golden fish!  +2 ❤`],
-    place: ["📍", `${who} found a secret place!  +5 ❤`],
-    present: ["🎁", `${who} opened today's present!  +6 ❤`],
-    wish: ["💫", `${who} made a wish come true!  +4 ❤`],
-    treat: ["🐾", `${who} got a treat from a villager!  +3 ❤`],
-    catch: ["🎣", `${who} caught something new!  +3 ❤`],
-  };
-  if (mark.startsWith("favour-done-")) return ["💛", `${who} did a favour!  +8 ❤`];
-  return news[start] ?? null;
 }
 
 /** A shaft of light that fades out towards the top. */

@@ -7,7 +7,7 @@ import type { Marks } from "../rules/progress";
 import { packRecords, type Entry, type Records } from "../rules/records";
 import { Smoother } from "../rules/smoothing";
 import type { Solids } from "../rules/solids";
-import type { Walker } from "../walker";
+import type { Seat, Walker } from "../walker";
 import type { Wire } from "./wire";
 
 const MOVING_EVERY_MS = 66;
@@ -23,10 +23,13 @@ export class Partner {
   readonly motion: Motion = standingStill();
   heading = 0;
   isSwimming = false;
+  isDiving = false;
   isAway = false;
   /** No name over its head, in hide and seek. */
   isShy = false;
   hasArrived = false;
+  /** How fast it goes, also when something carries it. */
+  pace = 0;
   readonly smoother = new Smoother<State>();
   readonly joiner = new MessageJoiner();
   private readonly label: THREE.Sprite;
@@ -57,23 +60,41 @@ export class Partner {
     this.position.set(shown.x, shown.y, shown.z);
     this.heading = shown.heading;
     this.isSwimming = shown.isSwimming;
+    this.isDiving = shown.isDiving;
     Object.assign(motion, { speed: shown.speed, turning: shown.turning, isInAir: shown.isInAir, verticalSpeed: shown.verticalSpeed, lookYaw: shown.lookYaw || 0.001 });
     // Whoever looks at another tab for a moment has fallen asleep on the island
     motion.pose = this.isAway ? "nap" : shown.pose;
-    if (this.isAway) motion.speed = 0;
+    // Whoever sits and still moves is in a boat: the boat has the speed, and not the paws
+    if (this.isAway || (shown.pose !== "stand" && shown.speed > 0.15)) motion.speed = 0;
+    this.pace = shown.speed;
     const { group } = this.animal;
     const distance = camera.distanceTo(this.position);
     group.visible = distance < 220;
     group.position.copy(this.position);
     group.quaternion.setFromEuler(this.euler.set(-shown.slopeX - (shown.isSwimming ? 0.22 : 0), this.heading, shown.slopeY * 0.7));
+    if (shown.isDiving) group.position.y += 0.04 * Math.sin(now * 0.0021);
     if (group.visible) {
       this.animal.setDistance(distance, fur);
       this.animal.update(dt, motion);
     }
     this.label.visible = group.visible && !this.isShy && distance > 2.5;
-    this.label.position.set(this.position.x, this.position.y + 1.3 * this.size, this.position.z);
+    this.placeLabel();
     const size = Math.max(0.42, distance * 0.045);
     this.label.scale.set(size * 4, size, 1);
+  }
+
+  private placeLabel() {
+    this.label.position.set(this.position.x, this.position.y + 1.3 * this.size, this.position.z);
+  }
+
+  /** Puts it on something that this device moves, such as a boat, instead of where its own news says. */
+  ride({ x, y, z, heading, pitch = 0, roll = 0 }: Seat) {
+    const { group } = this.animal;
+    this.position.set(x, y, z);
+    this.heading = heading;
+    group.position.copy(this.position);
+    group.quaternion.setFromEuler(this.euler.set(-pitch, heading, roll * 0.7));
+    this.placeLabel();
   }
 
   dispose() {
@@ -128,6 +149,7 @@ export class Partners {
   private sentPose = "";
   private count = 0;
   private readonly watching = new AbortController();
+  private readonly movers: (() => void)[] = [];
 
   constructor(private readonly scene: THREE.Scene, readonly solids: Solids, readonly myId: string, private readonly sharing: Sharing) {
     document.addEventListener("visibilitychange", () => this.send({ type: "away", isAway: document.hidden }), { signal: this.watching.signal });
@@ -142,6 +164,11 @@ export class Partners {
 
   on<T extends Message["type"]>(type: T, listener: Listener<T>) {
     this.listeners.set(type, [...(this.listeners.get(type) || []), listener as unknown as Listener<never>]);
+  }
+
+  /** Runs in every frame right after everybody has moved, and before the camera looks. */
+  afterMoving(mover: () => void) {
+    this.movers.push(mover);
   }
 
   send(message: Outgoing) {
@@ -219,15 +246,16 @@ export class Partners {
   update(dt: number, me: Walker, camera: THREE.Vector3, fur: number) {
     const now = performance.now();
     for (const partner of this.all.values()) partner.update(dt, now, camera, fur);
+    this.movers.forEach((mover) => mover());
     if (!this.wire) return;
     const { motion, position } = me;
-    const isMoving = motion.speed > 0.05 || motion.isInAir || Math.abs(motion.turning) > 0.05;
+    const isMoving = motion.speed > 0.05 || motion.isInAir || me.isDiving || me.seat !== null || Math.abs(motion.turning) > 0.05;
     if (now - this.sentAt < (isMoving ? MOVING_EVERY_MS : STILL_EVERY_MS) && motion.pose === this.sentPose) return;
     this.sentAt = now;
     this.sentPose = motion.pose;
     this.wire.send(packState({
-      t: now, x: position.x, y: position.y, z: position.z, heading: me.heading % (Math.PI * 2), speed: motion.speed, turning: Math.max(-50, Math.min(50, motion.turning)),
-      isInAir: motion.isInAir, isSwimming: me.isSwimming, verticalSpeed: Math.max(-50, motion.verticalSpeed), pose: motion.pose, lookYaw: motion.lookYaw, slopeX: me.tilt.x, slopeY: me.tilt.y,
+      t: now, x: position.x, y: position.y, z: position.z, heading: me.heading % (Math.PI * 2), speed: me.seat ? Math.max(0, me.seat.speed ?? 0) : motion.speed, turning: Math.max(-50, Math.min(50, motion.turning)),
+      isInAir: motion.isInAir, isSwimming: me.isSwimming, isDiving: me.isDiving, verticalSpeed: Math.max(-50, motion.verticalSpeed), pose: motion.pose, lookYaw: motion.lookYaw, slopeX: me.tilt.x, slopeY: me.tilt.y,
     }), false);
   }
 

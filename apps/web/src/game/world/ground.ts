@@ -1,17 +1,13 @@
 // The ground: a mesh in tiles, painted per pixel with grass, paths, sand, forest floor and rock.
 
 import * as THREE from "three";
-import { CELLS, ISLAND_SIZE, STEP, heightGrid } from "../rules/terrain";
+import { STEP, TILES, heightGrid } from "../rules/terrain";
 import { LAND_SHADER, type LandMaps } from "./maps";
 import type { Sky } from "./sky";
 
-const TILES = 5;
+const PART = 68; // metres; the ground is drawn in squares of this size, and only those in view
 
 export function makeGround(scene: THREE.Scene, maps: LandMaps, sky: Sky): { dispose(): void } {
-  const heights = heightGrid();
-  const side = CELLS + 1;
-  const at = (i: number, j: number) => heights[Math.max(0, Math.min(CELLS, j)) * side + Math.max(0, Math.min(CELLS, i))];
-
   const material = new THREE.MeshStandardMaterial({ roughness: 1 });
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, maps.uniforms, { uSnow: sky.uniforms.uSnow, uAutumn: sky.uniforms.uAutumn });
@@ -27,9 +23,11 @@ export function makeGround(scene: THREE.Scene, maps: LandMaps, sky: Sky): { disp
         vec3 land = grassColor(at, nature.b, 0.5 + 0.25 * fine);
         land = mix(land, vec3(0.16, 0.15, 0.07) * (0.8 + 0.5 * fine), nature.b * smoothstep(0.45, 0.75, landNoise(at * 0.9)) * 0.7);
         vec3 rock = mix(vec3(0.36, 0.34, 0.3), vec3(0.52, 0.48, 0.41), fine * 0.6 + grain * 0.4);
+        rock = mix(rock, rock * vec3(0.86, 0.93, 1.1) + 0.02, step(330.0, at.y)); // slate on the far shore
         land = mix(land, rock, smoothstep(0.24, 0.34, vSteep + 0.08 * (fine - 0.5)));
         // Hard, slightly ragged edges instead of a blur
         float sandy = smoothstep(0.38, 0.62, nature.g + 0.25 * (fine - 0.5));
+        sandy *= 1.0 - step(330.0, at.y) * smoothstep(0.25, 0.42, vSteep); // bare rock behind the falls
         vec3 sand = mix(vec3(0.78, 0.65, 0.4), vec3(0.9, 0.78, 0.53), landNoise(at * 0.5) * 0.6 + grain * 0.4);
         land = mix(land, sand, sandy);
         float trodden = smoothstep(0.4, 0.6, nature.r + 0.3 * (fine - 0.5));
@@ -47,9 +45,14 @@ export function makeGround(scene: THREE.Scene, maps: LandMaps, sky: Sky): { disp
   };
 
   const meshes: THREE.Mesh[] = [];
-  const cells = CELLS / TILES;
-  for (let tj = 0; tj < TILES; tj++) {
-    for (let ti = 0; ti < TILES; ti++) {
+  for (const tile of TILES) {
+    const heights = heightGrid(tile);
+    const all = tile.size / STEP;
+    const at = (i: number, j: number) => heights[Math.max(0, Math.min(all, j)) * (all + 1) + Math.max(0, Math.min(all, i))];
+    const parts = Math.round(tile.size / PART);
+    const cells = all / parts;
+    for (let part = 0; part < parts * parts; part++) {
+      const [ti, tj] = [part % parts, Math.floor(part / parts)];
       const points = new Float32Array((cells + 1) ** 2 * 3);
       const normals = new Float32Array(points.length);
       const index: number[] = [];
@@ -58,7 +61,7 @@ export function makeGround(scene: THREE.Scene, maps: LandMaps, sky: Sky): { disp
         for (let i = 0; i <= cells; i++) {
           const [gi, gj] = [ti * cells + i, tj * cells + j];
           const v = j * (cells + 1) + i;
-          points.set([gi * STEP - ISLAND_SIZE / 2, at(gi, gj), gj * STEP - ISLAND_SIZE / 2], v * 3);
+          points.set([tile.x + gi * STEP - tile.size / 2, at(gi, gj), tile.z + gj * STEP - tile.size / 2], v * 3);
           normal.set(at(gi - 1, gj) - at(gi + 1, gj), 2 * STEP, at(gi, gj - 1) - at(gi, gj + 1)).normalize().toArray(normals, v * 3);
           // Split like groundHeight() in terrain.ts, or paws would sink in
           if (i < cells && j < cells) index.push(v, v + cells + 1, v + 1, v + 1, v + cells + 1, v + cells + 2);

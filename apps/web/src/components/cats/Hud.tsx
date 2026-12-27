@@ -21,7 +21,7 @@ interface HudProps {
 /** The goal and which way it is, where your partner is, what the paw button does, and good news. */
 export function Hud({ state, screen, compass, friendCompass, isTouch, onJournal, onAnswer }: HudProps) {
   const { goal, favours, action, toasts, popup } = state;
-  const { partners, invite, asked, clock, cover } = screen;
+  const { partners, invite, asked, clock, cover, gauge } = screen;
   return (
     <>
       <div className="pointer-events-none absolute left-[max(1rem,env(safe-area-inset-left))] top-[max(1rem,env(safe-area-inset-top))] w-[min(20rem,calc(100vw-10.5rem))] space-y-2">
@@ -55,6 +55,13 @@ export function Hud({ state, screen, compass, friendCompass, isTouch, onJournal,
           <span className="min-w-[3.2rem] text-right text-amber-200">{clock.seconds}</span>
         </p>
       )}
+      {gauge && !cover && !clock && (
+        <div className={`pointer-events-none absolute left-1/2 top-[max(1rem,env(safe-area-inset-top))] flex -translate-x-1/2 items-center gap-3 px-5 py-2.5 text-base font-bold ${panel}`}>
+          <span aria-hidden="true" className="text-xl">{gauge.icon}</span>
+          {gauge.text}
+          <span className="h-2.5 w-24 overflow-hidden rounded-full bg-white/25"><span className="block h-full rounded-full bg-sky-300" style={{ width: `${Math.round(gauge.share * 100)}%` }} /></span>
+        </div>
+      )}
       {cover && (
         <div className="absolute inset-0 grid place-items-center bg-slate-950 text-center text-white">
           <div>
@@ -85,8 +92,8 @@ export function Hud({ state, screen, compass, friendCompass, isTouch, onJournal,
         ))}
       </div>
 
-      {action && !popup && !isTouch && !invite && (
-        <p className={`pointer-events-none absolute bottom-[18%] left-1/2 -translate-x-1/2 whitespace-nowrap px-5 py-2.5 text-base font-semibold ${panel}`}>
+      {action && !popup && !isTouch && !invite && !(screen.fireside && ["Another question", "Cook something"].includes(action)) && !screen.cooking && (
+        <p className={`pointer-events-none absolute ${screen.fireside ? "bottom-[42%]" : "bottom-[18%]"} left-1/2 -translate-x-1/2 whitespace-nowrap px-5 py-2.5 text-base font-semibold ${panel}`}>
           <kbd className="mr-2.5 rounded-md bg-amber-400 px-2 py-0.5 text-sm font-bold text-slate-900">E</kbd>
           {action}
         </p>

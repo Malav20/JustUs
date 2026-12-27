@@ -1,19 +1,23 @@
 // Puts the island together, and moves what moves by itself.
 
 import * as THREE from "three";
+import { findFire } from "../rules/camps";
 import { Solids } from "../rules/solids";
 import { GLASS_COLORS, awakeOf, type Awake } from "../rules/story";
-import { LIGHTHOUSE_HEIGHT, PLACES } from "../rules/terrain";
+import { LIGHTHOUSE_HEIGHT, PLACES, TILES, type LandId } from "../rules/terrain";
 import { Builder, makeBuildingMaterials, type Lamp } from "./builder";
 import { boatHull } from "./furniture";
 import { growGrass } from "./grass";
 import { makeGround } from "./ground";
 import { buildBeach, buildForest, buildHilltop, buildLighthouse, buildMeadowAndPond, buildSails, buildRaceStart, buildWindmill, buildWoodLanterns } from "./landmarks";
-import { drawMaps } from "./maps";
-import { growPlants } from "./plants";
+import { drawMaps, type LandMaps } from "./maps";
+import { HOME_FLORA, growPlants } from "./plants";
 import { fillSea } from "./sea";
 import type { Season } from "../rules/seasons";
 import { buildCottage } from "./cottage";
+import { softDot } from "./puffs";
+import { fillReef } from "./reef";
+import { buildShore } from "./shore";
 import { makeSky, type Sky } from "./sky";
 import { snowy } from "./snow";
 import { makeWeather } from "./weather";
@@ -36,6 +40,40 @@ export interface Island {
   dispose(): void;
 }
 
+/** What a part of the world needs to build itself. */
+export interface Site {
+  scene: THREE.Scene;
+  solids: Solids;
+  maps: LandMaps;
+  sky: Sky;
+  season: Season;
+  quality: Quality;
+  keepClear: { x: number; z: number }[];
+  /** Puts everything built in here together into one mesh, with its solids and lamps. */
+  build(work: (b: Builder) => void): THREE.Group;
+}
+
+/** The time that parts of the world get in every frame. */
+export interface Moment {
+  dt: number;
+  seconds: number;
+  /** 0 by day, 1 at night. */
+  dark: number;
+  awake: Awake;
+  /** Where you are, and where you look from. */
+  focus: THREE.Vector3;
+  camera: THREE.Camera;
+  /** Whether you are close enough to an island to see its small things. */
+  isNear(land: LandId): boolean;
+}
+
+export interface WorldPart {
+  update(moment: Moment): void;
+  dispose(): void;
+}
+
+/** From here on an island is only a shape in the haze: metres from its middle. */
+const SEEN_WELL = 345;
 const LIT_LAMPS = 2; // real lights are costly, so only the nearest lamps have one
 
 export function makeIsland(scene: THREE.Scene, quality: Quality, season: Season, keepClear: { x: number; z: number }[]): Island {
@@ -61,15 +99,17 @@ export function makeIsland(scene: THREE.Scene, quality: Quality, season: Season,
     return group;
   };
 
+  /** Small things on your island, which nobody sees from across the sea. */
+  const details: THREE.Object3D[] = [];
   build((b) => buildVillage(b, maps));
+  // Trodden ground round the camp fire, so that no grass grows through it
+  const camp = findFire("home")!;
+  for (let k = 0; k < 6; k++) maps.clear(camp.x, camp.z, 7.4, 3.6, (k * Math.PI) / 6);
   build((b) => buildLighthouse(b, maps));
   build(buildHilltop);
-  build(buildBeach);
-  build(buildForest);
-  build(buildWoodLanterns);
+  details.push(build(buildBeach), build(buildForest), build(buildWoodLanterns));
   build((b) => buildCottage(b, maps));
-  build(buildRaceStart);
-  build(buildMeadowAndPond);
+  details.push(build(buildRaceStart), build(buildMeadowAndPond));
   let axle = new THREE.Vector3();
   build((b) => { axle = buildWindmill(b, maps); });
   const sails = build(buildSails);
@@ -96,8 +136,11 @@ export function makeIsland(scene: THREE.Scene, quality: Quality, season: Season,
     return boat;
   });
 
+  const site: Site = { scene, solids, maps, sky, season, quality, keepClear, build };
+  const worlds: WorldPart[] = [buildShore(site), fillReef(site)];
+
   const ground = makeGround(scene, maps, sky);
-  const plants = growPlants(scene, solids, sky, keepClear);
+  const plants = growPlants(scene, solids, sky, keepClear, HOME_FLORA);
   const grass = growGrass(scene, maps, sky, quality.grass);
   const weather = makeWeather(scene, sky, season, quality.flakes);
   const sea = fillSea(scene, maps, sky);
@@ -126,7 +169,10 @@ export function makeIsland(scene: THREE.Scene, quality: Quality, season: Season,
       last = seconds;
       sky.update(time, seconds, focus, camera);
       grass.update(seconds, focus);
-      weather.update(camera, focus.y < 200);
+      // Neither in the cottage nor under water
+      const isUnderSky = focus.y < 200 && camera.position.y > 0;
+      weather.update(camera, isUnderSky);
+      sea.update(focus);
       const dark = sky.uniforms.uDark.value;
       const flicker = 1 + 0.03 * Math.sin(seconds * 11) * Math.sin(seconds * 3.7);
       materials.glow.emissiveIntensity = dark * 1.15 * flicker;
@@ -153,7 +199,14 @@ export function makeIsland(scene: THREE.Scene, quality: Quality, season: Season,
       lamps.forEach((lamp, i) => { if (lamp.wakes) halos.geometry.getAttribute("position").setY(i, lamp.wakes(awake) ? lamp.position.y : -999); });
       halos.geometry.getAttribute("position").needsUpdate = true;
       wonders.update(seconds, dark, awake);
-      fireflies.update(seconds, dark, focus);
+      const isNear = (land: LandId) => {
+        const { x, z } = TILES.find((tile) => tile.id === land)!;
+        return Math.hypot(focus.x - x, focus.z - z) < SEEN_WELL;
+      };
+      plants.setNear(isNear("home"));
+      details.forEach((group) => { group.visible = isNear("home"); });
+      worlds.forEach((part) => part.update({ dt, seconds, dark, awake, focus, camera, isNear }));
+      fireflies.update(seconds, isUnderSky ? dark : 0, focus);
       sailSpeed += ((awake.mill ? 0.45 : 0) - sailSpeed) * (1 - Math.exp(-0.5 * dt)); // they take a while to get going
       sailTurn -= sailSpeed * dt;
       sails.rotation.z = sailTurn + 0.3;
@@ -177,6 +230,7 @@ export function makeIsland(scene: THREE.Scene, quality: Quality, season: Season,
       lights.forEach((light) => { light.removeFromParent(); light.dispose(); });
       materials.plain.dispose();
       materials.glow.dispose();
+      worlds.forEach((part) => part.dispose());
       [weather, wonders, fireflies, sea, grass, plants, ground, sky, maps].forEach((part) => part.dispose());
     },
   };
@@ -201,19 +255,6 @@ function makeBeam(scene: THREE.Scene) {
   mesh.renderOrder = 3;
   scene.add(mesh);
   return mesh;
-}
-
-function softDot(): THREE.CanvasTexture {
-  const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = 64;
-  const g = canvas.getContext("2d")!;
-  const glow = g.createRadialGradient(32, 32, 0, 32, 32, 32);
-  glow.addColorStop(0, "rgba(255,255,255,1)");
-  glow.addColorStop(0.25, "rgba(255,255,255,0.45)");
-  glow.addColorStop(1, "rgba(255,255,255,0)");
-  g.fillStyle = glow;
-  g.fillRect(0, 0, 64, 64);
-  return new THREE.CanvasTexture(canvas);
 }
 
 /** A soft glow round every lamp. */

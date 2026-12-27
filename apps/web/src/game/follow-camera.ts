@@ -6,6 +6,7 @@ import type { Solids } from "./rules/solids";
 import { groundHeight } from "./rules/terrain";
 import type { Walker } from "./walker";
 
+const UNDER_M = 0.3; // the lens is never right at the water, which would cut the picture in two
 const PANEL_PX = 600; // the panels' width with their margin (see beside.ts)
 
 /** Where the animal has to be so that a panel doesn't cover it. */
@@ -13,6 +14,13 @@ export interface Room {
   place: "beside" | "above";
   /** Shows its face, and not its back. */
   isFacing: boolean;
+}
+
+/** For something bigger that carries you: the view turns with it, from farther away. */
+export interface Ride {
+  heading: number;
+  speed: number;
+  metres: number;
 }
 
 export class FollowCamera {
@@ -26,6 +34,12 @@ export class FollowCamera {
   private readonly eyeLine = new THREE.Vector3();
   private readonly back = new THREE.Vector3();
   private hasTarget = false;
+  /** Set in every frame while you sail. */
+  ride: Ride | null = null;
+  private lastRide: number | null = null;
+  private rideShare = 0;
+  private rideMetres = 9;
+  private isUnder = false;
   /** Set while a panel is open. */
   room: Room | null = null;
   private readonly shift = { x: 0, y: 0 };
@@ -44,34 +58,60 @@ export class FollowCamera {
   update(dt: number, walker: Walker, input: Input) {
     const drag = input.takeDrag();
     this.yaw -= drag.x * 0.0052;
-    this.pitch = Math.max(-0.2, Math.min(1.3, this.pitch + drag.y * 0.004));
+    // A diver looks up as well. Back in the air, the view comes down again by itself
+    const lowest = walker.isDiving ? -1.25 : -0.2;
+    this.pitch = Math.min(1.3, this.pitch + drag.y * 0.004);
+    if (this.pitch < lowest) this.pitch = walker.isDiving || this.pitch - drag.y * 0.004 >= lowest ? lowest : this.pitch + (lowest - this.pitch) * (1 - Math.exp(-4 * dt));
     this.distance = Math.max(1.9, Math.min(11, this.distance * Math.exp(drag.zoom * 0.001)));
     this.restedFor = input.isAiming ? 0 : this.restedFor + dt;
 
-    if (walker.motion.speed > 0.5 && this.restedFor > 1.2) {
-      const away = Math.atan2(Math.sin(walker.heading - this.yaw), Math.cos(walker.heading - this.yaw));
+    const { ride } = this;
+    if (ride) {
+      // Turns with the boat, so that you go on looking the same way from it
+      if (this.lastRide !== null) this.yaw += Math.atan2(Math.sin(ride.heading - this.lastRide), Math.cos(ride.heading - this.lastRide));
+      this.rideMetres = ride.metres;
+    }
+    this.lastRide = ride?.heading ?? null;
+    this.rideShare += ((ride ? 1 : 0) - this.rideShare) * (1 - Math.exp(-2.2 * dt));
+
+    const speed = ride ? ride.speed : walker.motion.speed;
+    if (speed > 0.5 && this.restedFor > (ride ? 2.5 : 1.2)) {
+      const heading = ride ? ride.heading : walker.heading;
+      const away = Math.atan2(Math.sin(heading - this.yaw), Math.cos(heading - this.yaw));
       // Not when walking towards the camera, or it would spin round
       if (Math.abs(away) < 2.3) this.yaw += away * (1 - Math.exp(-1.1 * dt));
     }
 
     this.eyeLine.copy(walker.position);
     this.eyeLine.y += 0.7 * walker.size;
+    if (ride) this.eyeLine.y += 0.5;
     if (this.target.distanceTo(this.eyeLine) > 9) this.hasTarget = false; // it was put somewhere else
-    if (this.hasTarget) this.target.lerp(this.eyeLine, 1 - Math.exp(-14 * dt));
+    // In a fast boat the view may not lag behind
+    if (this.hasTarget && !ride) this.target.lerp(this.eyeLine, 1 - Math.exp(-14 * dt));
+    else if (this.hasTarget) this.target.set(this.eyeLine.x, this.target.y + (this.eyeLine.y - this.target.y) * (1 - Math.exp(-6 * dt)), this.eyeLine.z);
     else this.target.copy(this.eyeLine);
 
     const share = this.makeRoom(dt, walker);
     const yaw = this.yaw + this.faceTurn * share, pitch = this.pitch + (0.1 - this.pitch) * share;
     const flat = Math.cos(pitch);
     this.back.set(-Math.sin(yaw) * flat, Math.sin(pitch), -Math.cos(yaw) * flat);
-    const free = this.freeDistance(this.distance + (this.faceMetres - this.distance) * share);
+    const wanted = this.distance + (this.rideMetres * Math.max(0.6, this.distance / 4.8) - this.distance) * this.rideShare;
+    const free = this.freeDistance(wanted + (this.faceMetres - wanted) * share);
     // Closer at once, so that no wall is ever in between; further away gently
     this.shownDistance = !this.hasTarget || free < this.shownDistance ? free : this.shownDistance + (free - this.shownDistance) * (1 - Math.exp(-4 * dt));
     this.hasTarget = true;
 
     const { position } = this.camera;
     position.copy(this.target).addScaledVector(this.back, this.shownDistance);
-    position.y = Math.max(position.y, groundHeight(position.x, position.z) + 0.3, 0.3);
+    this.isUnder = walker.isDiving;
+    const lowestY = groundHeight(position.x, position.z) + 0.3;
+    position.y = this.isUnder ? Math.min(-UNDER_M, Math.max(position.y, lowestY)) : Math.max(position.y, lowestY, UNDER_M);
+    // Nothing farther than the haze has to be drawn under water
+    const far = this.isUnder ? 90 : 900;
+    if (this.camera.far !== far) {
+      this.camera.far = far;
+      this.camera.updateProjectionMatrix();
+    }
     this.camera.lookAt(this.target);
   }
 
@@ -104,8 +144,9 @@ export class FollowCamera {
   private freeDistance(wanted: number): number {
     const step = 0.2;
     for (let d = 0.5; d < wanted; d += step) {
-      const { x, y, z } = this.target;
-      if (this.solids.contains(x + this.back.x * d, y + this.back.y * d, z + this.back.z * d, 0.16)) return Math.max(0.6, d - step);
+      const x = this.target.x + this.back.x * d, y = this.target.y + this.back.y * d, z = this.target.z + this.back.z * d;
+      // Over a bump it rises by itself, but a cliff stops it
+      if (this.solids.contains(x, y, z, 0.16) || groundHeight(x, z) > y + 1.3) return Math.max(0.6, d - step);
     }
     return wanted;
   }

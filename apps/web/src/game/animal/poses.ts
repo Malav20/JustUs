@@ -23,7 +23,7 @@ const REST = {
 };
 
 export type Pose = typeof REST;
-export type PoseName = "stand" | "sit" | "lie" | "nap" | "paw" | "stretch" | "shake" | "crouch" | "nuzzle" | "wash";
+export type PoseName = "stand" | "sit" | "lie" | "nap" | "paw" | "stretch" | "shake" | "crouch" | "nuzzle" | "wash" | "eat";
 
 const KEYS = Object.keys(REST) as (keyof Pose)[];
 const pose = (changes: Partial<Pose>): Pose => ({ ...REST, ...changes });
@@ -52,6 +52,13 @@ const LOAF = pose({
 });
 
 const CAT_POSES: Record<PoseName, Pose> = {
+  // Nose in the plate, elbows low
+  eat: pose({
+    y: -0.05, z: -0.05, pitch: -0.3, bend1: -0.06, bend2: 0.04, bend3: 0.2,
+    neckPitch: -1.02, headPitch: -0.72,
+    ...feet("front", 0.018, 0, 0.05, 0), ...feet("hind", 0.01, 0, 0.02, 0.05),
+    tailLift: 0.35, tailCurl: 0.12, tailSway: 0.14, tailSpeed: 2.4, lids: 0.45, ears: 0.1,
+  }),
   stand: REST,
   sit: SIT,
   lie: LOAF,
@@ -107,6 +114,14 @@ const DOG_LIE = pose({
 });
 
 const DOG_POSES: Record<PoseName, Pose> = {
+  // The same, with a tail that can't keep still
+  eat: pose({
+    ...DOG,
+    y: -0.12, z: -0.05, pitch: -0.42, bend1: -0.08, bend2: 0.04, bend3: 0.26,
+    neckPitch: -1.34, headPitch: -0.78,
+    ...feet("front", 0.04, 0, 0.1, 0), ...feet("hind", 0.01, 0, 0.02, 0.05),
+    tailLift: 0.8, tailCurl: 0.1, tailSway: 0.5, tailSpeed: 14, lids: 0.35, ears: 0.1,
+  }),
   stand: pose(DOG),
   sit: DOG_SIT,
   lie: DOG_LIE,

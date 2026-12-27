@@ -3,6 +3,7 @@
 import { randomFrom } from "./random.ts";
 import type { Marks } from "./progress.ts";
 import type { Spot } from "./story.ts";
+import type { LandId } from "./terrain.ts";
 import { VILLAGERS, type VillagerId } from "./villagers.ts";
 
 /** Such as "20270114", by the clock of this device. */
@@ -42,12 +43,26 @@ export const WISHES: Wish[] = [
   { id: "castle", text: "Sit on the sandcastle", icon: "🏰" },
 ];
 
-export const WISHES_A_DAY = 3;
+/** For Bramble's island. Their marks are "wish-<day>-shore-…". */
+export const SHORE_WISHES: Wish[] = [
+  { id: "shore-tree", text: "Climb to the top of the great tree", icon: "🌳" },
+  { id: "shore-soak", text: "Sit in the hot spring", icon: "♨️" },
+  { id: "shore-falls", text: "Swim under the waterfall", icon: "💦" },
+  { id: "shore-lavender", text: "Nap in the lavender", icon: "🪻" },
+  { id: "shore-tower", text: "Climb the tower on the headland", icon: "🏮" },
+  { id: "shore-echo", text: "Sing a song in the gorge", icon: "🎶" },
+  { id: "shore-gaze", text: "Sit on the harbour pier and look across the sea", icon: "🌅" },
+  { id: "shore-chat", text: "Chat with three of the islanders", icon: "💬" },
+];
 
-export function wishesOf(day: string): Wish[] {
-  const random = luckOf(day, "wishes");
-  const pool = [...WISHES];
-  return Array.from({ length: WISHES_A_DAY }, () => pool.splice(Math.floor(random() * pool.length), 1)[0]);
+export const WISHES_A_DAY = 3;
+export const SHORE_WISHES_A_DAY = 2;
+
+export function wishesOf(day: string, land: LandId = "home"): Wish[] {
+  const isHome = land === "home";
+  const random = luckOf(day, isHome ? "wishes" : "shore wishes");
+  const pool = isHome ? [...WISHES] : [...SHORE_WISHES];
+  return Array.from({ length: isHome ? WISHES_A_DAY : SHORE_WISHES_A_DAY }, () => pool.splice(Math.floor(random() * pool.length), 1)[0]);
 }
 
 /** One wish a day that takes both of you. */

@@ -10,10 +10,18 @@ import { COTTAGE_DOOR, ROOM_DOOR, buildRoom } from "../world/cottage";
 import { FURNITURE_SHAPES } from "./furniture-shapes";
 import { freeItem } from "./item-shapes";
 import type { Offer } from "./quests";
-import type { Frame, Part, Stage } from "./stage";
+import type { Frame, Part, Shared, Stage } from "./stage";
 
 /** Where things stand before anybody has moved them. */
 const AT_FIRST: Record<string, PlaceValue> = { rug: { x: 0, z: 0.4, turn: 0 }, bed: { x: -4.6, z: -3.2, turn: 0.5 } };
+
+/** Where the basket for two stands, and how high you lie in it. Null while it is put away. */
+export function basketSpot(shared: Shared): { x: number; y: number; z: number; turn: number } | null {
+  const at = shared.all.has("home-bed") ? shared.read("home", "bed") : AT_FIRST.bed;
+  if (!at) return null;
+  const { x, z } = insideRoom(at.x, at.z, FURNITURE.find((item) => item.id === "bed")!.size, at.turn);
+  return { x: COTTAGE.x + x, y: ROOM.y + 0.2, z: COTTAGE.z + z, turn: at.turn };
+}
 
 interface Placed {
   item: Furniture;
@@ -169,6 +177,7 @@ export class Home implements Part {
       const distance = Math.hypot(x - COTTAGE_DOOR.x, z - COTTAGE_DOOR.z);
       return distance < 1.9 && y < ROOM.y - 100 ? [{ distance, action: "Go inside", use: () => this.go(true) }] : [];
     }
+    if (me.seat) return []; // asleep in the basket
     if (this.moving) return [{ distance: -1, action: "Put it here", use: () => this.putDown() }];
     const offers: Offer[] = [];
     const toDoor = Math.hypot(x - ROOM_DOOR.x, z - ROOM_DOOR.z);

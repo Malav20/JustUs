@@ -11,13 +11,18 @@ import { MouseLook } from "./mouse-look";
 import { Partners } from "./net/partners";
 import type { Wire } from "./net/wire";
 import { Ball } from "./play/ball";
+import { Boat } from "./play/boat";
+import { Campfire } from "./play/campfire";
 import { Carry } from "./play/carry";
 import { Celebrations } from "./play/celebrations";
+import { Diving } from "./play/diving";
 import { Fishing } from "./play/fishing";
 import { Home } from "./play/home";
+import { Meals } from "./play/meals";
 import { Notes } from "./play/notes";
 import { Quests, type Compass } from "./play/quests";
 import { Race } from "./play/race";
+import { Sleep } from "./play/sleep";
 import { Shared, emptyScreen, type Frame, type Part, type ScreenState, type Stage } from "./play/stage";
 import { Together, makeGrant } from "./play/together";
 import { timeOfDay } from "./rules/clock";
@@ -25,10 +30,13 @@ import { COTTAGE, RACE_RINGS, RACE_START, CARRY_JOBS } from "./rules/pastimes";
 import type { Marks } from "./rules/progress";
 import { packRecords, type Records } from "./rules/records";
 import { seasonOf } from "./rules/seasons";
-import { CHAPTERS } from "./rules/story";
+import { ALL_CHAPTERS } from "./rules/story";
+import { CAMP_KEEP_CLEAR } from "./rules/camps";
+import { PATCHES } from "./rules/food";
 import { PLACES, groundHeight } from "./rules/terrain";
 import { Sharpness } from "./rules/sharpness";
-import { FISH, YARN } from "./rules/treasures";
+import { SHORE } from "./rules/shore";
+import { BELLS, FISH, YARN } from "./rules/treasures";
 import { VILLAGERS } from "./rules/villagers";
 import { Sound } from "./sound";
 import { Store } from "./store";
@@ -67,6 +75,8 @@ export interface Game {
   readonly together: Together;
   readonly notes: Notes;
   readonly home: Home;
+  readonly meals: Meals;
+  readonly fire: Campfire;
   /** Which way your partner is. */
   readonly friendCompass: { current: (Compass & { name: string }) | null };
   /** Lets you walk, and connects you to the others. */
@@ -86,9 +96,9 @@ const PHOTO_WIDTH = 960;
 const PHOTO_WAIT_S = 3;
 // Trees and rocks leave room for people and things to find
 const KEEP_CLEAR = [
-  ...CHAPTERS.flatMap((chapter) => chapter.steps.flatMap((step) => step.spots || [])),
-  ...VILLAGERS.flatMap((villager) => [villager.at, ...villager.favour.spots]), ...YARN, ...FISH,
-  ...RACE_RINGS, RACE_START, ...CARRY_JOBS.flatMap(({ from, to }) => [from, to]),
+  ...ALL_CHAPTERS.flatMap((chapter) => chapter.steps.flatMap((step) => step.spots || [])),
+  ...VILLAGERS.flatMap((villager) => [villager.at, ...villager.favour.spots]), ...YARN, ...FISH, ...BELLS,
+  ...RACE_RINGS, RACE_START, ...CAMP_KEEP_CLEAR, ...PATCHES, ...CARRY_JOBS.flatMap(({ from, to }) => [from, to]),
   ...[-6, 0, 6].flatMap((dx) => [-5, 0, 5, 9].map((dz) => ({ x: COTTAGE.x + dx, z: COTTAGE.z + dz }))),
 ];
 const START = { x: PLACES.village.x, z: PLACES.village.z + 5 };
@@ -141,6 +151,7 @@ export function startGame(canvas: HTMLCanvasElement, options: GameOptions): Game
     onLeave: (partner) => {
       together.leave(partner);
       carry.leave(partner.id);
+      parts.forEach((part) => part.onGone?.(partner.id));
       listPartners();
       quests.toast("🌙", `${partner.name} has gone home`);
     },
@@ -159,7 +170,8 @@ export function startGame(canvas: HTMLCanvasElement, options: GameOptions): Game
     }
   };
 
-  const base = { scene, island, me, partners, quests, sound, shared, screen, name, person };
+  const clock = { ahead: 0 };
+  const base = { scene, island, me, partners, quests, sound, shared, screen, name, person, view, input, clock };
   const stage: Stage = { ...base, grant: makeGrant(base) };
   const together = new Together(stage);
   const carry = new Carry(stage);
@@ -170,7 +182,9 @@ export function startGame(canvas: HTMLCanvasElement, options: GameOptions): Game
     view.reset(heading);
     view.distance = Math.min(view.distance, 5);
   });
-  const parts: Part[] = [new Fishing(stage), race, ball, carry, together, notes, home, new Celebrations(stage, options.today)];
+  const meals = new Meals(stage);
+  const fire = new Campfire(stage);
+  const parts: Part[] = [new Fishing(stage), race, ball, carry, together, notes, home, new Celebrations(stage, options.today), new Boat(stage), new Diving(stage), fire, meals, new Sleep(stage)];
   let ownedFor = quests.read().marks;
   quests.subscribe(() => {
     const { marks } = quests.read();
@@ -273,7 +287,7 @@ export function startGame(canvas: HTMLCanvasElement, options: GameOptions): Game
     me.animal.setDistance(view.camera.position.distanceTo(me.position), FUR_DETAIL);
     if (me.isSwimming && !wasSwimming) sound.play("splash");
 
-    quests.target = race.target ?? carry.target;
+    quests.target = parts.reduce<Part["target"]>((target, part) => target ?? part.target, null) ?? null;
     quests.update(dt, seconds, view.camera.position, view.yaw, wishes.isUsing, wishes.isSpeaking, FUR_DETAIL, input.isPaused ? [] : parts.flatMap((part) => part.offers?.() ?? []));
     const nearest = partners.nearest(me.position);
     if (!nearest || nearest.partner.isShy) friendCompass.current = null;
@@ -284,9 +298,10 @@ export function startGame(canvas: HTMLCanvasElement, options: GameOptions): Game
     }
 
     const isOutside = me.position.y < 200;
-    const out = Math.hypot(me.position.x, me.position.z);
-    sound.setSurroundings(isOutside ? Math.max(0.12, Math.min(1, (out - 80) / 45)) : 0.03, isOutside ? Math.min(1, 0.35 + me.position.y / 22) : 0, isOutside ? dark * Math.max(0, 1 - Math.max(0, out - 90) / 30) : 0);
-    island.update(options.time ?? timeOfDay(Date.now()), seconds, me.position, view.camera);
+    const out = Math.min(Math.hypot(me.position.x, me.position.z), Math.hypot(me.position.x - SHORE.x, me.position.z - SHORE.z) + 22);
+    if (me.isDiving) sound.setSurroundings(0.5, 0, 0);
+    else sound.setSurroundings(isOutside ? Math.max(0.12, Math.min(1, (out - 80) / 45)) : 0.03, isOutside ? Math.min(1, 0.35 + me.position.y / 22) : 0, isOutside ? dark * Math.max(0, 1 - Math.max(0, out - 90) / 30) : 0);
+    island.update(options.time ?? timeOfDay(Date.now() + clock.ahead), seconds, me.position, view.camera);
     if (photoIn !== null) {
       const before = Math.ceil(photoIn);
       photoIn -= dt;
@@ -302,7 +317,7 @@ export function startGame(canvas: HTMLCanvasElement, options: GameOptions): Game
   });
 
   const game: Game = {
-    input, mouse, quests, sound, screen, shared, together, notes, home, friendCompass,
+    input, mouse, quests, sound, screen, shared, together, notes, home, meals, fire, friendCompass,
     enter(wire) {
       input.isPaused = false;
       if (wire) partners.connect(wire);

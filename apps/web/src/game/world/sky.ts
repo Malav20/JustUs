@@ -36,7 +36,7 @@ const HOURS: Hour[] = [
 ];
 
 export interface Sky {
-  uniforms: { uTime: { value: number }; uHorizon: { value: THREE.Color }; uDark: { value: number }; uSnow: { value: number }; uAutumn: { value: number } };
+  uniforms: { uTime: { value: number }; uHorizon: { value: THREE.Color }; uDark: { value: number }; uSnow: { value: number }; uAutumn: { value: number }; uSun: { value: THREE.Vector3 }; uDeep: { value: THREE.Color } };
   /** time is from clock.ts; seconds only keep counting; the light falls around the focus. */
   update(time: number, seconds: number, focus: THREE.Vector3, camera: THREE.Camera): void;
   dispose(): void;
@@ -53,8 +53,11 @@ export function makeSky(scene: THREE.Scene, shadowSize = 2048): Sky {
     // From 0 to 1; set once, from the season
     uSnow: { value: 0 },
     uAutumn: { value: 0 },
+    /** The colour of the haze under water. */
+    uDeep: { value: new THREE.Color() },
   };
-  const fog = new THREE.Fog("#ffffff", 75, 430);
+  const [HAZE_FROM, HAZE_TO] = [75, 430];
+  const fog = new THREE.Fog("#ffffff", HAZE_FROM, HAZE_TO);
   scene.fog = fog;
 
   smoothShadows();
@@ -135,6 +138,25 @@ export function makeSky(scene: THREE.Scene, shadowSize = 2048): Sky {
       uniforms.uDark.value = a.dark + (b.dark - a.dark) * t;
       uniforms.uTime.value = seconds;
       fog.color.copy(uniforms.uHorizon.value);
+      fog.near = HAZE_FROM;
+      fog.far = HAZE_TO;
+      const isUnder = camera.position.y < 0 && focus.y < 100;
+      dome.visible = clouds.mesh.visible = !isUnder;
+      scene.background = isUnder ? uniforms.uDeep.value : null;
+      if (isUnder) {
+        // Greener near the waves, dark blue in the deep, and there is less light the deeper you go
+        const deep = Math.min(1, -camera.position.y / 17), dark = uniforms.uDark.value;
+        const water = uniforms.uDeep.value;
+        water.copy(colorA.set("#2fb3b8")).lerp(colorB.set("#0b4a7c"), deep ** 0.8);
+        water.lerp(colorA.set("#0f3d66").lerp(colorB.set("#071c3c"), deep), dark * 0.92);
+        fog.color.copy(water);
+        fog.near = 1;
+        fog.far = 46 - 12 * deep - 6 * dark;
+        around.color.lerp(colorA.set("#8fe8ea"), 0.65);
+        around.groundColor.lerp(colorA.set("#2f7f8c"), 0.6);
+        around.intensity *= 1 - 0.35 * deep;
+        sun.intensity *= 1 - 0.6 * deep;
+      }
 
       const angle = (time - 0.25) * Math.PI * 2;
       uniforms.uSun.value.set(Math.cos(angle), Math.sin(angle) * 0.92, 0.42).normalize();
@@ -167,6 +189,7 @@ export function makeSky(scene: THREE.Scene, shadowSize = 2048): Sky {
       sun.target.removeFromParent();
       sun.dispose();
       scene.fog = null;
+      scene.background = null;
     },
   };
 }

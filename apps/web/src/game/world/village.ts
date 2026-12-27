@@ -79,7 +79,7 @@ export function buildHouse(b: Builder, maps: LandMaps, x: number, y: number, z: 
   });
 }
 
-const shade = (color: string, by: number) => `#${new THREE.Color(color).multiplyScalar(by).getHexString()}`;
+export const shade = (color: string, by: number) => `#${new THREE.Color(color).multiplyScalar(by).getHexString()}`;
 
 function door(b: Builder, front: number, color: string) {
   b.box(0, 0.25, front + 0.03, 1.5, 2.3, 0.14, DARK_WOOD);
@@ -104,6 +104,19 @@ function window(b: Builder, x: number, y: number, z: number, yaw: number, shutte
   });
 }
 
+/** Crates like stairs, from the back up to the front corner, where the roof is lowest. Returns where they stand. */
+export function cratesToRoof(b: Builder, house: HouseStyle, side: number): number {
+  const wall = side * (house.width / 2 + 0.88);
+  const top = eavesOf(house) + 0.05;
+  const steps = Math.ceil(top / 0.95);
+  for (let k = 0; k < steps; k++) {
+    const height = (top * (k + 1)) / steps;
+    const pile = Math.max(1, Math.round(height));
+    for (let c = 0; c < pile; c++) crate(b, wall + 0.04 * side * (c % 2), (c * height) / pile, house.depth / 2 + 0.42 - (steps - 1 - k) * 1.08, 0.06 * ((c + k) % 3) - 0.06, 1, height / pile);
+  }
+  return wall;
+}
+
 export function buildVillage(b: Builder, maps: LandMaps) {
   const { x: cx, z: cz } = PLACES.village;
   const y = VILLAGE_HEIGHT;
@@ -113,16 +126,8 @@ export function buildVillage(b: Builder, maps: LandMaps) {
     const yaw = Math.atan2(cx - x, cz - z);
     buildHouse(b, maps, x, y, z, yaw, house);
     b.at(x, y, z, yaw, () => {
-      // Crates like stairs, from the back up to the front corner, where the roof is lowest
       const s = i % 2 ? 1 : -1;
-      const wall = s * (house.width / 2 + 0.88);
-      const top = eavesOf(house) + 0.05;
-      const steps = Math.ceil(top / 0.95);
-      for (let k = 0; k < steps; k++) {
-        const height = (top * (k + 1)) / steps;
-        const pile = Math.max(1, Math.round(height));
-        for (let c = 0; c < pile; c++) crate(b, wall + 0.04 * s * (c % 2), (c * height) / pile, house.depth / 2 + 0.42 - (steps - 1 - k) * 1.08, 0.06 * ((c + k) % 3) - 0.06, 1, height / pile);
-      }
+      const wall = cratesToRoof(b, house, s);
       barrel(b, wall + s * 1.15, 0, house.depth / 2 + 0.2);
       flowerPot(b, -1.35, 0, house.depth / 2 + 0.75, 1.15, i);
       flowerPot(b, 1.35, 0, house.depth / 2 + 0.75, 1.15, i + 2);

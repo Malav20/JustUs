@@ -1,11 +1,13 @@
 // Fishing: sit down at the water, wait, and pull at the right moment.
 
 import * as THREE from "three";
+import { FROM_CATCH, SET_FREE } from "../rules/food";
 import { FISHING_SPOTS, catchFish } from "../rules/pastimes";
 import { Solids } from "../rules/solids";
 import { STAY, type Steering } from "../walker";
 import { Builder, makeBuildingMaterials } from "../world/builder";
 import { freeItem } from "./item-shapes";
+import { store } from "./pantry";
 import type { Offer } from "./quests";
 import type { Frame, Part, Stage } from "./stage";
 
@@ -95,6 +97,9 @@ export class Fishing implements Part {
     if (isRecord) shared.change("best", `fish-${kind.id}`, { score: size, who: name });
     quests.toast(kind.icon, `${kind.name}, ${size} cm!${isNew ? "  A new kind  +3 ❤" : isRecord ? "  Your biggest yet!" : ""}`);
     quests.add(`catch-${kind.id}`, "fished-once");
+    const food = FROM_CATCH[kind.id];
+    if (food) quests.toast("🧺", `Into the pantry with it! You have ${store(shared, food, 1)}`);
+    else if (SET_FREE[kind.id]) quests.toast("💙", SET_FREE[kind.id]);
     // Straight on to the next one; walking off ends it
     this.cast = { ...this.cast!, age: 0, biteAt: nextBite() + 1, hasBitten: false };
     this.stage.screen.show({ fishing: "waiting" });

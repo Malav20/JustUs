@@ -1,7 +1,10 @@
-// The story: "The light between us". A cat and a dog who lived apart lit a lamp every night, so
-// each knew the other was there. You two put their light back together.
+// The stories. This one is "The light between us": a cat and a dog who lived apart lit a lamp every
+// night, so each knew the other was there. You two put their light back together.
+// The one of Bramble's island is in shore-story.ts.
 
 import type { Marks } from "./progress.ts";
+import { SHORE_BOOK, shoreAwakeOf } from "./shore-story.ts";
+import type { LandId } from "./terrain.ts";
 import type { VillagerId } from "./villagers.ts";
 
 export interface Spot {
@@ -28,14 +31,15 @@ export interface Step {
   inOrder?: boolean;
   /** What to call the button, for example "Light the lantern". */
   action?: string;
-  look?: "bottle" | "glass" | "cog" | "lantern" | "pearl" | "cross" | "stone" | "none";
+  look?: "bottle" | "glass" | "cog" | "lantern" | "pearl" | "cross" | "stone" | "none"
+    | "plank" | "cloth" | "honeycomb" | "crystal" | "page" | "bee";
   color?: string;
   /** Said when the step is done. */
   after?: string;
 }
 
 /** Parts of the island that wake up as the story goes on. */
-export type Wonder = "mill" | "lanterns" | "fountain" | "fire" | "stones" | "light";
+export type Wonder = "mill" | "lanterns" | "fountain" | "fire" | "stones" | "light" | "tree" | "bees" | "beacon";
 
 export interface Chapter {
   id: string;
@@ -44,8 +48,16 @@ export interface Chapter {
   wakes?: Wonder;
   /** The step after which it wakes; the last one if left out. */
   wakesAfter?: string;
-  letter: { from: "Pip" | "Bramble"; text: string };
+  letter: { from: "Pip" | "Bramble" | "Pip and Bramble"; text: string };
   outfit: string;
+}
+
+/** The story of one island. */
+export interface Book {
+  land: LandId;
+  title: string;
+  intro: string;
+  chapters: Chapter[];
 }
 
 export const GLASS_COLORS = ["#ff5a52", "#ff9f3d", "#5fd068", "#4fb4f0", "#b07cf0", "#ffd84a"];
@@ -195,6 +207,34 @@ export const CHAPTERS: Chapter[] = [
   },
 ];
 
+/** Each island tells its own story, and you can go back and forth between them. */
+export const BOOKS: Record<LandId, Book> = {
+  home: {
+    land: "home", title: "The light between us", chapters: CHAPTERS,
+    intro: "A cat and a dog lived apart, with the sea between them. Every night each lit a lamp, so the other would know: I'm here. Put their light back together.",
+  },
+  shore: SHORE_BOOK,
+};
+export const ALL_CHAPTERS: Chapter[] = [...CHAPTERS, ...SHORE_BOOK.chapters];
+
+/** Comes once both stories are over, whichever was first. */
+export const BOTH_LIGHTS: Chapter = {
+  id: "both",
+  title: "Two lights",
+  steps: [],
+  letter: {
+    from: "Pip and Bramble",
+    text: "Tonight two lamps are burning, one on each side.\n\nWe never did find out whose was first. Pip says Bramble's. Bramble says Pip's. We've talked it over for years, and it's one of our favourite talks.\n\nHere is what we do know. It takes one light to say 'I'm here.' It takes two for a conversation.\n\nIt was only ever sea in between.\n\nPip and Bramble",
+  },
+  outfit: "locket",
+};
+export const BOTH_MARK = "both-lights";
+export const isBothOver = (marks: Marks) => ALL_CHAPTERS.every((chapter) => marks.has(`chapter-${chapter.id}`));
+
+/** Any letter or page of the diary, by its chapter. */
+export const findChapter = (id: string): Chapter => [...ALL_CHAPTERS, BOTH_LIGHTS].find((chapter) => chapter.id === id)!;
+export const bookOf = (chapter: Chapter): Book | null => Object.values(BOOKS).find((book) => book.chapters.includes(chapter)) ?? null;
+
 const spotMark = (step: Step, i: number) => `${step.id}-${i + 1}`;
 
 /** The marks that a step leaves when it is done. */
@@ -214,11 +254,12 @@ export interface StoryPlace {
   open: { mark: string; spot: Spot }[];
 }
 
-/** Where the story is now, or null when it is over. */
-export function storyPlace(marks: Marks): StoryPlace | null {
-  const number = CHAPTERS.findIndex((chapter) => !marks.has(`chapter-${chapter.id}`));
+/** Where the story of an island is now, or null when it is over. */
+export function storyPlace(marks: Marks, land: LandId = "home"): StoryPlace | null {
+  const { chapters } = BOOKS[land];
+  const number = chapters.findIndex((chapter) => !marks.has(`chapter-${chapter.id}`));
   if (number < 0) return null;
-  const chapter = CHAPTERS[number];
+  const chapter = chapters[number];
   const step = chapter.steps.find((s) => !isStepDone(s, marks)) || null;
   let open: StoryPlace["open"] = [];
   if (step?.spots) {
@@ -229,7 +270,7 @@ export function storyPlace(marks: Marks): StoryPlace | null {
 }
 
 export function isAwake(wonder: Wonder, marks: Marks): boolean {
-  return CHAPTERS.some((chapter) => {
+  return ALL_CHAPTERS.some((chapter) => {
     if (chapter.wakes !== wonder) return false;
     const after = chapter.steps.find((step) => step.id === chapter.wakesAfter) || chapter.steps[chapter.steps.length - 1];
     return isStepDone(after, marks);
@@ -245,17 +286,32 @@ export interface Awake {
   /** One for each lantern in the forest, and each singing stone. */
   lanterns: boolean[];
   stones: boolean[];
+  /** The same for Bramble's island, see shore-story.ts. */
+  shore: ShoreAwake;
+}
+
+export interface ShoreAwake {
+  /** How far Bramble's boat is built: 0 is the bare ribs, then planks, tar, sail, and 4 is ready to sail. */
+  boat: number;
+  /** The lights in the great tree. */
+  tree: boolean;
+  /** Bees over the lavender. */
+  bees: boolean;
+  /** One for each crystal in the gorge. */
+  crystals: boolean[];
+  /** The answering light on the headland. */
+  beacon: boolean;
 }
 
 export function awakeOf(marks: Marks): Awake {
-  const spots = (id: string) => marksOf(CHAPTERS.flatMap((chapter) => chapter.steps).find((step) => step.id === id)!).map((mark) => marks.has(mark));
+  const spots = (id: string) => marksOf(ALL_CHAPTERS.flatMap((chapter) => chapter.steps).find((step) => step.id === id)!).map((mark) => marks.has(mark));
   return {
     mill: isAwake("mill", marks), fountain: isAwake("fountain", marks), fire: isAwake("fire", marks), light: isAwake("light", marks),
-    lanterns: spots("lantern"), stones: spots("stone"),
+    lanterns: spots("lantern"), stones: spots("stone"), shore: shoreAwakeOf(marks),
   };
 }
 
 /** Where something is to be found or used in the story. */
-export const spotsOf = (id: string): Spot[] => CHAPTERS.flatMap((chapter) => chapter.steps).find((step) => step.id === id)?.spots || [];
+export const spotsOf = (id: string): Spot[] => ALL_CHAPTERS.flatMap((chapter) => chapter.steps).find((step) => step.id === id)?.spots || [];
 
 export const glassesFound = (marks: Marks) => ["red", "orange", "green", "blue", "purple", "gold"].map((id) => marks.has(`${id}-1`));

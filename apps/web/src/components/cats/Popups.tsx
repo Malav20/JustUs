@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { beside, besidePanel } from "./beside";
 import { findCoat } from "@/game/animal/coats";
 import type { Popup } from "@/game/play/quests";
-import { CHAPTERS } from "@/game/rules/story";
+import { bookOf, findChapter } from "@/game/rules/story";
 import { findOutfit } from "@/game/rules/outfits";
 
 const mainButton = "min-h-[48px] rounded-full px-6 text-base font-bold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300";
@@ -59,19 +59,22 @@ function Talk({ popup, onClose, onLine }: { popup: Extract<Popup, { kind: "talk"
 }
 
 export function LetterPaper({ chapterId }: { chapterId: string }) {
-  const { letter } = CHAPTERS.find((chapter) => chapter.id === chapterId)!;
+  const { letter } = findChapter(chapterId);
   return <p className="whitespace-pre-line font-serif text-[17px] leading-relaxed text-[#4a3826]">{letter.text}</p>;
 }
 
+/** A letter, or on Bramble's island a page from the diary. */
 function Letter({ chapterId, onClose }: { chapterId: string; onClose: () => void }) {
   useGoOn(onClose);
+  const isPage = bookOf(findChapter(chapterId))?.land === "shore";
   return (
     <div className={beside}>
-      <div role="dialog" aria-label="A letter" className={`${besidePanel} overflow-y-auto rounded-lg bg-[#fbf1da] p-7 shadow-2xl ring-1 ring-[#e0c793]`}>
-        <p className="mb-4 text-center text-3xl" aria-hidden="true">💌</p>
+      <div role="dialog" aria-label={isPage ? "A page from Bramble's diary" : "A letter"} className={`${besidePanel} overflow-y-auto rounded-lg bg-[#fbf1da] p-7 shadow-2xl ring-1 ring-[#e0c793]`}>
+        <p className={`text-center text-3xl ${isPage ? "" : "mb-4"}`} aria-hidden="true">{isPage ? "📖" : "💌"}</p>
+        {isPage && <p className="mb-4 text-center text-sm font-bold text-[#8a5a34]">A page from Bramble&apos;s diary</p>}
         <LetterPaper chapterId={chapterId} />
         <p className="mt-6 text-center">
-          <button type="button" onClick={onClose} className={`${mainButton} bg-[#8a5a34] text-white hover:bg-[#754a29]`}>Keep the letter</button>
+          <button type="button" onClick={onClose} className={`${mainButton} bg-[#8a5a34] text-white hover:bg-[#754a29]`}>{isPage ? "Keep the page" : "Keep the letter"}</button>
         </p>
       </div>
     </div>

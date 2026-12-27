@@ -1,5 +1,6 @@
 // Whether one of today's wishes has just come true.
 
+import { SHORE_PLACES } from "../rules/shore";
 import { PLACES, VILLAGE_HEIGHT, groundHeight } from "../rules/terrain";
 import type { Walker } from "../walker";
 
@@ -8,8 +9,11 @@ export interface Doings {
   isSpeaking: boolean;
   /** How many villagers you have talked to today. */
   chats: number;
+  /** And how many of them live on Bramble's island. */
+  shoreChats: number;
 }
 
+const { tree, spring, falls, lavender, gorge, beacon, pier: farPier } = SHORE_PLACES;
 const { beach, meadow, village, lighthouse, windmill, hill, pier } = PLACES;
 
 const CHECKS: Record<string, (d: Doings, near: (x: number, z: number) => number, up: number) => boolean> = {
@@ -27,6 +31,14 @@ const CHECKS: Record<string, (d: Doings, near: (x: number, z: number) => number,
   pier: ({ me }, near) => me.motion.pose === "stretch" && near(pier.x, pier.z + 29.5) < 4.5,
   mill: ({ isSpeaking }, near) => isSpeaking && near(windmill.x, windmill.z) < 9,
   castle: ({ me }, near, up) => isResting(me) && near(beach.x + 1, beach.z + 5) < 1.7 && up > 0.25,
+  "shore-tree": ({ me }, near) => near(tree.x, tree.z) < 8 && me.position.y > 15,
+  "shore-soak": ({ me }, near) => (isResting(me) || me.isSwimming) && near(spring.x, spring.z) < 7.5 && me.position.y < 0.6,
+  "shore-falls": ({ me }, near) => me.isSwimming && near(falls.x, falls.z) < 8,
+  "shore-lavender": ({ me }, near) => me.motion.pose === "nap" && near(lavender.x, lavender.z) < 24,
+  "shore-tower": ({ me }, near, up) => near(beacon.x, beacon.z) < 5 && up > 4,
+  "shore-echo": ({ me, isSpeaking }, near) => isSpeaking && Math.abs(me.position.x - gorge.x) < 7 && near(gorge.x, gorge.z) < 21,
+  "shore-gaze": ({ me }, near) => isResting(me) && near(farPier.x, farPier.z - 18) < 16 && me.position.y > 0.5 && Math.abs(me.position.x) < 5,
+  "shore-chat": ({ shoreChats }) => shoreChats >= 3,
 };
 
 const isResting = (me: Walker) => ["sit", "lie", "nap"].includes(me.motion.pose);

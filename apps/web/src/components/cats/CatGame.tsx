@@ -11,8 +11,10 @@ import type { Marks } from "@/game/rules/progress";
 import { askExtension, loadSettings, saveSettings, withEmoji, type PartySettings } from "@/lib/party";
 import { AnimalPicker } from "./AnimalPicker";
 import { CallWindow } from "./CallWindow";
+import { CookPanel } from "./CookPanel";
 import { Dock, type Tool } from "./Dock";
 import { EnterScreen } from "./EnterScreen";
+import { Dream, EffectBadge, Fireside } from "./Fireside";
 import { HomePanel } from "./HomePanel";
 import { Hearts, Hud } from "./Hud";
 import { Journal, putOn, type JournalPage } from "./Journal";
@@ -187,16 +189,17 @@ function Screens({ running, isTouch, options }: { running: Running; isTouch: boo
   // ── keys and menus ────────────────────────────────────────────────────────
   useEffect(() => { if (hasEntered) input.isPaused = menu !== null && menu !== "moves"; }, [input, menu, hasEntered]);
   // Whatever there is to click on gets the pointer
-  const needsPointer = menu !== null || state.popup !== null;
+  const cook = useCallback(() => game.screen.show({ isCooking: true }), [game]);
+  const needsPointer = menu !== null || state.popup !== null || screen.isCooking;
   useEffect(() => game.mouse.setMenu(needsPointer), [game, needsPointer]);
   const isDressing = menu === "journal" && page === "wardrobe";
   // Your animal stays in view beside or above whatever is open
   const popup = state.popup?.kind;
   useEffect(() => {
     if (popup) game.makeRoom({ place: popup === "talk" ? "above" : "beside", isFacing: popup === "reward" });
-    else if (!hasEntered || menu) game.makeRoom({ place: menu === "animal" ? "above" : "beside", isFacing: menu !== "furniture" });
+    else if (!hasEntered || menu || screen.isCooking) game.makeRoom({ place: menu === "animal" ? "above" : "beside", isFacing: menu !== "furniture" && !screen.isCooking });
     else game.makeRoom(null);
-  }, [game, hasEntered, menu, popup]);
+  }, [game, hasEntered, menu, popup, screen.isCooking]);
   // A click next to a panel closes it. Dragging there turns the camera
   useEffect(() => {
     if (!menu) return;
@@ -247,13 +250,17 @@ function Screens({ running, isTouch, options }: { running: Running; isTouch: boo
         return tool.use();
       }
       if (e.code === "KeyR") game.home.turn();
-      const { isHome, placing, invite } = game.screen.read();
+      const { isHome, placing, invite, fireside, isCooking } = game.screen.read();
+      if (e.code === "KeyG" && fireside) game.screen.show({ isCooking: !isCooking });
       if (e.code === "KeyB" && isHome && !placing) setMenu((open) => (open === "furniture" ? null : "furniture"));
       if (e.code === "KeyX") {
         if (invite) game.together.answer(false);
         else if (placing) game.home.putAway();
       }
-      if (e.code === "Escape") setMenu(null);
+      if (e.code === "Escape") {
+        setMenu(null);
+        if (isCooking && !game.screen.read().cooking) game.screen.show({ isCooking: false });
+      }
       // The moves let you walk on: then you want to see where you go
       if (/^(Key[WASD]|Arrow\w+|Space)$/.test(e.code)) setMenu((open) => (open === "moves" ? null : open));
     };
@@ -314,12 +321,12 @@ function Screens({ running, isTouch, options }: { running: Running; isTouch: boo
 
       {isTouch && !needsPointer && !screen.cover && <TouchControls input={input} action={state.action} onMoves={() => setMenu("moves")} />}
       {!isTouch && !state.popup && !screen.cover && <Dock tools={tools} />}
-      {!isTouch && hasHelp && !needsPointer && !screen.cover && !screen.isHome && (
+      {!isTouch && hasHelp && !screen.fireside && screen.dream === null && !needsPointer && !screen.cover && !screen.isHome && (
         <p className="pointer-events-none absolute inset-x-0 bottom-[5.6rem] text-center text-sm font-semibold text-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.8)]">
           WASD to walk · Shift to run · Space to jump · E to use · F to speak · 1 to 6 for poses · mouse wheel to zoom{(!mouse.isWanted || mouse.isRefused) && " · drag to look"}
         </p>
       )}
-      {mouse.canLook && mouse.isWanted && !mouse.isLooking && !mouse.isRefused && !needsPointer && !screen.cover && !screen.invite && !screen.asked && (
+      {mouse.canLook && mouse.isWanted && !mouse.isLooking && !mouse.isRefused && !needsPointer && !screen.fireside && screen.dream === null && !screen.cover && !screen.invite && !screen.asked && (
         <p className="pointer-events-none absolute bottom-[27%] left-1/2 -translate-x-1/2 whitespace-nowrap rounded-2xl bg-slate-900/60 px-5 py-2.5 text-base font-semibold text-white shadow-lg backdrop-blur-md">
           🖱️ Click the island to look around with the mouse
         </p>
@@ -349,6 +356,10 @@ function Screens({ running, isTouch, options }: { running: Running; isTouch: boo
           isTouch={isTouch} onClose={close}
         />
       )}
+      {screen.isCooking && <CookPanel meals={game.meals} screen={screen} marks={state.marks} isTouch={isTouch} onClose={() => game.screen.show({ isCooking: false })} />}
+      <Dream words={screen.dream} isTouch={isTouch} />
+      {screen.effect && !needsPointer && !screen.cover && screen.dream === null && <EffectBadge effect={screen.effect} isTouch={isTouch} />}
+      {screen.fireside && !screen.isCooking && !needsPointer && !screen.cover && <Fireside fireside={screen.fireside} isTouch={isTouch} onCook={cook} onNext={() => game.fire.askAnother()} />}
       {state.popup && (
         <Popups
           key={popupKey(state.popup)} popup={state.popup} onClose={() => quests.closePopup()} onTakeDown={(note) => game.notes.takeDown(note)}

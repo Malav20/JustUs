@@ -6,7 +6,8 @@ import { Builder, type BuildingMaterials } from "../world/builder";
 
 export type ItemLook =
   | "bottle" | "glass" | "cog" | "pearl" | "cross" | "yarn" | "fish" | "present"
-  | "compass" | "chick" | "mushroom" | "lily" | "shell" | "apple" | "musicbox";
+  | "compass" | "chick" | "mushroom" | "lily" | "shell" | "apple" | "musicbox"
+  | "plank" | "cloth" | "honeycomb" | "crystal" | "page" | "bee" | "bell" | "float" | "hammer" | "leaf" | "jar" | "towel";
 
 const SHAPES: Record<Exclude<ItemLook, "glass">, (b: Builder, color: string) => void> = {
   bottle(b) {
@@ -88,6 +89,102 @@ const SHAPES: Record<Exclude<ItemLook, "glass">, (b: Builder, color: string) => 
     b.box(0, -0.2, 0, 0.74, 0.06, 0.54, "#f2c14e");
     b.box(0, 0.14, -0.2, 0.7, 0.42, 0.06, "#a35a6e", { pitch: -0.35 });
     b.tube(0.42, -0.05, 0, 0.03, 0.03, 0.12, "#f2c14e", { roll: Math.PI / 2 }, 8);
+  },
+  plank(b) {
+    for (const [i, color] of ["#b98a5c", "#c99b6a"].entries()) {
+      b.at(0, -0.12 + i * 0.09, 0, i * 0.35 - 0.15, () => {
+        b.box(0, 0, 0, 1.25, 0.07, 0.26, color);
+        for (const s of [-1, 1]) b.box(s * 0.628, 0.004, 0, 0.012, 0.062, 0.24, "#e2c08e");
+        for (const x of [-0.5, 0.5]) b.ball(x, 0.075, 0.05, 0.018, "#5d5f66", [1, 0.5, 1]);
+      });
+    }
+  },
+  cloth(b) {
+    // Sailcloth, rolled up and tied with a rope
+    const long = { roll: Math.PI / 2 };
+    b.tube(0, -0.42, 0, 0.17, 0.17, 0.84, "#fff6e6", long, 18);
+    for (const x of [-1, 1]) for (const [radius, color] of [[0.13, "#ead9bd"], [0.085, "#fffaf0"], [0.04, "#ead9bd"]] as const) b.tube(x * 0.425, -0.006, 0, radius, radius, 0.012 + (0.13 - radius) * 0.08, color, long, 16);
+    for (const x of [-0.22, 0.22]) b.shape(new THREE.TorusGeometry(0.176, 0.02, 7, 22).rotateY(Math.PI / 2), x, 0, 0, "#c0935c");
+    b.box(0, -0.005, 0.09, 0.16, 0.18, 0.17, "#4f8fb0"); // a patch
+    b.box(0.0, -0.17, -0.12, 0.8, 0.02, 0.24, "#fffaf0", { pitch: 0.12 }); // the loose end
+  },
+  honeycomb(b) {
+    for (let q = -2; q <= 2; q++) {
+      for (let r = -2; r <= 2; r++) {
+        if (Math.abs(q + r) > 2) continue;
+        const [x, y] = [0.155 * (q + r / 2), 0.134 * r];
+        b.tube(x, y - 0.06, 0, 0.086, 0.086, 0.12, (q + r * 2) % 3 ? "#f5b638" : "#ffd366", { pitch: Math.PI / 2 }, 6);
+        b.tube(x, y - 0.065, 0, 0.056, 0.056, 0.13, (q * 3 + r) % 4 ? "#d98a1e" : "#fff0b8", { pitch: Math.PI / 2 }, 6);
+      }
+    }
+    b.ball(0.12, -0.36, 0.02, 0.045, "#ffc53a", [0.7, 1.5, 0.7]);
+  },
+  crystal(b) {
+    const shard = (x: number, y: number, z: number, size: number, color: string, roll = 0) =>
+      b.shape(new THREE.OctahedronGeometry(size).scale(0.55, 1.5, 0.55), x, y, z, color, { roll, glows: true });
+    shard(0, 0.06, 0, 0.27, "#9ff0ea");
+    shard(-0.17, -0.1, 0.05, 0.16, "#c7b6ff", 0.45);
+    shard(0.17, -0.12, -0.03, 0.15, "#ffc4e4", -0.5);
+    b.ball(0, -0.32, 0, 0.17, "#7d7a86", [1.4, 0.45, 1.1]);
+  },
+  page(b) {
+    b.at(0, 0, 0, 0, () => {
+      b.box(0, -0.24, 0, 0.36, 0.48, 0.012, "#fbf0d4", { roll: 0.12 });
+      for (let i = 0; i < 6; i++) for (const s of [-1, 1]) b.box(i === 5 ? -0.05 : 0, 0.14 - i * 0.062, s * 0.009, i === 5 ? 0.14 : 0.25, 0.014, 0.004, "#8a6a4a", { roll: 0.12 });
+      for (const s of [-1, 1]) b.ball(0.1, -0.17, s * 0.009, 0.03, "#c8443c", [1, 1, 0.15]); // a paw for a signature
+    });
+  },
+  bee(b) {
+    b.ball(0, 0, 0, 0.15, "#ffc53a", [0.85, 0.85, 1.25]);
+    for (const z of [-0.07, 0.03]) b.shape(new THREE.TorusGeometry(0.118, 0.026, 7, 18), 0, 0, z, "#33261c");
+    b.ball(0, 0.03, 0.17, 0.085, "#33261c");
+    for (const s of [-1, 1]) {
+      b.ball(s * 0.045, 0.06, 0.235, 0.022, "#ffffff");
+      b.tube(s * 0.035, 0.1, 0.2, 0.007, 0.005, 0.09, "#33261c", { roll: -s * 0.35 }, 5);
+      b.ball(s * 0.15, 0.13, -0.01, 0.12, "#e8f6ff", [1, 0.1, 0.62], { roll: s * 0.45, yaw: s * 0.4 });
+    }
+    b.shape(new THREE.ConeGeometry(0.025, 0.08, 6), 0, 0, -0.215, "#33261c", { pitch: -Math.PI / 2 });
+  },
+  bell(b) {
+    b.tube(0, -0.12, 0, 0.17, 0.085, 0.2, "#f2c14e", {}, 18);
+    b.tube(0, -0.15, 0, 0.19, 0.175, 0.04, "#ffd976", {}, 18);
+    b.shape(new THREE.SphereGeometry(0.086, 14, 7, 0, Math.PI * 2, 0, Math.PI / 2), 0, 0.08, 0, "#f2c14e");
+    b.shape(new THREE.TorusGeometry(0.035, 0.012, 6, 14), 0, 0.185, 0, "#d9a93b");
+    b.ball(0, -0.17, 0, 0.042, "#a87c2a");
+    for (const s of [-1, 1]) b.shape(new THREE.TorusGeometry(0.055, 0.018, 7, 14).scale(1.3, 0.85, 1), s * 0.075, 0.13, 0.05, "#5f9fd0", { roll: s * 0.5 });
+  },
+  float(b) {
+    b.ball(0, 0, 0, 0.24, "#d9483b", [1, 0.92, 1]);
+    b.tube(0, -0.055, 0, 0.243, 0.243, 0.12, "#fbf5ea", {}, 20);
+    b.tube(0, 0.18, 0, 0.045, 0.04, 0.12, "#5d5f66", {}, 8);
+    b.shape(new THREE.TorusGeometry(0.05, 0.014, 6, 14), 0, 0.33, 0, "#c0935c");
+  },
+  hammer(b) {
+    b.tube(0, -0.34, 0, 0.032, 0.036, 0.6, "#c99b6a", { roll: 0.35 }, 8);
+    b.at(-0.1, 0.24, 0, 0, () => {
+      b.box(0, -0.06, 0, 0.3, 0.12, 0.12, "#6b7280", { roll: 0.35 });
+      b.tube(-0.15, -0.105, 0, 0.075, 0.075, 0.07, "#8b93a3", { roll: 0.35 + Math.PI / 2 }, 10);
+    });
+    b.tube(0.105, -0.36, 0, 0.042, 0.042, 0.12, "#d9483b", { roll: 0.35 }, 8);
+  },
+  leaf(b) {
+    const leaf = new THREE.Shape();
+    leaf.moveTo(0, -0.3).bezierCurveTo(-0.32, -0.12, -0.24, 0.2, 0, 0.36).bezierCurveTo(0.24, 0.2, 0.32, -0.12, 0, -0.3);
+    b.shape(new THREE.ExtrudeGeometry(leaf, { depth: 0.012, bevelEnabled: false, curveSegments: 8 }), 0, 0, 0, "#e2452f", { pitch: -0.9 });
+    b.shape(new THREE.BoxGeometry(0.018, 0.74, 0.02), 0, -0.005, 0.014, "#a82c20", { pitch: -0.9 });
+    for (let i = 0; i < 4; i++) b.shape(new THREE.BoxGeometry(i === 3 ? 0.12 : 0.24, 0.016, 0.006).translate(0.005, 0.13 - i * 0.085, 0.022), 0, 0, 0, "#ffe9c9", { pitch: -0.9 });
+  },
+  jar(b) {
+    b.tube(0, -0.2, 0, 0.135, 0.145, 0.27, "#f0a52a", {}, 16);
+    b.tube(0, 0.07, 0, 0.145, 0.11, 0.05, "#f7c565", {}, 16);
+    b.tube(0, 0.12, 0, 0.13, 0.13, 0.06, "#b58ae0", {}, 16);
+    b.tube(0, 0.09, 0, 0.175, 0.125, 0.045, "#cdb0ee", {}, 16);
+    b.box(0, -0.13, 0.132, 0.15, 0.12, 0.03, "#fff6e6");
+    b.ball(0, -0.07, 0.15, 0.026, "#ffc53a", [1.3, 0.9, 0.4]);
+  },
+  towel(b) {
+    for (let i = 0; i < 3; i++) b.box(0, -0.16 + i * 0.105, 0, 0.52 - i * 0.015, 0.095, 0.34 - i * 0.012, ["#bfe3ea", "#fffaf0", "#bfe3ea"][i]);
+    b.box(0.12, -0.165, 0, 0.055, 0.325, 0.352, "#4f8fb0");
   },
 };
 

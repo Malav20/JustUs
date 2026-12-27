@@ -1,13 +1,46 @@
-// The shape of the island: how high the ground is, where the paths run and what grows where.
+// The shape of the world: how high the ground is, where the paths run and what grows where.
 // The same on every device. The sea is at height 0; +x is east and +z is south.
+// The world is measured in three tiles: your island, the reef, and Bramble's island (shore.ts).
 
 import { noise, ramp } from "./random.ts";
+import { REEF, reefHeight } from "./reef.ts";
+import { SHORE, shoreHeight, shoreNature, shorePathDistance } from "./shore.ts";
 
 export const ISLAND_SIZE = 340;
 export const STEP = 1; // metres between two measured heights
 export const CELLS = ISLAND_SIZE / STEP;
 const HALF = ISLAND_SIZE / 2;
 const SEA_FLOOR = -6;
+
+export type LandId = "home" | "shore";
+export interface Tile {
+  id: LandId | "reef";
+  /** Its middle, and how long each side is. */
+  x: number;
+  z: number;
+  size: number;
+}
+/** From north to south, one right after the other. */
+export const TILES: readonly Tile[] = [{ id: "home", x: 0, z: 0, size: ISLAND_SIZE }, { id: "reef", ...REEF }, { id: "shore", ...SHORE, size: ISLAND_SIZE }];
+const [HOME_TILE, REEF_TILE, SHORE_TILE] = TILES;
+
+export const tileAt = (z: number): Tile => (z <= HALF ? HOME_TILE : z < SHORE_TILE.z - HALF ? REEF_TILE : SHORE_TILE);
+/** Which island is nearer. */
+export const landAt = (z: number): LandId => (z < REEF.z ? "home" : "shore");
+
+/** Moves a swimmer back who strays from the islands and the reef between them. */
+export function keepNear(x: number, z: number): [x: number, z: number] {
+  const lane = { left: -76, right: 76, top: 120, bottom: 390 };
+  if (x > lane.left && x < lane.right && z > lane.top && z < lane.bottom) return [x, z];
+  let best: [number, number] = [Math.max(lane.left, Math.min(lane.right, x)), Math.max(lane.top, Math.min(lane.bottom, z))];
+  for (const [middle, reach] of [[HOME_TILE.z, 158], [SHORE_TILE.z, 134]]) {
+    const out = Math.hypot(x, z - middle);
+    if (out <= reach) return [x, z];
+    const back: [number, number] = [(x * reach) / out, middle + ((z - middle) * reach) / out];
+    if (Math.hypot(back[0] - x, back[1] - z) < Math.hypot(best[0] - x, best[1] - z)) best = back;
+  }
+  return best;
+}
 
 export const PLACES = {
   village: { x: 6, z: 82 },
@@ -36,6 +69,7 @@ const PATHS: [number, number][][] = [
 
 /** Metres from the middle of the nearest path. */
 export function pathDistance(x: number, z: number): number {
+  if (z > HALF) return tileAt(z) === SHORE_TILE ? shorePathDistance(x, z) : Infinity;
   let nearest = Infinity;
   for (const path of PATHS) {
     for (let i = 1; i < path.length; i++) {
@@ -78,25 +112,31 @@ function shape(x: number, z: number): number {
   return h;
 }
 
-let grid: Float32Array | null = null;
+const SHAPES = { home: shape, reef: reefHeight, shore: shoreHeight };
+const grids = new Map<Tile["id"], Float32Array>();
 
-/** Every measured height, row by row from the north-west corner. */
-export function heightGrid(): Float32Array {
+/** Every measured height of a tile, row by row from its north-west corner. */
+export function heightGrid(tile: Tile = HOME_TILE): Float32Array {
+  let grid = grids.get(tile.id);
   if (grid) return grid;
-  const side = CELLS + 1;
+  const side = tile.size / STEP + 1;
+  const measure = SHAPES[tile.id];
   grid = new Float32Array(side * side);
   for (let j = 0; j < side; j++) {
-    for (let i = 0; i < side; i++) grid[j * side + i] = shape(i * STEP - HALF, j * STEP - HALF);
+    for (let i = 0; i < side; i++) grid[j * side + i] = measure(tile.x + i * STEP - tile.size / 2, tile.z + j * STEP - tile.size / 2);
   }
+  grids.set(tile.id, grid);
   return grid;
 }
 
 /** The height of the ground, exactly on the triangles that are drawn. */
 export function groundHeight(x: number, z: number): number {
-  const heights = heightGrid();
-  const side = CELLS + 1;
-  const gx = Math.max(0, Math.min(CELLS - 1e-6, (x + HALF) / STEP));
-  const gz = Math.max(0, Math.min(CELLS - 1e-6, (z + HALF) / STEP));
+  const tile = tileAt(z);
+  const heights = heightGrid(tile);
+  const cells = tile.size / STEP;
+  const side = cells + 1;
+  const gx = Math.max(0, Math.min(cells - 1e-6, (x - tile.x + tile.size / 2) / STEP));
+  const gz = Math.max(0, Math.min(cells - 1e-6, (z - tile.z + tile.size / 2) / STEP));
   const i = Math.floor(gx), j = Math.floor(gz);
   const fx = gx - i, fz = gz - j;
   const at = j * side + i;
@@ -123,6 +163,9 @@ export interface Nature {
 /** What the ground is like here, each from 0 to 1. */
 export function natureAt(x: number, z: number): Nature {
   const h = groundHeight(x, z);
+  const tile = tileAt(z);
+  if (tile === REEF_TILE) return { path: 0, sand: 1, forest: 0, flowers: 0 };
+  if (tile === SHORE_TILE) return shoreNature(x, z, h);
   const { village, forest, meadow, beach, lighthouse, hill, pond } = PLACES;
   const wobble = noise(x / 3 + 11, z / 3 + 11) - 0.5;
   const square = ramp(11.5, 10, gap(x, z, village) + wobble);

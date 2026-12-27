@@ -17,6 +17,7 @@ export class Input {
   private readonly pointers = new Map<number, { x: number; y: number }>();
   private readonly stick = { x: 0, y: 0 };
   private wantsJump = false;
+  private jumpedAt = -Infinity;
   private wantsUse = false;
   private pose: PoseName | null = null;
   private wantsVoice = false;
@@ -73,7 +74,10 @@ export class Input {
   }
 
   // For buttons on the screen
-  jump() { this.wantsJump = true; }
+  jump() {
+    this.wantsJump = true;
+    this.jumpedAt = performance.now();
+  }
   use() { this.wantsUse = true; }
   speak() { this.wantsVoice = true; }
   takeUp(pose: PoseName) { this.pose = pose; }
@@ -91,6 +95,11 @@ export class Input {
     if (!x && !y) return { ...this.stick };
     const length = Math.hypot(x, y);
     return { x: x / length, y: y / length };
+  }
+
+  /** A diver goes up for as long as Space is held, and for a moment after each tap on the button. */
+  get isRising(): boolean {
+    return !this.isHeld && (this.held.has("Space") || performance.now() - this.jumpedAt < 650);
   }
 
   get isRunning(): boolean {

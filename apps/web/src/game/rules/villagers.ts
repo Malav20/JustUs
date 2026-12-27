@@ -1,9 +1,13 @@
-// The animals who live on the island: who they are, what they say, and what they like to give.
+// The animals who live on the two islands: who they are, what they say, and what they like to give.
+// Those of Bramble's island are in shore-villagers.ts.
 
 import type { Marks } from "./progress.ts";
+import { SHORE_VILLAGERS } from "./shore-villagers.ts";
 import type { Spot } from "./story.ts";
+import { landAt, type LandId } from "./terrain.ts";
 
-export type VillagerId = "captain" | "miller" | "professor" | "nana" | "sunny" | "baker" | "pepper";
+export type VillagerId = "captain" | "miller" | "professor" | "nana" | "sunny" | "baker" | "pepper"
+  | "moss" | "barnaby" | "thistle" | "juniper" | "miso" | "twig";
 
 export interface Keepsake {
   id: string;
@@ -17,7 +21,8 @@ export interface Favour {
   goal: string;
   hint: string;
   thanks: string[];
-  item: "compass" | "chick" | "mushroom" | "lily" | "shell" | "apple" | "tag";
+  item: "compass" | "chick" | "mushroom" | "lily" | "shell" | "apple" | "tag"
+    | "float" | "hammer" | "leaf" | "jar" | "towel";
   /** For tag: how often to catch them. */
   times?: number;
   spots: Spot[];
@@ -32,6 +37,8 @@ export interface Villager {
   collar: string | null;
   pose: "sit" | "lie" | "stand";
   at: Spot & { heading: number };
+  /** How high it speaks; 1 if left out. */
+  voice?: number;
   /** Said one at a time, in turn. */
   chat: string[];
   chatAtNight: string[];
@@ -40,9 +47,9 @@ export interface Villager {
   favour: Favour;
 }
 
-export const VILLAGERS: Villager[] = [
+const HOME_VILLAGERS: Villager[] = [
   {
-    id: "captain", name: "Captain Biscuit", coat: "tabby", hat: "cap", collar: "#2f4f7a", pose: "sit", at: { x: 7.1, z: 130.5, heading: -2.6 },
+    id: "captain", name: "Captain Biscuit", coat: "tabby", hat: "cap", collar: "#2f4f7a", pose: "sit", at: { x: 7.1, z: 130.5, heading: -2.6 }, voice: 0.75,
     chat: [
       "Fish are like good friends. You can't hurry them.",
       "I sailed round the world once. The best part was seeing this pier again.",
@@ -146,7 +153,7 @@ export const VILLAGERS: Villager[] = [
     },
   },
   {
-    id: "pepper", name: "Pepper", coat: "black", hat: "party", collar: "#8fd3ff", pose: "sit", at: { x: 1.5, z: 70, heading: 0.3 },
+    id: "pepper", name: "Pepper", coat: "black", hat: "party", collar: "#8fd3ff", pose: "sit", at: { x: 1.5, z: 70, heading: 0.3 }, voice: 1.35,
     chat: [
       "I'm the fastest kitten in the village! I'm also the only one!",
       "I climbed to the very top of the lighthouse once. Then I had to be carried down.",
@@ -163,6 +170,10 @@ export const VILLAGERS: Villager[] = [
     },
   },
 ];
+
+export const VILLAGERS: Villager[] = [...HOME_VILLAGERS, ...SHORE_VILLAGERS];
+
+export const landOf = (villager: Villager): LandId => landAt(villager.at.z);
 
 export const findVillager = (id: VillagerId): Villager => VILLAGERS.find((v) => v.id === id)!;
 

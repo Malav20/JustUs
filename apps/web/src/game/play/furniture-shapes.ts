@@ -170,6 +170,51 @@ export const FURNITURE_SHAPES: Record<string, (b: Builder) => void> = {
     b.tube(0, 0.52, 0, 0.09, 0.24, 0.34, "#f2c14e", {}, 18);
     for (const s of [-1, 1]) b.shape(new THREE.TorusGeometry(0.11, 0.022, 6, 14), s * 0.24, 0.7, 0, "#f2c14e");
   },
+  beelamp(b) {
+    b.box(0, 0, 0, 0.46, 0.5, 0.46, WOOD);
+    b.box(0, 0.5, 0, 0.54, 0.05, 0.54, DARK);
+    for (let i = 0; i < 6; i++) b.tube(0, 0.55 + i * 0.09, 0, 0.23 - i * i * 0.0052, 0.23 - (i + 1) * (i + 1) * 0.0052, 0.095, i % 2 ? "#ffd98a" : "#ffcf6a", { glows: true }, 18);
+    b.shape(new THREE.CylinderGeometry(0.05, 0.05, 0.04, 12).rotateX(Math.PI / 2), 0, 0.68, 0.225, "#4a3420");
+    for (const [x, y, z] of [[0.3, 0.95, 0.12], [-0.27, 1.12, 0.1]]) {
+      b.ball(x, y, z, 0.045, "#f2b93b", [1, 0.85, 1.35]);
+      b.ball(x, y, z + 0.012, 0.046, "#33261c", [1, 0.85, 0.3]);
+      for (const s of [-1, 1]) b.ball(x + s * 0.035, y + 0.045, z, 0.03, "#ffffff", [1, 0.25, 0.7]);
+    }
+  },
+  ship(b) {
+    b.box(0, 0, 0, 1.1, 0.56, 0.5, WOOD);
+    b.box(0, 0.56, 0, 1.2, 0.05, 0.58, DARK);
+    for (const s of [-1, 1]) b.box(s * 0.3, 0.61, 0, 0.05, 0.1, 0.3, DARK);
+    b.shape(new THREE.SphereGeometry(1, 18, 7, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2).scale(0.44, 0.2, 0.17), 0, 0.88, 0, "#5a8fb0");
+    b.shape(new THREE.TorusGeometry(1, 0.05, 6, 28).rotateX(Math.PI / 2).scale(0.44, 0.35, 0.17), 0, 0.88, 0, "#fff4ea");
+    b.tube(0.03, 0.8, 0, 0.014, 0.01, 0.75, DARK, {}, 6);
+    const sail = (points: [number, number][], color: string) => b.shape(new THREE.BufferGeometry().setFromPoints(points.map(([x, y]) => new THREE.Vector3(x, y, 0))), 0, 0, 0, color);
+    sail([[0.0, 0.96], [-0.38, 0.96], [0.0, 1.5]], "#fff4ea");
+    sail([[0.06, 0.96], [0.4, 0.94], [0.06, 1.42]], "#e8735a");
+    b.box(0.1, 1.53, 0, 0.12, 0.06, 0.01, "#f2c14e");
+  },
+  chest(b) {
+    b.box(0, 0, 0, 1.1, 0.42, 0.66, "#8a5a34");
+    b.shape(new THREE.CylinderGeometry(0.33, 0.33, 1.1, 14, 1, false, 0, Math.PI).rotateZ(Math.PI / 2).rotateX(-0.75), 0, 0.5, -0.12, "#a06a3e");
+    for (const x of [-0.42, 0, 0.42]) b.box(x, 0, 0.005, 0.09, 0.44, 0.69, "#d9a93b");
+    b.box(0, 0.26, 0.35, 0.18, 0.2, 0.03, "#f2c14e");
+    for (let i = 0; i < 16; i++) b.tube(-0.42 + (i % 8) * 0.12, 0.41 + (i % 3) * 0.02, 0.02 + (i % 4) * 0.07, 0.065, 0.065, 0.02, i % 2 ? "#ffd25a" : "#f2b93b", { pitch: (i % 5) * 0.16, roll: (i % 4) * 0.14 }, 12);
+    b.ball(0.24, 0.5, 0.18, 0.055, "#fff4f6");
+    b.ball(-0.16, 0.5, 0.2, 0.05, "#4fb4f0");
+  },
+  twolights(b) {
+    b.box(0, 0, 0, 1.25, 0.46, 0.46, WOOD);
+    b.box(0, 0.46, 0, 1.32, 0.05, 0.52, DARK);
+    b.box(0, 0.51, 0, 0.5, 0.012, 0.42, "#6fb4cf"); // the sea between them
+    // Pip's lighthouse, and Bramble's tower
+    b.tube(-0.4, 0.51, 0, 0.13, 0.09, 0.42, "#fbf5ea", {}, 16);
+    for (const y of [0.57, 0.75]) b.tube(-0.4, y, 0, 0.128 - (y - 0.51) * 0.09, 0.122 - (y - 0.51) * 0.09, 0.08, "#d9483b", {}, 16);
+    b.tube(-0.4, 0.93, 0, 0.07, 0.07, 0.12, "#fff1b0", { glows: true }, 14);
+    b.shape(new THREE.ConeGeometry(0.11, 0.12, 14), -0.4, 1.11, 0, "#d9483b");
+    b.box(0.4, 0.51, 0, 0.22, 0.46, 0.22, "#b4ab9c");
+    b.box(0.4, 0.97, 0, 0.28, 0.05, 0.28, "#8f877b");
+    b.ball(0.4, 1.07, 0, 0.08, "#ffcf6a", [1, 1.2, 1], { glows: true });
+  },
   picture(b) {
     for (const s of [-1, 1]) b.box(s * 0.42, 0, 0, 0.06, 1.75, 0.06, DARK, { roll: s * 0.09 });
     b.box(0, 0, -0.16, 0.05, 1.5, 0.05, DARK, { pitch: 0.12 });

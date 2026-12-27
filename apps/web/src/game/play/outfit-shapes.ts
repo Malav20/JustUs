@@ -5,8 +5,9 @@ import { SKELETONS, type Species } from "../animal/skeleton";
 import { Solids } from "../rules/solids";
 import type { Slot } from "../rules/outfits";
 import { Builder, type BuildingMaterials } from "../world/builder";
+import { SHORE_FACES, SHORE_HATS, SHORE_NECKS } from "./shore-outfits";
 
-interface Fit {
+export interface Fit {
   /** Top of the head, between the ears. */
   crown: [number, number, number];
   hatSize: number;
@@ -21,10 +22,10 @@ const FIT: Record<Species, Fit> = {
   dog: { crown: [0, 0.876, 0.44], hatSize: 1.12, eye: [0.06, 0.792, 0.594], lens: 0.05, neck: [0, 0.6, 0.335], neckRadius: 0.143 },
 };
 
-type Make = (b: Builder, fit: Fit) => void;
+export type Make = (b: Builder, fit: Fit) => void;
 
-const dome = (radius: number, height: number) => new THREE.SphereGeometry(radius, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, height / radius, 1);
-const ring = (radius: number, thickness: number) => new THREE.TorusGeometry(radius, thickness, 8, 28).rotateX(Math.PI / 2);
+export const dome = (radius: number, height: number) => new THREE.SphereGeometry(radius, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, height / radius, 1);
+export const ring = (radius: number, thickness: number) => new THREE.TorusGeometry(radius, thickness, 8, 28).rotateX(Math.PI / 2);
 
 const HATS: Record<string, Make> = {
   straw(b) {
@@ -176,7 +177,7 @@ function scarf(b: Builder, { neckRadius: r }: Fit, [color, stripe]: [string, str
 
 /** Something to wear, and the bone it hangs on. */
 export function makeOutfit(id: string, slot: Slot, species: Species, materials: BuildingMaterials): { object: THREE.Object3D; bone: string } | null {
-  const make = { head: HATS, face: FACES, neck: NECKS }[slot][id];
+  const make = { head: { ...HATS, ...SHORE_HATS }, face: { ...FACES, ...SHORE_FACES }, neck: { ...NECKS, ...SHORE_NECKS } }[slot][id];
   if (!make) return null;
   const fit = FIT[species];
   const { at } = SKELETONS[species];

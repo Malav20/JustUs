@@ -9,22 +9,25 @@ import { FISH_KINDS } from "@/game/rules/pastimes";
 import { readRecord } from "@/game/rules/records";
 import { OUTFITS, findOutfit, howToGet, ownedOutfits } from "@/game/rules/outfits";
 import { FISH_COUNT, YARN_COUNT, countHearts, countMarks, friendshipOf } from "@/game/rules/progress";
-import { CHAPTERS, glassesFound, GLASS_COLORS, storyPlace } from "@/game/rules/story";
-import { HIDDEN_PLACES } from "@/game/rules/treasures";
-import { VILLAGERS, favourState, hasMet } from "@/game/rules/villagers";
+import { SEA_FINDS, SEA_FLOATS } from "@/game/rules/sea-finds";
+import { landAt, type LandId } from "@/game/rules/terrain";
+import { BELLS, HIDDEN_PLACES } from "@/game/rules/treasures";
+import { VILLAGERS, favourState, hasMet, landOf } from "@/game/rules/villagers";
 import { AnimalPicker } from "./AnimalPicker";
 import { aboveDock, beside, besidePanel } from "./beside";
 import { Photos, Us } from "./JournalForTwo";
-import { LetterPaper } from "./Popups";
+import { Kitchen } from "./JournalKitchen";
+import { Story } from "./JournalStory";
 import type { MyLook } from "./saved";
 
-export type JournalPage = "today" | "story" | "finds" | "friends" | "us" | "photos" | "wardrobe";
+export type JournalPage = "today" | "story" | "finds" | "friends" | "kitchen" | "us" | "photos" | "wardrobe";
 
 const PAGES: { id: JournalPage; name: string; icon: string }[] = [
   { id: "today", name: "Today", icon: "☀️" },
   { id: "story", name: "Story", icon: "💌" },
   { id: "finds", name: "Finds", icon: "🧶" },
   { id: "friends", name: "Friends", icon: "🐾" },
+  { id: "kitchen", name: "Food", icon: "🍲" },
   { id: "us", name: "Us", icon: "💛" },
   { id: "photos", name: "Photos", icon: "📸" },
   { id: "wardrobe", name: "Wardrobe", icon: "🧣" },
@@ -73,11 +76,12 @@ export function Journal(props: JournalProps) {
           ))}
           <button type="button" onClick={onClose} aria-label="Close" className="h-12 w-10 shrink-0 rounded-2xl text-2xl font-bold text-[#6f4a24] hover:bg-white/40">×</button>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-5">
+        <div key={page} className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-5">
           {page === "today" && <Today state={state} screen={screen} />}
           {page === "story" && <Story state={state} />}
           {page === "finds" && <Finds state={state} screen={screen} />}
           {page === "friends" && <Friends state={state} />}
+          {page === "kitchen" && <Kitchen marks={state.marks} screen={screen} />}
           {page === "us" && <Us {...props} />}
           {page === "photos" && <Photos count={screen.photos} />}
           {page === "wardrobe" && <Wardrobe {...props} />}
@@ -109,9 +113,18 @@ function Tick({ isDone }: { isDone: boolean }) {
 }
 
 export const heading = "text-lg font-bold text-[#8a4f1d]";
+const small = "mt-4 text-sm font-bold text-[#6f4a24]";
+
+const IN_THE_SEA = [...SEA_FLOATS, ...SEA_FINDS];
+
+/** The island you are on comes first. */
+const byLand = (here: LandId): { land: LandId; name: string }[] => {
+  const lands: { land: LandId; name: string }[] = [{ land: "home", name: "On your island" }, { land: "shore", name: "On Bramble's island" }];
+  return here === "home" ? lands : lands.reverse();
+};
 
 function Today({ state, screen }: { state: PlayState; screen: ScreenState }) {
-  const { marks, day } = state;
+  const { marks, day, land } = state;
   const pairWish = pairWishOf(day);
   const present = presentOf(day);
   const { level, into, span } = friendshipOf(countHearts(marks));
@@ -132,15 +145,20 @@ function Today({ state, screen }: { state: PlayState; screen: ScreenState }) {
       </section>
       <section>
         <h2 className={heading}>Today&apos;s wishes</h2>
-        <ul className="mt-2 space-y-2">
-          {wishesOf(day).map((wish) => (
-            <li key={wish.id} className="flex items-center gap-3 rounded-2xl bg-[#f8ecd2] px-4 py-3 text-base">
-              <span aria-hidden="true" className="text-2xl">{wish.icon}</span>
-              <span className="flex-1">{wish.text}</span>
-              <Tick isDone={marks.has(wishMark(day, wish))} />
-            </li>
-          ))}
-        </ul>
+        {byLand(land).map((place) => (
+          <div key={place.land}>
+            <h3 className={small}>{place.name}</h3>
+            <ul className="mt-2 space-y-2">
+              {wishesOf(day, place.land).map((wish) => (
+                <li key={wish.id} className="flex items-center gap-3 rounded-2xl bg-[#f8ecd2] px-4 py-3 text-base">
+                  <span aria-hidden="true" className="text-2xl">{wish.icon}</span>
+                  <span className="flex-1">{wish.text}</span>
+                  <Tick isDone={marks.has(wishMark(day, wish))} />
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
       </section>
       <section>
         <h2 className={heading}>A wish for the two of you</h2>
@@ -162,48 +180,7 @@ function Today({ state, screen }: { state: PlayState; screen: ScreenState }) {
   );
 }
 
-function Story({ state }: { state: PlayState }) {
-  const { marks } = state;
-  const place = storyPlace(marks);
-  const [open, setOpen] = useState<string | null>(null);
-  const glasses = glassesFound(marks);
-  return (
-    <div className="space-y-5">
-      <section>
-        <h2 className={heading}>The light between us</h2>
-        <p className="mt-1 text-base">A cat and a dog lived apart, with the sea between them. Every night each lit a lamp, so the other would know: I&apos;m here. Put their light back together.</p>
-        <p className="mt-3 flex gap-2" aria-label={`${glasses.filter(Boolean).length} of 6 pieces of glass found`}>
-          {GLASS_COLORS.map((color, i) => (
-            <span key={color} className="h-9 w-7 rounded-md border-2 border-[#cdb27c]" style={{ background: glasses[i] ? color : "transparent", clipPath: "polygon(50% 0, 100% 35%, 80% 100%, 20% 100%, 0 35%)", backgroundColor: glasses[i] ? color : "#e9d8b3" }} />
-          ))}
-        </p>
-      </section>
-      <ol className="space-y-2">
-        {CHAPTERS.map((chapter, i) => {
-          const isDone = marks.has(`chapter-${chapter.id}`);
-          const isNow = place?.chapter === chapter;
-          if (!isDone && !isNow) return <li key={chapter.id} className="rounded-2xl border-2 border-dashed border-[#e4d0a4] px-4 py-3 text-base text-slate-500">Chapter {i + 1}</li>;
-          return (
-            <li key={chapter.id} className="rounded-2xl bg-[#f8ecd2] px-4 py-3">
-              <div className="flex items-center gap-3">
-                <span className="flex-1 text-base font-bold">{i + 1}. {chapter.title}</span>
-                {isDone && (
-                  <button type="button" aria-expanded={open === chapter.id} onClick={() => setOpen(open === chapter.id ? null : chapter.id)} className="min-h-[44px] rounded-full bg-[#c9762b] px-4 text-sm font-bold text-white hover:bg-[#b4671f]">
-                    {open === chapter.id ? "Close" : `${chapter.letter.from}'s letter`}
-                  </button>
-                )}
-              </div>
-              {isNow && <p className="mt-1 text-base text-slate-700">{state.goal.text}</p>}
-              {open === chapter.id && <div className="mt-3 rounded-lg bg-[#fbf1da] p-5 ring-1 ring-[#e0c793]"><LetterPaper chapterId={chapter.id} /></div>}
-            </li>
-          );
-        })}
-      </ol>
-    </div>
-  );
-}
-
-function Finds({ state: { marks }, screen }: { state: PlayState; screen: ScreenState }) {
+function Finds({ state: { marks, land }, screen }: { state: PlayState; screen: ScreenState }) {
   const best = (id: string) => readRecord(screen.records, "best", id);
   const [race, rally] = [best("race"), best("rally")];
   const row = (icon: string, name: string, start: string, total: number) => (
@@ -218,6 +195,7 @@ function Finds({ state: { marks }, screen }: { state: PlayState; screen: ScreenS
       <ul className="space-y-2">
         {row("🧶", "Yarn balls", "yarn-", YARN_COUNT)}
         {row("🐟", "Golden fish", "fish-", FISH_COUNT)}
+        {row("🔔", "Little bells on Bramble's island", "bell-", BELLS.length)}
       </ul>
       <section>
         <h2 className={heading}>What you caught <span className="font-semibold text-slate-500">{countMarks(marks, "catch-")} of {FISH_KINDS.length}</span></h2>
@@ -243,13 +221,33 @@ function Finds({ state: { marks }, screen }: { state: PlayState; screen: ScreenS
       </section>
       <section>
         <h2 className={heading}>Secret places</h2>
-        <ul className="mt-2 grid gap-2 sm:grid-cols-2">
-          {HIDDEN_PLACES.map((place) => (
-            <li key={place.id} className="flex items-center gap-3 rounded-2xl bg-[#f8ecd2] px-4 py-3 text-base">
-              <span className="flex-1">{marks.has(place.id) ? place.name : "Not found yet"}</span>
-              <Tick isDone={marks.has(place.id)} />
-            </li>
-          ))}
+        {byLand(land).map((side) => (
+          <div key={side.land}>
+            <h3 className={small}>{side.name}</h3>
+            <ul className="mt-2 grid gap-2 sm:grid-cols-2">
+              {HIDDEN_PLACES.filter((place) => landAt(place.z) === side.land).map((place) => (
+                <li key={place.id} className="flex items-center gap-3 rounded-2xl bg-[#f8ecd2] px-4 py-3 text-base">
+                  <span className="flex-1">{marks.has(place.id) ? place.name : "Not found yet"}</span>
+                  <Tick isDone={marks.has(place.id)} />
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      </section>
+      <section>
+        <h2 className={heading}>From the sea <span className="font-semibold text-slate-500">{IN_THE_SEA.filter((find) => marks.has(find.id)).length} of {IN_THE_SEA.length}</span></h2>
+        <p className="mt-1 text-sm">Between the two islands. Some of it floats on the waves, the rest is down on the reef.</p>
+        <ul className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {IN_THE_SEA.map((find) => {
+            const isFound = marks.has(find.id);
+            return (
+              <li key={find.id} className="flex min-h-[6.5rem] flex-col items-center justify-center gap-1 rounded-2xl bg-[#e3f0ee] p-2 text-center text-sm">
+                <span aria-hidden="true" className={`text-3xl ${isFound ? "" : "opacity-20 grayscale"}`}>{find.icon}</span>
+                {isFound ? find.name : "?"}
+              </li>
+            );
+          })}
         </ul>
       </section>
       <section>
@@ -270,25 +268,32 @@ function Finds({ state: { marks }, screen }: { state: PlayState; screen: ScreenS
   );
 }
 
-function Friends({ state: { marks } }: { state: PlayState }) {
+function Friends({ state: { marks, land } }: { state: PlayState }) {
   return (
-    <ul className="space-y-2">
-      {VILLAGERS.map((villager) => {
-        const state = favourState(villager, marks);
-        const isKnown = hasMet(villager.id, marks);
-        const news = { none: "Stop by for a chat. Someone may need your help.", busy: villager.favour.goal, ready: "Is waiting to thank you!", done: "Is glad to have friends like you." }[state];
-        return (
-          <li key={villager.id} className="flex items-center gap-4 rounded-2xl bg-[#f8ecd2] px-4 py-3">
-            <span aria-hidden="true" className={`text-3xl ${isKnown ? "" : "opacity-30 grayscale"}`}>{COATS.find((coat) => coat.id === villager.coat)!.species === "dog" ? "🐶" : "🐱"}</span>
-            <span className="flex-1">
-              <span className="block text-base font-bold">{isKnown ? villager.name : "Someone you haven't met"}</span>
-              {isKnown && <span className="block text-sm text-slate-600">{news}</span>}
-            </span>
-            {isKnown && <Tick isDone={state === "done"} />}
-          </li>
-        );
-      })}
-    </ul>
+    <div className="space-y-6">
+      {byLand(land).map((side) => (
+        <section key={side.land}>
+          <h2 className={heading}>{side.name}</h2>
+          <ul className="mt-2 space-y-2">
+            {VILLAGERS.filter((villager) => landOf(villager) === side.land).map((villager) => {
+              const state = favourState(villager, marks);
+              const isKnown = hasMet(villager.id, marks);
+              const news = { none: "Stop by for a chat. Someone may need your help.", busy: villager.favour.goal, ready: "Is waiting to thank you!", done: "Is glad to have friends like you." }[state];
+              return (
+                <li key={villager.id} className="flex items-center gap-4 rounded-2xl bg-[#f8ecd2] px-4 py-3">
+                  <span aria-hidden="true" className={`text-3xl ${isKnown ? "" : "opacity-30 grayscale"}`}>{COATS.find((coat) => coat.id === villager.coat)!.species === "dog" ? "🐶" : "🐱"}</span>
+                  <span className="flex-1">
+                    <span className="block text-base font-bold">{isKnown ? villager.name : "Someone you haven't met"}</span>
+                    {isKnown && <span className="block text-sm text-slate-600">{news}</span>}
+                  </span>
+                  {isKnown && <Tick isDone={state === "done"} />}
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      ))}
+    </div>
   );
 }
 

@@ -1,7 +1,7 @@
 // What your animal can wear, and how you get it.
 
 import { countHearts, friendshipOf, type Marks } from "./progress.ts";
-import { CHAPTERS } from "./story.ts";
+import { ALL_CHAPTERS, BOOKS, BOTH_LIGHTS, BOTH_MARK } from "./story.ts";
 import { VILLAGERS } from "./villagers.ts";
 
 export type Slot = "head" | "face" | "neck";
@@ -33,6 +33,19 @@ export const OUTFITS: Outfit[] = [
   { id: "hearts", name: "Heart glasses", icon: "💕", slot: "face" },
   { id: "wizard", name: "Wizard's hat", icon: "🧙", slot: "head" },
   { id: "halo", name: "Ring of fireflies", icon: "💫", slot: "head" },
+  { id: "bucket", name: "Bramble's rain hat", icon: "🪣", slot: "head" },
+  { id: "acorn", name: "Acorn cap", icon: "🌰", slot: "head" },
+  { id: "antennas", name: "Bee antennas", icon: "🐝", slot: "head" },
+  { id: "sailor", name: "Sailor's collar", icon: "⚓", slot: "neck" },
+  { id: "crystals", name: "Crystal crown", icon: "💎", slot: "head" },
+  { id: "headlamp", name: "Lantern on a headband", icon: "🔦", slot: "head" },
+  { id: "bell", name: "Old harbour bell", icon: "🔔", slot: "neck" },
+  { id: "pencil", name: "Carpenter's pencil", icon: "✏️", slot: "head" },
+  { id: "monocle", name: "Poet's monocle", icon: "🧐", slot: "face" },
+  { id: "lavender", name: "Lavender wreath", icon: "🪻", slot: "head" },
+  { id: "towel", name: "Perfectly folded towel", icon: "🧖", slot: "head" },
+  { id: "goggles", name: "Explorer's goggles", icon: "🥽", slot: "face" },
+  { id: "locket", name: "Two-light locket", icon: "💛", slot: "neck" },
 ];
 
 export const findOutfit = (id: string | null): Outfit | undefined => OUTFITS.find((outfit) => outfit.id === id);
@@ -42,8 +55,11 @@ export const LEVEL_OUTFITS: Record<number, string> = { 3: "berry", 5: "mango", 7
 
 /** How to get each one, in words. */
 export function howToGet(id: string): string {
-  const chapter = CHAPTERS.findIndex((c) => c.outfit === id);
-  if (chapter >= 0) return `Finish chapter ${chapter + 1}`;
+  if (id === BOTH_LIGHTS.outfit) return "Finish both stories";
+  for (const { land, chapters } of Object.values(BOOKS)) {
+    const chapter = chapters.findIndex((c) => c.outfit === id);
+    if (chapter >= 0) return `Finish chapter ${chapter + 1}${land === "shore" ? " on Bramble's island" : ""}`;
+  }
   const villager = VILLAGERS.find((v) => v.favour.outfit === id);
   if (villager) return `Do ${villager.name} a favour`;
   const level = Object.keys(LEVEL_OUTFITS).find((l) => LEVEL_OUTFITS[Number(l)] === id);
@@ -52,7 +68,8 @@ export function howToGet(id: string): string {
 
 export function ownedOutfits(marks: Marks): Set<string> {
   const owned = new Set<string>();
-  for (const chapter of CHAPTERS) if (marks.has(`chapter-${chapter.id}`)) owned.add(chapter.outfit);
+  for (const chapter of ALL_CHAPTERS) if (marks.has(`chapter-${chapter.id}`)) owned.add(chapter.outfit);
+  if (marks.has(BOTH_MARK)) owned.add(BOTH_LIGHTS.outfit);
   for (const villager of VILLAGERS) if (marks.has(`favour-done-${villager.id}`)) owned.add(villager.favour.outfit);
   const { level } = friendshipOf(countHearts(marks));
   for (const [needed, id] of Object.entries(LEVEL_OUTFITS)) if (level >= Number(needed)) owned.add(id);

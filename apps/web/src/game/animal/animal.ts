@@ -167,7 +167,7 @@ export class Animal {
   }
 
   private lookAround(dt: number, motion: Motion, isStanding: boolean) {
-    if (["nap", "nuzzle", "wash"].includes(motion.pose) && !isStanding) return;
+    if (["nap", "nuzzle", "wash", "eat"].includes(motion.pose) && !isStanding) return;
     const { wanted } = this;
     this.nextGlance -= dt;
     if (this.nextGlance < 0) {
@@ -210,6 +210,18 @@ export class Animal {
       shown.headPitch += lick * 0.1;
       shown.neckPitch += lick * 0.05;
       shown.mouth = lick > 0.1 ? 0.6 : 0.1;
+    } else if (pose === "eat") {
+      // Bite, chew, and now and then a look up
+      const chew = Math.sin(time * 11);
+      const isUp = Math.sin(time * 1.3) > 0.86 ? 1 : 0;
+      shown.headPitch += chew * 0.05 + isUp * 0.25;
+      shown.neckPitch += Math.sin(time * 2.6) * 0.07 + isUp * 0.2;
+      shown.mouth = Math.max(0, chew) * 0.6;
+    } else if (pose === "nap") {
+      // Slow breaths
+      const breath = Math.sin(time * 1.5);
+      shown.y += breath * 0.007;
+      shown.bend2 += breath * 0.035;
     } else if (pose === "crouch") {
       shown.roll += Math.sin(time * 14) * 0.03; // the wiggle before a pounce
       shown.yaw += Math.sin(time * 14) * 0.05;

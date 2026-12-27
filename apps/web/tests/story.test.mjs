@@ -1,12 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { countHearts, friendshipOf, heartsToReach, joinMarks, readMarks } from "../src/game/rules/progress.ts";
-import { CHAPTERS, awakeOf, glassesFound, isStepDone, marksOf, storyPlace } from "../src/game/rules/story.ts";
+import { BOOKS, BOTH_MARK, CHAPTERS, awakeOf, glassesFound, isStepDone, marksOf, storyPlace } from "../src/game/rules/story.ts";
 import { VILLAGERS, favourMarks, favourState } from "../src/game/rules/villagers.ts";
 import { WISHES_A_DAY, dayOf, presentOf, treatOf, wishesOf } from "../src/game/rules/daily.ts";
 import { LEVEL_OUTFITS, OUTFITS, howToGet, ownedOutfits } from "../src/game/rules/outfits.ts";
 import { FISH, HIDDEN_PLACES, YARN } from "../src/game/rules/treasures.ts";
-import { groundHeight } from "../src/game/rules/terrain.ts";
+import { groundHeight, landAt } from "../src/game/rules/terrain.ts";
 
 /** Plays the story to the end, and returns every mark on the way. */
 function playStory() {
@@ -22,8 +22,9 @@ function playStory() {
 
 test("the story can be played to its end, and wakes the whole island", () => {
   const marks = playStory();
-  assert.deepEqual(awakeOf(new Set()), { mill: false, fountain: false, fire: false, light: false, lanterns: Array(4).fill(false), stones: Array(5).fill(false) });
-  assert.deepEqual(awakeOf(marks), { mill: true, fountain: true, fire: true, light: true, lanterns: Array(4).fill(true), stones: Array(5).fill(true) });
+  const home = (awake) => ({ ...awake, shore: undefined });
+  assert.deepEqual(home(awakeOf(new Set())), { mill: false, fountain: false, fire: false, light: false, lanterns: Array(4).fill(false), stones: Array(5).fill(false), shore: undefined });
+  assert.deepEqual(home(awakeOf(marks)), { mill: true, fountain: true, fire: true, light: true, lanterns: Array(4).fill(true), stones: Array(5).fill(true), shore: undefined });
   assert.ok(glassesFound(marks).every(Boolean));
   assert.equal(readMarks([...marks]).size, marks.size, "every mark survives saving");
 });
@@ -81,6 +82,8 @@ test("levels need more hearts each time, and never go down", () => {
 
 test("everything to wear can be earned, and says how", () => {
   const marks = playStory();
+  BOOKS.shore.chapters.forEach((chapter) => marks.add(`chapter-${chapter.id}`));
+  marks.add(BOTH_MARK);
   VILLAGERS.forEach((v) => marks.add(`favour-done-${v.id}`));
   YARN.forEach((_, i) => marks.add(`yarn-${i + 1}`));
   FISH.forEach((_, i) => marks.add(`fish-${i + 1}`));
@@ -139,7 +142,7 @@ test("a villager gives each keepsake once, and one treat a day", () => {
 });
 
 test("nothing is hidden far out at sea", () => {
-  const spots = [...YARN, ...FISH, ...VILLAGERS.flatMap((v) => [v.at, ...v.favour.spots]), ...CHAPTERS.flatMap((c) => c.steps.flatMap((s) => s.spots || []))];
+  const spots = [...YARN, ...FISH, ...VILLAGERS.filter((v) => landAt(v.at.z) === "home").flatMap((v) => [v.at, ...v.favour.spots]), ...CHAPTERS.flatMap((c) => c.steps.flatMap((s) => s.spots || []))];
   for (const { x, z } of spots) {
     assert.ok(Math.hypot(x, z) < 158, `${x}, ${z}`);
     assert.ok(groundHeight(x, z) > -2 || Math.hypot(x - 5, z - 154) < 5, `${x}, ${z} is in deep water`);

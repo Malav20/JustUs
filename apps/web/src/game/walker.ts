@@ -4,13 +4,12 @@ import * as THREE from "three";
 import { Animal, standingStill, type AnimalLook, type Motion } from "./animal/animal";
 import { RUN_SPEED, WALK_SPEED, type PoseName } from "./animal/poses";
 import { STEP_UP, type Solids } from "./rules/solids";
-import { groundHeight } from "./rules/terrain";
+import { groundHeight, keepNear } from "./rules/terrain";
 
 const GRAVITY = 17;
 const JUMP = 6.5;
 const SWIM_SPEED = 1.7;
-/** How far from the middle of the island the sea turns you back. */
-const FARTHEST = 158;
+export const DIVE_SPEED = 3.2;
 /** Poses that end by themselves, in seconds. */
 const LASTS: Partial<Record<PoseName, number>> = { stretch: 2.6, shake: 1.1 };
 
@@ -24,12 +23,35 @@ export interface Steering {
 
 export const STAY: Steering = { x: 0, z: 0, isRunning: false, isJumping: false };
 
+/** Holds an animal somewhere, such as in a boat or a hammock. It then doesn't walk or fall. */
+export interface Seat {
+  x: number;
+  y: number;
+  z: number;
+  heading: number;
+  pose: PoseName;
+  /** How whatever it sits on leans, forwards and sideways. */
+  pitch?: number;
+  roll?: number;
+  /** How fast it carries you, for the others who see you ride by. */
+  speed?: number;
+}
+
 export class Walker {
   animal: Animal;
   readonly position = new THREE.Vector3();
   readonly motion: Motion = standingStill();
   heading = 0;
   isSwimming = false;
+  isDiving = false;
+  /** Multiply the top speed on land, and the jump. A good meal changes them for a while. */
+  speedFactor = 1;
+  jumpFactor = 1;
+  /** While diving: how much you want to go up or down, from -1 to 1. */
+  rising = 0;
+  private readonly drift = new THREE.Vector3();
+  /** Set it anew every frame if it moves. Null lets go. */
+  seat: Seat | null = null;
   private verticalSpeed = 0;
   private poseLeft = Infinity;
   private wetFor = 0;
@@ -69,7 +91,7 @@ export class Walker {
   }
 
   takePose(pose: PoseName) {
-    if (this.isSwimming && pose !== "stand") return;
+    if ((this.isSwimming || this.isDiving) && pose !== "stand") return;
     this.motion.pose = this.motion.pose === pose ? "stand" : pose;
     this.poseLeft = LASTS[pose] ?? Infinity;
   }
@@ -85,6 +107,8 @@ export class Walker {
 
   update(dt: number, steering: Steering) {
     const { motion, position } = this;
+    if (this.seat) return this.sit(dt, this.seat);
+    if (this.isDiving) return this.swim(dt, steering);
     const wish = Math.min(1, Math.hypot(steering.x, steering.z));
     if (wish > 0.05 || steering.isJumping) motion.pose = "stand";
     this.poseLeft -= dt;
@@ -101,7 +125,7 @@ export class Walker {
       const quickness = motion.isInAir ? 2.5 : 9;
       this.heading += away * (1 - Math.exp(-quickness * dt));
     }
-    const top = this.isSwimming ? SWIM_SPEED : steering.isRunning ? RUN_SPEED : WALK_SPEED * 1.25;
+    const top = this.isSwimming ? SWIM_SPEED : (steering.isRunning ? RUN_SPEED : WALK_SPEED * 1.25) * this.speedFactor;
     const wanted = wish * top * Math.max(0.15, Math.cos(Math.min(Math.PI / 2, Math.abs(away)))); // slow down in sharp turns
     const change = (wanted > motion.speed ? 9 : 13) * dt * (motion.isInAir ? 0.25 : 1);
     motion.speed += Math.max(-change, Math.min(change, wanted - motion.speed));
@@ -111,6 +135,85 @@ export class Walker {
     this.rise(dt, steering.isJumping);
     this.dryOff(dt, wish);
     this.stand(dt);
+    this.animal.update(dt, motion);
+  }
+
+  private sit(dt: number, { x, y, z, heading, pose, pitch = 0, roll = 0 }: Seat) {
+    const { motion, position } = this;
+    position.set(x, y, z);
+    this.heading = heading;
+    this.isSwimming = this.isDiving = false;
+    this.verticalSpeed = 0;
+    this.shownHeight = y;
+    this.tilt.set(pitch, roll);
+    Object.assign(motion, { speed: 0, turning: 0, isInAir: false, verticalSpeed: 0, pose });
+    this.animal.group.position.copy(position);
+    this.animal.group.quaternion.setFromEuler(this.euler.set(-pitch, heading, roll * 0.7));
+    this.animal.update(dt, motion);
+  }
+
+  /** Puts you back on a seat that has moved since the last update. */
+  settle() {
+    if (this.seat) this.sit(0, this.seat);
+  }
+
+  dive() {
+    if (!this.isSwimming) return;
+    this.isDiving = true;
+    this.isSwimming = false;
+    this.rising = 0;
+    this.motion.pose = "stand";
+    this.drift.set(Math.sin(this.heading) * this.motion.speed, -3.2, Math.cos(this.heading) * this.motion.speed);
+  }
+
+  /** Under water: gliding in every direction. */
+  private swim(dt: number, steering: Steering) {
+    const { motion, position, drift } = this;
+    const wish = Math.min(1, Math.hypot(steering.x, steering.z));
+    const flat = Math.sqrt(Math.max(0, 1 - this.rising * this.rising)) * wish;
+    const length = Math.hypot(steering.x, steering.z) || 1;
+    const share = 1 - Math.exp(-2.4 * dt);
+    drift.x += ((steering.x / length) * flat * DIVE_SPEED - drift.x) * share;
+    drift.y += (this.rising * DIVE_SPEED - drift.y) * share;
+    drift.z += ((steering.z / length) * flat * DIVE_SPEED - drift.z) * share;
+
+    const before = this.heading;
+    if (wish > 0.05) {
+      const away = Math.atan2(steering.x, steering.z) - this.heading;
+      this.heading += Math.atan2(Math.sin(away), Math.cos(away)) * (1 - Math.exp(-4.5 * dt));
+    }
+    motion.turning = dt > 0 ? Math.atan2(Math.sin(this.heading - before), Math.cos(this.heading - before)) / dt : 0;
+
+    const height = 0.8 * this.size;
+    let [x, z] = this.solids.pushOut(position.x + drift.x * dt, position.z + drift.z * dt, position.y, 0.32 * this.size, height);
+    [x, z] = keepNear(x, z);
+    let y = position.y + drift.y * dt;
+    const floor = Math.max(groundHeight(x, z), this.solids.floorAt(x, z, position.y)) + 0.16;
+    const ceiling = this.solids.ceilingAt(x, z, position.y + 0.3) - height;
+    if (y < floor || y > ceiling) {
+      y = Math.max(floor, Math.min(ceiling, y));
+      drift.y *= Math.exp(-10 * dt);
+    }
+    // A slope in the way lifts you over it, but not through a wall of rock
+    if (floor - position.y > 1.2) [x, y, z] = [position.x, position.y, position.z];
+    position.set(x, y, z);
+    this.wetFor = 3;
+    motion.speed = Math.max(0.35, drift.length()); // paws are never quite still down here
+    Object.assign(motion, { isInAir: false, verticalSpeed: 0, pose: "stand" });
+
+    const lean = Math.atan2(drift.y, Math.max(0.8, Math.hypot(drift.x, drift.z)));
+    this.tilt.x += (lean * 0.85 - this.tilt.x) * (1 - Math.exp(-5 * dt));
+    this.tilt.y += (Math.max(-0.5, Math.min(0.5, motion.turning * 0.16)) - this.tilt.y) * (1 - Math.exp(-4 * dt));
+    this.shownHeight = y;
+    if (y >= this.waterLine - 0.02 && drift.y > -0.4) {
+      this.isDiving = false;
+      this.isSwimming = true;
+      position.y = this.waterLine;
+      motion.speed = Math.min(SWIM_SPEED, Math.hypot(drift.x, drift.z));
+    }
+    const { group } = this.animal;
+    group.position.set(x, position.y + 0.04 * Math.sin(performance.now() * 0.0021), z);
+    group.quaternion.setFromEuler(this.euler.set(-this.tilt.x, this.heading, this.tilt.y * 0.7));
     this.animal.update(dt, motion);
   }
 
@@ -124,11 +227,7 @@ export class Walker {
     if (!motion.isInAir && !this.isSwimming && groundHeight(x, z) - position.y > Math.max(0.06, motion.speed * dt * 1.6) && position.y - groundHeight(position.x, position.z) < 0.1) {
       motion.speed *= Math.exp(-6 * dt);
     }
-    const out = Math.hypot(x, z);
-    if (out > FARTHEST) {
-      x *= FARTHEST / out;
-      z *= FARTHEST / out;
-    }
+    [x, z] = keepNear(x, z);
     // Running into a wall stops you, brushing past it hardly does. In a jump you keep your speed,
     // so that you land on a ledge once you are high enough.
     const got = Math.hypot(x - position.x, z - position.z);
@@ -140,7 +239,7 @@ export class Walker {
   private rise(dt: number, isJumping: boolean) {
     const { motion, position } = this;
     if (isJumping && !motion.isInAir) {
-      this.verticalSpeed = this.isSwimming ? JUMP * 0.86 : JUMP;
+      this.verticalSpeed = JUMP * this.jumpFactor * (this.isSwimming ? 0.86 : 1);
       motion.isInAir = true;
     }
     if (motion.isInAir) {

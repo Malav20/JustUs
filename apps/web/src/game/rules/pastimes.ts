@@ -2,7 +2,9 @@
 // what your cottage can be furnished with.
 
 import { countMarks, type Marks } from "./progress.ts";
-import type { Spot } from "./story.ts";
+import { BOOKS, BOTH_MARK, type Spot } from "./story.ts";
+import type { LandId } from "./terrain.ts";
+import { VILLAGERS, landOf } from "./villagers.ts";
 
 // ── fishing ─────────────────────────────────────────────────────────────────
 export interface FishKind {
@@ -35,6 +37,9 @@ export const FISHING_SPOTS: { x: number; z: number; heading: number; water: Fish
   { x: 2.9, z: 153.6, heading: -Math.PI / 2, water: "sea" },
   { x: 9.1, z: 154.9, heading: Math.PI / 2, water: "sea" },
   { x: 4, z: -60.2, heading: Math.PI, water: "pond" },
+  // The end of the pier on Bramble's island
+  { x: -1.6, z: 371.2, heading: Math.PI, water: "sea" },
+  { x: 1.6, z: 371.2, heading: Math.PI, water: "sea" },
 ];
 
 export function catchFish(water: FishKind["water"], luck: number, sizeLuck: number): { kind: FishKind; size: number } {
@@ -83,7 +88,9 @@ export interface Furniture {
   isOwned(marks: Marks): boolean;
 }
 
-const chapters = (marks: Marks) => countMarks(marks, "chapter-");
+/** Each island counts for itself: Bramble's story doesn't finish yours. */
+const chapters = (marks: Marks, land: LandId = "home") => BOOKS[land].chapters.filter((chapter) => marks.has(`chapter-${chapter.id}`)).length;
+const favours = (marks: Marks) => VILLAGERS.filter((v) => landOf(v) === "home" && marks.has(`favour-done-${v.id}`)).length;
 const has = (mark: string) => (marks: Marks) => marks.has(mark);
 
 export const FURNITURE: Furniture[] = [
@@ -99,13 +106,17 @@ export const FURNITURE: Furniture[] = [
   { id: "tower", name: "Scratching tower", icon: "🗼", size: [1.2, 1.2], top: 1.5, how: "Find all 12 yarn balls", isOwned: (m) => countMarks(m, "yarn-") >= 12 },
   { id: "bowl", name: "Golden fish bowl", icon: "🐠", size: [0.8, 0.8], top: null, how: "Find 6 golden fish", isOwned: (m) => countMarks(m, "fish-") >= 6 },
   { id: "tank", name: "Aquarium", icon: "🐡", size: [1.8, 0.7], top: 1.25, how: "Catch 5 kinds of fish", isOwned: (m) => countMarks(m, "catch-") >= 5 },
-  { id: "plant", name: "Leafy friend", icon: "🪴", size: [0.7, 0.7], top: null, how: "Do 2 favours", isOwned: (m) => countMarks(m, "favour-done-") >= 2 },
-  { id: "tree", name: "Little cherry tree", icon: "🌸", size: [0.8, 0.8], top: null, how: "Do all 7 favours", isOwned: (m) => countMarks(m, "favour-done-") >= 7 },
+  { id: "plant", name: "Leafy friend", icon: "🪴", size: [0.7, 0.7], top: null, how: "Do 2 favours", isOwned: (m) => favours(m) >= 2 },
+  { id: "tree", name: "Little cherry tree", icon: "🌸", size: [0.8, 0.8], top: null, how: "Do all 7 favours in your village", isOwned: (m) => favours(m) >= 7 },
   { id: "cakestand", name: "Cake for later", icon: "🎂", size: [0.8, 0.8], top: null, how: "Carry the giant cake together", isOwned: has("carried-cake") },
   { id: "fireplace", name: "Fireplace", icon: "🔥", size: [2.1, 0.9], top: 1.7, how: "Carry the mighty log together", isOwned: has("carried-log") },
   { id: "star", name: "Fallen star", icon: "🌟", size: [0.7, 0.7], top: null, how: "Carry the fallen star together", isOwned: has("carried-star") },
   { id: "trophy", name: "Racing cup", icon: "🏆", size: [0.6, 0.6], top: null, how: "Finish a race", isOwned: has("raced-once") },
   { id: "picture", name: "Your newest photo", icon: "🖼️", size: [1.3, 0.35], top: null, how: "Take a photo", isOwned: has("photo-once") },
+  { id: "beelamp", name: "Beehive lamp", icon: "🐝", size: [0.6, 0.6], top: null, how: "Finish chapter 3 on Bramble's island", isOwned: (m) => chapters(m, "shore") >= 3 },
+  { id: "ship", name: "Bramble's boat, very small", icon: "⛵", size: [1.3, 0.6], top: null, how: "Finish the story of Bramble's island", isOwned: (m) => chapters(m, "shore") >= BOOKS.shore.chapters.length },
+  { id: "chest", name: "Treasure chest", icon: "🪙", size: [1.2, 0.8], top: 0.72, how: "Open the chest in the sunken ship", isOwned: has("sea-chest") },
+  { id: "twolights", name: "Two little lights", icon: "💡", size: [1.3, 0.55], top: null, how: "Finish the stories of both islands", isOwned: has(BOTH_MARK) },
 ];
 
 // The cottage stands between the village and the beach. Its room is high up in the sky, right

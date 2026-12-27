@@ -5,9 +5,9 @@ import { readMarks } from "./progress.ts";
 import { readRecords, type Entry, type PackedRecord } from "./records.ts";
 
 /** Changes when devices with different versions could no longer understand each other. */
-export const LANGUAGE = 1;
+export const LANGUAGE = 2;
 
-export const POSES = ["stand", "sit", "lie", "nap", "paw", "stretch", "shake", "crouch", "nuzzle", "wash"] as const;
+export const POSES = ["stand", "sit", "lie", "nap", "paw", "stretch", "shake", "crouch", "nuzzle", "wash", "eat"] as const;
 export const PAIR_KINDS = ["nuzzle", "wash", "tails", "hide"] as const;
 export type PairKind = (typeof PAIR_KINDS)[number];
 
@@ -28,6 +28,7 @@ export interface State {
   turning: number;
   isInAir: boolean;
   isSwimming: boolean;
+  isDiving: boolean;
   verticalSpeed: number;
   pose: (typeof POSES)[number];
   lookYaw: number;
@@ -51,6 +52,8 @@ export type Message =
   | { type: "ball"; x: number; y: number; z: number; vx: number; vy: number; vz: number; hits: number; turn: number }
   | { type: "race"; what: "start" | "done"; seconds: number }
   | { type: "found" }
+  /** For any part of the game that has something of its own to tell: its name, what, and numbers. */
+  | { type: "play"; part: string; what: string; n: number[] }
   | { type: "smile" }
   | { type: "lantern"; x: number; y: number; z: number; hue: number }
   | { type: "photo"; id: string; at: number; data: string };
@@ -74,16 +77,16 @@ function readLook(raw: unknown): SharedLook | null {
 export function packState(s: Omit<State, "type">): string {
   const r = (v: number) => Math.round(v * 1000) / 1000;
   return JSON.stringify([
-    Math.round(s.t), r(s.x), r(s.y), r(s.z), r(s.heading), r(s.speed), r(s.turning), (s.isInAir ? 1 : 0) + (s.isSwimming ? 2 : 0),
+    Math.round(s.t), r(s.x), r(s.y), r(s.z), r(s.heading), r(s.speed), r(s.turning), (s.isInAir ? 1 : 0) + (s.isSwimming ? 2 : 0) + (s.isDiving ? 4 : 0),
     r(s.verticalSpeed), POSES.indexOf(s.pose), r(s.lookYaw), r(s.slopeX), r(s.slopeY),
   ]);
 }
 
 function readState(raw: unknown[]): State | null {
-  const limits = [1e15, FAR, FAR, FAR, 1e4, 30, 60, 3, 60, POSES.length - 1, 7, 3, 3];
+  const limits = [1e15, FAR, FAR, FAR, 1e4, 30, 60, 7, 60, POSES.length - 1, 7, 3, 3];
   if (raw.length !== limits.length || !raw.every((v, i) => isNumber(v, limits[i]))) return null;
   const [t, x, y, z, heading, speed, turning, flags, verticalSpeed, pose, lookYaw, slopeX, slopeY] = raw as number[];
-  return { type: "state", t, x, y, z, heading, speed, turning, isInAir: (flags & 1) > 0, isSwimming: (flags & 2) > 0, verticalSpeed, pose: POSES[pose] ?? "stand", lookYaw, slopeX, slopeY };
+  return { type: "state", t, x, y, z, heading, speed, turning, isInAir: (flags & 1) > 0, isSwimming: (flags & 2) > 0, isDiving: (flags & 4) > 0, verticalSpeed, pose: POSES[pose] ?? "stand", lookYaw, slopeX, slopeY };
 }
 
 export type Outgoing =
@@ -121,6 +124,11 @@ export function readMessage(text: string, now: number): Message | null {
     case "away": return { type: "away", isAway: m.isAway === true };
     case "speak": return { type: "speak" };
     case "found": return { type: "found" };
+    case "play": {
+      const isName = (v: unknown): v is string => typeof v === "string" && /^[a-z0-9-]{1,30}$/.test(v);
+      const isList = Array.isArray(m.n) && m.n.length <= 10 && m.n.every((v) => isNumber(v, 1e15));
+      return isName(m.part) && isName(m.what) && isList ? { type: "play", part: m.part, what: m.what, n: m.n as number[] } : null;
+    }
     case "smile": return { type: "smile" };
     case "ask": return isKind ? { type: "ask", kind } : null;
     case "answer": return isKind ? { type: "answer", kind, isYes: m.isYes === true } : null;
