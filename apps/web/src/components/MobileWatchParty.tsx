@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { NamePicker } from "@/components/NamePicker";
 import { ServiceButtons } from "@/components/ServiceButtons";
 import {
   askExtension,
@@ -13,6 +14,7 @@ import {
   readPartyId,
   saveSettings,
   serviceUrl,
+  withEmoji,
   type PartySettings,
 } from "@/lib/party";
 
@@ -94,7 +96,7 @@ export function MobileWatchParty() {
     setPasted("");
     setPlace(null);
     setShowLink(false);
-    setMessage("Done. This device is set up.");
+    setMessage("Done! This device is ready for movie night 🍿");
   };
 
   const openService = (url: string) => {
@@ -131,7 +133,14 @@ export function MobileWatchParty() {
       <div className="w-full max-w-md space-y-6">
         <header className="flex items-center gap-3">
           <img src="/logo.png" alt="" className="w-12 h-12 rounded-xl object-cover border border-white/15" />
-          <h1 className="text-2xl font-bold text-white">JustUS</h1>
+          <div>
+            <h1 className="text-2xl font-bold text-white">JustUS</h1>
+            <p className="text-sm text-slate-300">
+              {settings.name.trim()
+                ? `Hi ${withEmoji(settings.name)}, what are we watching?`
+                : "🍓 Strawberry & 🦁 Lion's private cinema"}
+            </p>
+          </div>
         </header>
 
         {missing && (
@@ -153,18 +162,7 @@ export function MobileWatchParty() {
           </p>
         )}
 
-        <div className="space-y-2">
-          <label htmlFor="name" className="block text-sm font-semibold text-slate-300">
-            Your name
-          </label>
-          <input
-            id="name"
-            value={settings.name}
-            onChange={(e) => update({ name: e.target.value.slice(0, 30) })}
-            autoComplete="off"
-            className="w-full h-12 px-4 rounded-xl bg-[#12141F] border border-white/15 text-white text-base focus:outline-none focus:ring-2 focus:ring-indigo-400"
-          />
-        </div>
+        <NamePicker name={settings.name} onChange={(name) => update({ name })} />
 
         <ServiceButtons onOpen={openService} />
 
@@ -186,7 +184,7 @@ export function MobileWatchParty() {
           ) : settings.partyId ? (
             <>
               <p className="text-sm text-slate-300">
-                Open your link once on each device. Anyone who has it can join you, so only share it with people you know.
+                Open your link once on each device. Anyone who has it can join us, so keep it between Strawberry and Lion 🍓🦁
               </p>
               {showLink && (
                 <input

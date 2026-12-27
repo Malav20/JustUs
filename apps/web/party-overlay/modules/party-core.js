@@ -26,6 +26,31 @@
     return match ? match[1].toLowerCase() : null;
   }
 
+  // Our names for each other, and who each one watches with. Shown with their emoji everywhere.
+  // Mirrored in apps/web/src/lib/party.ts.
+  const OUR_NAMES = [
+    { name: "Lion", emoji: "🦁", partner: "Strawberry" },
+    { name: "Strawberry", emoji: "🍓", partner: "Lion" },
+    { name: "Mango", emoji: "🥭", partner: "Cheetah" },
+    { name: "Cheetah", emoji: "🐆", partner: "Mango" },
+  ];
+
+  function findOurName(name) {
+    const wanted = String(name || "").trim().toLowerCase();
+    return OUR_NAMES.find((n) => n.name.toLowerCase() === wanted);
+  }
+
+  /** "Lion" becomes "🦁 Lion". Any other name stays as it is. */
+  function withEmoji(name) {
+    const ours = findOurName(name);
+    return ours ? `${ours.emoji} ${ours.name}` : name || "";
+  }
+
+  /** Who to expect in the party, such as "🍓 Strawberry" for Lion, or "" for any other name. */
+  function partnerOf(name) {
+    return withEmoji(findOurName(name)?.partner);
+  }
+
   /** Which movie a page address is for, such as "netflix:8001", or null for home and browse pages. */
   function videoKey(rawUrl) {
     let url;
@@ -85,6 +110,12 @@
     return isSameVideo(chooser.url, myUrl) ? null : chooser.url;
   }
 
+  /** Whether someone who came earlier has this movie's page open, so the time is theirs to set. */
+  function isSomeoneAhead(members, myId, myUrl) {
+    const me = members.find((m) => m.id === myId);
+    return Boolean(me) && members.some((m) => byArrival(m, me) < 0 && isSameVideo(m.url, myUrl));
+  }
+
   /** Device clocks differ, so a newcomer always counts as later than everyone already there. */
   function arrivalTime(members, now) {
     return Math.max(now, ...members.map((m) => m.since + 1));
@@ -92,7 +123,7 @@
 
   /** Map of id to a name that tells people apart: "Alex", or "Alex (iPad)" when two share a name. */
   function labelMembers(members) {
-    const nameOf = (m) => m.name || m.kind || "Someone";
+    const nameOf = (m) => withEmoji(m.name) || m.kind || "Someone";
     const countBy = (key) => members.reduce((map, m) => map.set(key(m), (map.get(key(m)) || 0) + 1), new Map());
     const withKind = (m) => `${nameOf(m)} (${m.kind || "device"})`;
     const names = countBy(nameOf);

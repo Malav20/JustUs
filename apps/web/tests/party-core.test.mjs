@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { load } from "./load.mjs";
 import * as web from "../src/lib/party.ts";
 
-const core = load(["party-core.js"], "{ makePartyId, readPartyId, videoKey, isSameVideo, pickLeader, movieToFollow, arrivalTime, labelMembers, tileLayout }");
+const core = load(["party-core.js"], "{ makePartyId, readPartyId, videoKey, isSameVideo, pickLeader, movieToFollow, isSomeoneAhead, arrivalTime, labelMembers, tileLayout, OUR_NAMES, withEmoji, partnerOf }");
 const ID = "abcdefghjkmnpqrstuvw";
 const M1 = "https://www.netflix.com/watch/111";
 const M2 = "https://www.netflix.com/watch/222";
@@ -86,12 +86,31 @@ test("a newcomer comes last, even with a slow clock", () => {
   assert.equal(core.arrivalTime([member("a", 500)], 1000), 1000);
 });
 
+test("a newcomer asks whoever was on the movie first, even if they seem not to have opened it", () => {
+  const [a, b, c] = [member("a", 1, M1, false), member("b", 2, M1), member("c", 3, M2)];
+  assert.equal(core.isSomeoneAhead([a, b, c], "b", `${M1}?t=9`), true);
+  assert.equal(core.isSomeoneAhead([a, b, c], "a", M1), false); // the first one sets the time
+  assert.equal(core.isSomeoneAhead([a, b, c], "c", M2), false); // nobody else is on that movie
+  assert.equal(core.isSomeoneAhead([a, b], "c", M1), false); // not in the list yet
+});
+
 test("tells people with the same name apart", () => {
   const labels = (list) => [...core.labelMembers(list.map(([name, kind], i) => ({ id: String(i), since: i, name, kind }))).values()];
   assert.deepEqual(labels([["Ann", "iPad"], ["Ben", "Computer"]]), ["Ann", "Ben"]);
   assert.deepEqual(labels([["Ann", "iPad"], ["Ann", "Android"], ["Ben", "iPad"]]), ["Ann (iPad)", "Ann (Android)", "Ben"]);
   assert.deepEqual(labels([["Ann", "iPad"], ["Ann", "iPad"], ["Ann", "Android"]]), ["Ann (iPad 1)", "Ann (iPad 2)", "Ann (Android)"]);
   assert.deepEqual(labels([["", "iPad"], ["", ""]]), ["iPad", "Someone"]);
+});
+
+test("our names get their emoji, and other names stay as they are", () => {
+  for (const { withEmoji } of [core, web]) {
+    assert.deepEqual(["Lion", " mango ", "CHEETAH", "Strawberry"].map(withEmoji), ["🦁 Lion", "🥭 Mango", "🐆 Cheetah", "🍓 Strawberry"]);
+    assert.deepEqual(["Ann", "Lionel", "🦁 Lion", "constructor", ""].map(withEmoji), ["Ann", "Lionel", "🦁 Lion", "constructor", ""]);
+  }
+  assert.deepEqual(Array.from(core.OUR_NAMES, ({ name, emoji }) => ({ name, emoji })), web.OUR_NAMES);
+  assert.deepEqual(["Lion", "Strawberry", "Mango", "Cheetah", "Ann", ""].map(core.partnerOf), ["🍓 Strawberry", "🦁 Lion", "🐆 Cheetah", "🥭 Mango", "", ""]);
+  const labels = core.labelMembers([{ id: "1", since: 1, name: "Lion", kind: "iPad" }, { id: "2", since: 2, name: "lion", kind: "Android" }, { id: "3", since: 3, name: "Strawberry", kind: "Computer" }]);
+  assert.deepEqual([...labels.values()], ["🦁 Lion (iPad)", "🦁 Lion (Android)", "🍓 Strawberry"]);
 });
 
 test("the video area has room for everyone", () => {

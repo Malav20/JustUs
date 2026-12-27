@@ -172,6 +172,31 @@
     return match ? match[1].toLowerCase() : null;
   }
 
+  // Our names for each other, and who each one watches with. Shown with their emoji everywhere.
+  // Mirrored in apps/web/src/lib/party.ts.
+  const OUR_NAMES = [
+    { name: "Lion", emoji: "🦁", partner: "Strawberry" },
+    { name: "Strawberry", emoji: "🍓", partner: "Lion" },
+    { name: "Mango", emoji: "🥭", partner: "Cheetah" },
+    { name: "Cheetah", emoji: "🐆", partner: "Mango" },
+  ];
+
+  function findOurName(name) {
+    const wanted = String(name || "").trim().toLowerCase();
+    return OUR_NAMES.find((n) => n.name.toLowerCase() === wanted);
+  }
+
+  /** "Lion" becomes "🦁 Lion". Any other name stays as it is. */
+  function withEmoji(name) {
+    const ours = findOurName(name);
+    return ours ? `${ours.emoji} ${ours.name}` : name || "";
+  }
+
+  /** Who to expect in the party, such as "🍓 Strawberry" for Lion, or "" for any other name. */
+  function partnerOf(name) {
+    return withEmoji(findOurName(name)?.partner);
+  }
+
   /** Which movie a page address is for, such as "netflix:8001", or null for home and browse pages. */
   function videoKey(rawUrl) {
     let url;
@@ -231,6 +256,12 @@
     return isSameVideo(chooser.url, myUrl) ? null : chooser.url;
   }
 
+  /** Whether someone who came earlier has this movie's page open, so the time is theirs to set. */
+  function isSomeoneAhead(members, myId, myUrl) {
+    const me = members.find((m) => m.id === myId);
+    return Boolean(me) && members.some((m) => byArrival(m, me) < 0 && isSameVideo(m.url, myUrl));
+  }
+
   /** Device clocks differ, so a newcomer always counts as later than everyone already there. */
   function arrivalTime(members, now) {
     return Math.max(now, ...members.map((m) => m.since + 1));
@@ -238,7 +269,7 @@
 
   /** Map of id to a name that tells people apart: "Alex", or "Alex (iPad)" when two share a name. */
   function labelMembers(members) {
-    const nameOf = (m) => m.name || m.kind || "Someone";
+    const nameOf = (m) => withEmoji(m.name) || m.kind || "Someone";
     const countBy = (key) => members.reduce((map, m) => map.set(key(m), (map.get(key(m)) || 0) + 1), new Map());
     const withKind = (m) => `${nameOf(m)} (${m.kind || "device"})`;
     const names = countBy(nameOf);
@@ -498,7 +529,7 @@ function shouldSeek(currentTime, targetTime, threshold = SYNC.EVENT_SEEK_THRESHO
     // Someone who opens the movie late joins at the party's position, rather than
     // pulling everyone to wherever Prime resumes for them.
     v.addEventListener("loadstart", () => {
-      if (!isStale() && isInParty() && !isMyAd) isSynced = isPresenceKnown && !isSomeoneElseWatching();
+      if (!isStale() && isInParty() && !isMyAd) isSynced = isNobodyToAsk();
     });
     v.addEventListener("playing", () => {
       if (!isStale() && isInParty() && !isSynced) requestPartyState();
@@ -992,12 +1023,12 @@ function shouldSeek(currentTime, targetTime, threshold = SYNC.EVENT_SEEK_THRESHO
     .foot #leave { color: #FCA5A5; }
     .head { display: flex; align-items: center; height: 32px; }
     .head button { display: flex; align-items: center; gap: 2px; height: 32px; padding-right: 10px; margin-left: -4px; }
-    #messages { height: 180px; overflow-y: auto; overscroll-behavior: contain; margin: 4px 0 8px; font-size: 14px; line-height: 1.4; -webkit-user-select: text; user-select: text; }
+    #messages { height: 144px; overflow-y: auto; overscroll-behavior: contain; margin: 4px 0 8px; font-size: 14px; line-height: 1.4; -webkit-user-select: text; user-select: text; }
     #messages p { margin: 0 0 6px; overflow-wrap: anywhere; }
     #messages b { color: #A5B4FC; font-weight: 600; margin-right: 6px; }
     #messages .mine b { color: #CBD5E1; }
     #messages .empty { color: #A3B0C2; }
-    .reactions { display: flex; justify-content: space-between; margin-bottom: 8px; }
+    .reactions { display: grid; grid-template-columns: repeat(5, 1fr); justify-items: center; margin-bottom: 8px; }
     .reactions button { width: 36px; height: 36px; font-size: 20px; line-height: 36px; border-radius: 10px; }
     form { display: flex; gap: 8px; margin: 0; }
     form input { flex: 1; min-width: 0; height: 40px; padding: 0 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.2); background: #090A14; color: #F1F5F9; font-size: 16px; } /* 16px: iOS zooms in on anything smaller */
@@ -1017,7 +1048,7 @@ function shouldSeek(currentTime, targetTime, threshold = SYNC.EVENT_SEEK_THRESHO
   // with inline styles: iOS WKWebView doesn't play video inline inside a shadow root.
   // ─────────────────────────────────────────────────────────────────
   const HIDE_CONTROLS_AFTER_MS = 6000;
-  const REACTIONS = ["❤️", "😂", "🍿", "🔥", "😮", "👏"];
+  const REACTIONS = ["❤️", "😂", "🍿", "🔥", "😮", ...OUR_NAMES.map((n) => n.emoji), "👏"];
 
   function makeElement(tag, css, parent) {
     const el = document.createElement(tag);
@@ -1208,7 +1239,7 @@ function shouldSeek(currentTime, targetTime, threshold = SYNC.EVENT_SEEK_THRESHO
   function stageMessage() {
     if (isCallOff) return "You left the call";
     if (!isConnected) return "Connecting…";
-    if (!otherMembers().length) return "Waiting for others to join";
+    if (!otherMembers().length) return `Waiting for ${partnerOf(myName) || "others"} to join`;
     if (callFailures) return "The call didn't connect. Trying again…";
     return isVideoCallActive ? "Waiting for others in the call" : "Connecting the call…";
   }
@@ -1223,7 +1254,7 @@ function shouldSeek(currentTime, targetTime, threshold = SYNC.EVENT_SEEK_THRESHO
     for (const [id, person] of callPeople) {
       const node = tileNodes.get(id) || makeTile(id);
       const member = members.find((m) => m.id === id);
-      setText(node.label, member ? labelOf(id) : person.name);
+      setText(node.label, member ? labelOf(id) : withEmoji(person.name));
       if (node.track !== person.track) {
         node.track = person.track;
         if (person.track) setVideoSrc(node.video, new MediaStream([person.track]));
@@ -2453,6 +2484,7 @@ function shouldSeek(currentTime, targetTime, threshold = SYNC.EVENT_SEEK_THRESHO
   const HOME_URL = `${API_BASE}/mobile`;
   const REJOIN_WITHIN_MS = 2 * 60 * 1000;  // a page load counts as the same visit for this long
   const FOLLOW_AGAIN_AFTER_MS = 60 * 1000;
+  const ANSWER_WITHIN_MS = 1500;           // how long to wait for "where are you in the movie?"
   const LEFT_NOTICE_AFTER_MS = 10 * 1000;  // people disappear for a moment when they change pages
 
   const myKind = IS_ANDROID
@@ -2513,6 +2545,11 @@ function shouldSeek(currentTime, targetTime, threshold = SYNC.EVENT_SEEK_THRESHO
   function isSomeoneElseWatching() {
     const mine = movieUrl();
     return otherMembers().some((m) => m.ready && isSameVideo(m.url, mine));
+  }
+
+  /** The list can be seconds behind, so whoever came earlier counts even if listed as not watching. */
+  function isNobodyToAsk() {
+    return members.some((m) => m.id === myId) && !isSomeoneElseWatching() && !isSomeoneAhead(members, myId, movieUrl());
   }
 
   // The apps open other sites through native code; elsewhere this is an ordinary link.
@@ -2778,7 +2815,9 @@ function shouldSeek(currentTime, targetTime, threshold = SYNC.EVENT_SEEK_THRESHO
     updateCall();
     if (!isSynced && isWatching()) {
       // Nobody to catch up with, or nobody who knows: all of them may just have opened the movie
-      if (!isMyAd && (!isSomeoneElseWatching() || (stateAsks >= 3 && isLeader()))) isSynced = true;
+      const isUnanswered = stateAsks > 0 && Date.now() - stateAskedAt >= ANSWER_WITHIN_MS;
+      const isUpToMe = isNobodyToAsk() || (isUnanswered && !isSomeoneElseWatching()) || (stateAsks >= 3 && isLeader());
+      if (isUpToMe && !isMyAd) isSynced = true;
       else if (Date.now() - stateAskedAt > 3000) requestPartyState();
     }
     if (isSynced) stateAsks = 0;
@@ -2788,6 +2827,7 @@ function shouldSeek(currentTime, targetTime, threshold = SYNC.EVENT_SEEK_THRESHO
     stateAskedAt = Date.now();
     stateAsks++;
     sendToParty("REQUEST_STATE");
+    setTimeout(partyTick, ANSWER_WITHIN_MS + 50);
   }
 
   // The extension reports a new name or party ID from its popup
@@ -2823,6 +2863,8 @@ function shouldSeek(currentTime, targetTime, threshold = SYNC.EVENT_SEEK_THRESHO
   }
 
   setInterval(checkPage, 2000);
+  // Right when a movie starts, too, so that this device can answer whoever joins next
+  document.addEventListener("playing", (e) => { if (!root.contains(e.target)) checkPage(); }, true);
   window.addEventListener("yt-navigate-finish", checkPage);
   window.addEventListener("popstate", checkPage);
 

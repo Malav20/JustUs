@@ -11,7 +11,7 @@
   // with inline styles: iOS WKWebView doesn't play video inline inside a shadow root.
   // ─────────────────────────────────────────────────────────────────
   const HIDE_CONTROLS_AFTER_MS = 6000;
-  const REACTIONS = ["❤️", "😂", "🍿", "🔥", "😮", "👏"];
+  const REACTIONS = ["❤️", "😂", "🍿", "🔥", "😮", ...OUR_NAMES.map((n) => n.emoji), "👏"];
 
   function makeElement(tag, css, parent) {
     const el = document.createElement(tag);
@@ -202,7 +202,7 @@
   function stageMessage() {
     if (isCallOff) return "You left the call";
     if (!isConnected) return "Connecting…";
-    if (!otherMembers().length) return "Waiting for others to join";
+    if (!otherMembers().length) return `Waiting for ${partnerOf(myName) || "others"} to join`;
     if (callFailures) return "The call didn't connect. Trying again…";
     return isVideoCallActive ? "Waiting for others in the call" : "Connecting the call…";
   }
@@ -217,7 +217,7 @@
     for (const [id, person] of callPeople) {
       const node = tileNodes.get(id) || makeTile(id);
       const member = members.find((m) => m.id === id);
-      setText(node.label, member ? labelOf(id) : person.name);
+      setText(node.label, member ? labelOf(id) : withEmoji(person.name));
       if (node.track !== person.track) {
         node.track = person.track;
         if (person.track) setVideoSrc(node.video, new MediaStream([person.track]));

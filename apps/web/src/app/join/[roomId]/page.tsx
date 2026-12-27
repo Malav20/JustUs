@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { NamePicker } from "@/components/NamePicker";
 import { ServiceButtons } from "@/components/ServiceButtons";
 import {
   askExtension,
@@ -12,6 +13,7 @@ import {
   readPartyId,
   saveSettings,
   serviceUrl,
+  withEmoji,
 } from "@/lib/party";
 
 type Device = "checking" | "ready" | "phone" | "needs-extension";
@@ -60,14 +62,14 @@ export default function JoinPage({ params }: { params: { roomId: string } }) {
     } catch {}
   };
 
-  let title = "Watch together";
+  let title = "Watch together 🍿";
   let body: React.ReactNode = null;
 
   if (!partyId) {
     title = "This link doesn't work";
     body = <p>It is old or incomplete. Ask for a new one, and copy the whole link.</p>;
   } else if (isDone) {
-    title = "You're set up";
+    title = name.trim() ? `You're set up, ${withEmoji(name)}` : "You're set up";
     body = (
       <>
         <p>Open a movie and tap <strong className="text-white">Watch together</strong>, or <strong className="text-white">Join</strong> if someone has already started.</p>
@@ -77,16 +79,7 @@ export default function JoinPage({ params }: { params: { roomId: string } }) {
   } else if (device === "ready") {
     body = (
       <form onSubmit={setUp} className="space-y-4">
-        <div className="space-y-2">
-          <label htmlFor="name" className="block text-sm font-semibold text-slate-300">Your name</label>
-          <input
-            id="name"
-            value={name}
-            onChange={(e) => setName(e.target.value.slice(0, 30))}
-            autoComplete="off"
-            className="w-full h-12 px-4 rounded-xl bg-black/40 border border-white/20 text-white text-base focus:outline-none focus:ring-2 focus:ring-indigo-400"
-          />
-        </div>
+        <NamePicker name={name} onChange={setName} />
         <button className={mainButton}>Set up this device</button>
       </form>
     );

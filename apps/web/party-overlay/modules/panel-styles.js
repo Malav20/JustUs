@@ -54,12 +54,12 @@
     .foot #leave { color: #FCA5A5; }
     .head { display: flex; align-items: center; height: 32px; }
     .head button { display: flex; align-items: center; gap: 2px; height: 32px; padding-right: 10px; margin-left: -4px; }
-    #messages { height: 180px; overflow-y: auto; overscroll-behavior: contain; margin: 4px 0 8px; font-size: 14px; line-height: 1.4; -webkit-user-select: text; user-select: text; }
+    #messages { height: 144px; overflow-y: auto; overscroll-behavior: contain; margin: 4px 0 8px; font-size: 14px; line-height: 1.4; -webkit-user-select: text; user-select: text; }
     #messages p { margin: 0 0 6px; overflow-wrap: anywhere; }
     #messages b { color: #A5B4FC; font-weight: 600; margin-right: 6px; }
     #messages .mine b { color: #CBD5E1; }
     #messages .empty { color: #A3B0C2; }
-    .reactions { display: flex; justify-content: space-between; margin-bottom: 8px; }
+    .reactions { display: grid; grid-template-columns: repeat(5, 1fr); justify-items: center; margin-bottom: 8px; }
     .reactions button { width: 36px; height: 36px; font-size: 20px; line-height: 36px; border-radius: 10px; }
     form { display: flex; gap: 8px; margin: 0; }
     form input { flex: 1; min-width: 0; height: 40px; padding: 0 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.2); background: #090A14; color: #F1F5F9; font-size: 16px; } /* 16px: iOS zooms in on anything smaller */

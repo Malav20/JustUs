@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import { SetupGuide } from "@/components/SetupGuide";
 
 const SUPABASE_STORAGE_BASE = `${(process.env.NEXT_PUBLIC_SUPABASE_URL || "").replace(/\/$/, "")}/storage/v1/object/public/builds`;
 
@@ -70,11 +71,17 @@ export default function DownloadsPage() {
           <p className="text-sm text-slate-400 max-w-2xl mx-auto sm:whitespace-nowrap">
             Choose your device below so we can jump into our next movie date together in seconds.
           </p>
+          <a
+            href="#setup"
+            className="inline-flex items-center min-h-[44px] px-2 text-sm font-semibold text-rose-300 hover:text-rose-200 underline underline-offset-4"
+          >
+            🍓 Step-by-step setup 🦁
+          </a>
         </div>
 
         {/* Sleek Modular Cards */}
         <div className="space-y-5">
-          {/* Item 1: For Rutwa (Desktop Extension) */}
+          {/* Item 1: Strawberry's laptop (Chrome extension) */}
           <div className="p-6 rounded-2xl bg-[#121422]/90 border border-rose-500/25 hover:border-rose-500/45 shadow-xl transition-all relative overflow-hidden backdrop-blur-md">
             <div className="absolute top-0 right-0 w-32 h-32 bg-rose-500/10 rounded-full blur-2xl pointer-events-none" />
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -84,13 +91,13 @@ export default function DownloadsPage() {
                 </div>
                 <div className="space-y-1">
                   <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
-                    <h2 className="text-base font-bold text-white whitespace-nowrap">Rutwa's Laptop (Chrome Extension)</h2>
+                    <h2 className="text-base font-bold text-white sm:whitespace-nowrap">Strawberry's Laptop (Chrome Extension)</h2>
                     <span className="text-[10px] font-bold uppercase tracking-wider text-rose-300 bg-rose-500/20 px-2 py-0.5 rounded-full border border-rose-500/30 whitespace-nowrap shrink-0">
                       👑 Princess
                     </span>
                   </div>
                   <p className="text-xs text-slate-400">
-                    Injects our private watch party & floating face-to-face video call directly into Netflix & Prime Video.
+                    Puts our watch party & face-to-face video call right inside Prime Video, Netflix & YouTube, so Cheetah 🐆 never misses a scene.
                   </p>
                 </div>
               </div>
@@ -130,7 +137,7 @@ export default function DownloadsPage() {
             </div>
           </div>
 
-          {/* Item 2: For Malav (iPad & iPhone) */}
+          {/* Item 2: Lion's iPad and iPhone */}
           <div className="p-6 rounded-2xl bg-[#121422]/90 border border-purple-500/25 hover:border-purple-500/45 shadow-xl transition-all relative overflow-hidden backdrop-blur-md">
             <div className="absolute top-0 right-0 w-32 h-32 bg-purple-500/10 rounded-full blur-2xl pointer-events-none" />
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -139,14 +146,14 @@ export default function DownloadsPage() {
                   🦁
                 </div>
                 <div className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <h2 className="text-base font-bold text-white">Malav & Rutwa's iPad & iPhone App</h2>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h2 className="text-base font-bold text-white">Lion's iPad & iPhone App</h2>
                     <span className="text-[10px] font-bold uppercase tracking-wider text-purple-300 bg-purple-500/20 px-2 py-0.5 rounded-full border border-purple-500/30">
                       🍎 iOS 15+
                     </span>
                   </div>
                   <p className="text-xs text-slate-400">
-                    Native iOS & iPadOS application with synchronized video playback, overlay hub & floating Picture-in-Picture camera.
+                    Our movies in perfect sync, with Strawberry 🍓 in a little window right next to them.
                   </p>
                 </div>
               </div>
@@ -175,23 +182,23 @@ export default function DownloadsPage() {
             </div>
           </div>
 
-          {/* Item 3: Android Mobile & Tablet */}
+          {/* Item 3: Mango's Android */}
           <div className="p-6 rounded-2xl bg-[#121422]/90 border border-emerald-500/25 hover:border-emerald-500/45 shadow-xl transition-all relative overflow-hidden backdrop-blur-md">
             <div className="absolute top-0 right-0 w-32 h-32 bg-emerald-500/10 rounded-full blur-2xl pointer-events-none" />
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="flex items-start gap-4">
                 <div className="w-12 h-12 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-2xl shrink-0">
-                  📱
+                  🥭
                 </div>
                 <div className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <h2 className="text-base font-bold text-white">Android Mobile & Tablet App</h2>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h2 className="text-base font-bold text-white">Mango's Android App</h2>
                     <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-300 bg-emerald-500/20 px-2 py-0.5 rounded-full border border-emerald-500/30">
                       🤖 Android 7.0+
                     </span>
                   </div>
                   <p className="text-xs text-slate-400">
-                    Dedicated Android APK with auto-injected watch party overlay, 1-on-1 video call PIP & floating JustUS Hub.
+                    The same movie nights & video call with Cheetah 🐆 on any Android phone or tablet.
                   </p>
                 </div>
               </div>
@@ -220,11 +227,13 @@ export default function DownloadsPage() {
             </div>
           </div>
         </div>
+
+        <SetupGuide />
       </main>
 
       {/* Romantic Footer */}
       <footer className="border-t border-white/5 py-8 text-center text-xs text-slate-400 space-y-1">
-        <p className="font-semibold text-rose-300/90">Crafted with all my ❤️ for Strawberry from Lion</p>
+        <p className="font-semibold text-rose-300/90">Crafted with all my ❤️ for Strawberry 🍓 & Cheetah 🐆 from Lion 🦁 & Mango 🥭</p>
         <p className="text-[11px] text-slate-500">Forever Our Private Cinema</p>
       </footer>
     </div>

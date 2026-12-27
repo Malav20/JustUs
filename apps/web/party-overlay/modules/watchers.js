@@ -18,6 +18,8 @@
   }
 
   setInterval(checkPage, 2000);
+  // Right when a movie starts, too, so that this device can answer whoever joins next
+  document.addEventListener("playing", (e) => { if (!root.contains(e.target)) checkPage(); }, true);
   window.addEventListener("yt-navigate-finish", checkPage);
   window.addEventListener("popstate", checkPage);
 

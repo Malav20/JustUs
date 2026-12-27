@@ -9,6 +9,10 @@ button.main { background: #4F46E5; border-color: transparent; }
 button:focus-visible, input:focus-visible { outline: 2px solid #A5B4FC; outline-offset: 2px; }
 .services { display: grid; gap: 8px; margin: 14px 0; }
 .services button { min-height: 48px; text-align: left; font-size: 15px; }
+.names { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 12px; }
+.names button { padding: 6px 0; font-size: 11px; }
+.names button span { display: block; font-size: 20px; line-height: 1.3; }
+.names button[aria-pressed="true"] { background: rgba(99, 102, 241, 0.3); border-color: #818CF8; }
 section { border-top: 1px solid rgba(255, 255, 255, 0.12); padding-top: 12px; }
 p { margin: 0 0 10px; }
 form { margin-bottom: 10px; }

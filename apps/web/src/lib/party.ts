@@ -1,5 +1,5 @@
 // This device's party settings, and how the pages hand them to the apps and the extension.
-// The ID rules mirror party-overlay/modules/party-core.js; apps/web/tests checks that.
+// The ID rules and our names mirror party-overlay/modules/party-core.js; apps/web/tests checks that.
 
 const PARTY_ID_LENGTH = 20;
 const PARTY_ID_CHARS = "abcdefghjkmnpqrstuvwxyz23456789";
@@ -14,6 +14,25 @@ export function makePartyId(): string {
 export function readPartyId(text: string | null | undefined): string | null {
   const match = String(text || "").trim().match(/(?:^|\/join\/|[#&]justus=)([a-z0-9]{20})(?![a-z0-9])/i);
   return match ? match[1].toLowerCase() : null;
+}
+
+/** Our names for each other. Shown with their emoji everywhere. */
+export const OUR_NAMES = [
+  { name: "Lion", emoji: "🦁" },
+  { name: "Strawberry", emoji: "🍓" },
+  { name: "Mango", emoji: "🥭" },
+  { name: "Cheetah", emoji: "🐆" },
+];
+
+export function findOurName(name: string) {
+  const wanted = name.trim().toLowerCase();
+  return OUR_NAMES.find((n) => n.name.toLowerCase() === wanted);
+}
+
+/** "Lion" becomes "🦁 Lion". Any other name stays as it is. */
+export function withEmoji(name: string): string {
+  const ours = findOurName(name);
+  return ours ? `${ours.emoji} ${ours.name}` : name.trim();
 }
 
 export interface PartySettings {

@@ -9,6 +9,7 @@
   const HOME_URL = `${API_BASE}/mobile`;
   const REJOIN_WITHIN_MS = 2 * 60 * 1000;  // a page load counts as the same visit for this long
   const FOLLOW_AGAIN_AFTER_MS = 60 * 1000;
+  const ANSWER_WITHIN_MS = 1500;           // how long to wait for "where are you in the movie?"
   const LEFT_NOTICE_AFTER_MS = 10 * 1000;  // people disappear for a moment when they change pages
 
   const myKind = IS_ANDROID
@@ -69,6 +70,11 @@
   function isSomeoneElseWatching() {
     const mine = movieUrl();
     return otherMembers().some((m) => m.ready && isSameVideo(m.url, mine));
+  }
+
+  /** The list can be seconds behind, so whoever came earlier counts even if listed as not watching. */
+  function isNobodyToAsk() {
+    return members.some((m) => m.id === myId) && !isSomeoneElseWatching() && !isSomeoneAhead(members, myId, movieUrl());
   }
 
   // The apps open other sites through native code; elsewhere this is an ordinary link.
@@ -334,7 +340,9 @@
     updateCall();
     if (!isSynced && isWatching()) {
       // Nobody to catch up with, or nobody who knows: all of them may just have opened the movie
-      if (!isMyAd && (!isSomeoneElseWatching() || (stateAsks >= 3 && isLeader()))) isSynced = true;
+      const isUnanswered = stateAsks > 0 && Date.now() - stateAskedAt >= ANSWER_WITHIN_MS;
+      const isUpToMe = isNobodyToAsk() || (isUnanswered && !isSomeoneElseWatching()) || (stateAsks >= 3 && isLeader());
+      if (isUpToMe && !isMyAd) isSynced = true;
       else if (Date.now() - stateAskedAt > 3000) requestPartyState();
     }
     if (isSynced) stateAsks = 0;
@@ -344,6 +352,7 @@
     stateAskedAt = Date.now();
     stateAsks++;
     sendToParty("REQUEST_STATE");
+    setTimeout(partyTick, ANSWER_WITHIN_MS + 50);
   }
 
   // The extension reports a new name or party ID from its popup

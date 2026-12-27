@@ -1,4 +1,4 @@
-// makePartyId and readPartyId come from party-core.js, shared with the party controls.
+// makePartyId, readPartyId and our names come from party-core.js, shared with the party controls.
 const SITE = "https://just-us-web.vercel.app";
 const $ = (id) => document.getElementById(id);
 let partyId = "";
@@ -24,7 +24,31 @@ async function copyLink() {
   render("Link copied. Open it once on each of your other devices.");
 }
 
-$("name").addEventListener("input", () => chrome.storage.local.set({ name: $("name").value.trim() }));
+const nameButtons = OUR_NAMES.map((ours) => {
+  const button = document.createElement("button");
+  const emoji = document.createElement("span");
+  emoji.textContent = ours.emoji;
+  emoji.setAttribute("aria-hidden", "true");
+  button.append(emoji, ours.name);
+  button.addEventListener("click", () => {
+    $("name").value = ours.name;
+    saveName();
+  });
+  return button;
+});
+$("names").append(...nameButtons);
+
+function showPickedName() {
+  const picked = findOurName($("name").value);
+  nameButtons.forEach((button, i) => button.setAttribute("aria-pressed", String(OUR_NAMES[i] === picked)));
+}
+
+function saveName() {
+  chrome.storage.local.set({ name: $("name").value.trim() });
+  showPickedName();
+}
+
+$("name").addEventListener("input", saveName);
 $("copy").addEventListener("click", copyLink);
 $("make").addEventListener("click", async () => {
   await useParty(makePartyId());
@@ -38,7 +62,7 @@ $("paste").addEventListener("submit", (event) => {
   event.preventDefault();
   const id = readPartyId($("link").value);
   $("link").value = "";
-  if (id) useParty(id, "Done. This computer is set up.");
+  if (id) useParty(id, "Done! This computer is ready for movie night 🍿");
   else render("That isn't a JustUS link. Copy the whole link and paste it again.");
 });
 document.querySelectorAll("[data-url]").forEach((button) =>
@@ -51,5 +75,6 @@ document.querySelectorAll("[data-url]").forEach((button) =>
 chrome.storage.local.get({ partyId: "", name: "" }).then((settings) => {
   partyId = settings.partyId;
   $("name").value = settings.name;
+  showPickedName();
   render();
 });

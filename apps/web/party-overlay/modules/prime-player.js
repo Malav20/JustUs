@@ -97,7 +97,7 @@
     // Someone who opens the movie late joins at the party's position, rather than
     // pulling everyone to wherever Prime resumes for them.
     v.addEventListener("loadstart", () => {
-      if (!isStale() && isInParty() && !isMyAd) isSynced = isPresenceKnown && !isSomeoneElseWatching();
+      if (!isStale() && isInParty() && !isMyAd) isSynced = isNobodyToAsk();
     });
     v.addEventListener("playing", () => {
       if (!isStale() && isInParty() && !isSynced) requestPartyState();

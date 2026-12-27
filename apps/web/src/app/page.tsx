@@ -71,7 +71,7 @@ function LandingPageContent() {
           </h1>
 
           <p className="text-base sm:text-lg text-slate-300 leading-relaxed max-w-xl mx-auto font-normal">
-            When my Cheetah wants a Netflix marathon and Sweetums just wants to see her laugh. Real-time video sync, live face-to-face video call, and zero distance.
+            When my Cheetah 🐆 wants a Netflix marathon and Sweetums just wants to see her laugh. Real-time video sync, live face-to-face video call, and zero distance.
           </p>
 
           <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
@@ -120,7 +120,7 @@ function LandingPageContent() {
             </div>
             <h3 className="font-bold text-base text-white">Our Private World</h3>
             <p className="text-xs text-slate-400 leading-relaxed">
-              Private chat, cute heart reactions, and 6-digit party codes created strictly for just the two of us.
+              Private chat, cute 🍓🦁🐆🥭 reactions, and one secret link created strictly for just the two of us.
             </p>
           </div>
         </section>
@@ -155,7 +155,7 @@ function LandingPageContent() {
       {/* Romantic Footer */}
       <footer className="border-t border-white/5 py-8 text-center text-xs text-slate-400 space-y-1">
         <p className="font-semibold text-rose-300/90">
-          Crafted with all my ❤️ for my Strawberry, Cheetah & Princess from her Lion, Mango & Sweetums
+          Crafted with all my ❤️ for my Strawberry 🍓, Cheetah 🐆 & Princess 👑 from her Lion 🦁, Mango 🥭 & Sweetums
         </p>
         <p className="text-[11px] text-slate-500">Forever Our Favorite Midnight Movie Dates</p>
       </footer>
