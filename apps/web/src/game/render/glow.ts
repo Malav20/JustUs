@@ -3,6 +3,7 @@
 
 import * as THREE from "three";
 import { Pass } from "./pass";
+import type { Job } from "./translate";
 
 const SIZES = 6;
 
@@ -52,6 +53,10 @@ export class Glow {
 
   get texture(): THREE.Texture {
     return this.up[0].texture;
+  }
+
+  jobs(): Job[] {
+    return [this.smaller.job(this.down[0]), this.bigger.job(this.up[0])];
   }
 
   setSize(width: number, height: number) {

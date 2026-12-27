@@ -8,12 +8,15 @@ import { Contact } from "./contact";
 import { Finish } from "./finish";
 import { Glow } from "./glow";
 import { makeSkyMap } from "./sky-map";
+import { translate } from "./translate";
 
 export interface Picture {
   /** Both in points of the screen; ratio is the pixels for each. */
   setSize(width: number, height: number, ratio: number): void;
   /** Whether what costs most is drawn as well, see sharpness.ts. */
   setExtras(hasExtras: boolean): void;
+  /** Gets everything ready for the first picture, without the page standing still. */
+  prepare(): Promise<void>;
   render(): void;
   dispose(): void;
 }
@@ -29,6 +32,7 @@ export function makePicture(renderer: THREE.WebGLRenderer, scene: THREE.Scene, c
     return {
       setSize,
       setExtras() {},
+      prepare: () => translate(renderer, [{ what: scene, camera, target: null }, skyMap.job()]),
       render() {
         skyMap.update(renderer);
         renderer.render(scene, camera);
@@ -53,6 +57,7 @@ export function makePicture(renderer: THREE.WebGLRenderer, scene: THREE.Scene, c
       glow.setSize(size.x, size.y);
     },
     setExtras(hasExtras) { hasContact = hasExtras; },
+    prepare: () => translate(renderer, [{ what: scene, camera, target: world }, skyMap.job(), ...contact.jobs(), ...glow.jobs(), ...finish.jobs()]),
     render() {
       renderer.info.reset();
       skyMap.update(renderer);

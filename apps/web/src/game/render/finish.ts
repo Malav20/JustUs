@@ -5,6 +5,7 @@ import * as THREE from "three";
 import { AIR } from "./air";
 import { DEPTH_SHADER, Pass, setLens } from "./pass";
 import { TONE_CURVE } from "./tone";
+import type { Job } from "./translate";
 
 const FINISH = /* glsl */ `
   varying vec2 vUv;
@@ -72,6 +73,10 @@ export class Finish {
     uLens: { value: new THREE.Vector4() }, uShift: { value: new THREE.Vector2() }, toneMappingExposure0: { value: 1 },
   }, FINISH);
   private readonly sun = new THREE.Vector3();
+
+  jobs(): Job[] {
+    return [this.pass.job(null)];
+  }
 
   draw(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera, from: { picture: THREE.Texture; depth: THREE.Texture; glow: THREE.Texture; contact: THREE.Texture; contactShare: number }) {
     const { uniforms } = this.pass;

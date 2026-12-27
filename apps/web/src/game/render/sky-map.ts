@@ -5,6 +5,7 @@
 import * as THREE from "three";
 import { FullScreenQuad } from "three/addons/postprocessing/Pass.js";
 import { AIR, AIR_SHADER } from "./air";
+import type { Job } from "./translate";
 
 /** Clouds in this direction: their light, and how much of the sky they hide. Needs AIR's uniforms. */
 export const CLOUDS_AT = /* glsl */ `
@@ -75,6 +76,7 @@ void main() {
 }`;
 
 export interface SkyMap {
+  job(): Job;
   /** Paints the next strip. */
   update(renderer: THREE.WebGLRenderer): void;
   dispose(): void;
@@ -108,6 +110,7 @@ export function makeSkyMap(isRich: boolean): SkyMap {
     renderer.autoClear = wasClearing;
   };
   return {
+    job: () => ({ what: new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material), camera: new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), target }),
     update(renderer) {
       // All at once at the start, and when the light has changed a lot, as when a mood begins
       const { r, g, b } = AIR.uAirHorizon.value;

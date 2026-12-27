@@ -3,6 +3,7 @@
 
 import * as THREE from "three";
 import { DEPTH_SHADER, Pass, setLens } from "./pass";
+import type { Job } from "./translate";
 
 const FIND = /* glsl */ `
   varying vec2 vUv;
@@ -75,6 +76,10 @@ export class Contact {
   /** Red: how open it is, from 0 to 1. Green: metres. */
   get texture(): THREE.Texture {
     return this.found.texture;
+  }
+
+  jobs(): Job[] {
+    return [this.find.job(this.found), this.soften.job(this.half)];
   }
 
   setSize(width: number, height: number) {

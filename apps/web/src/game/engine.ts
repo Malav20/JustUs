@@ -265,6 +265,7 @@ export async function startGame(canvas: HTMLCanvasElement, options: GameOptions)
   const resizer = new ResizeObserver(resize);
   resizer.observe(canvas);
   resize();
+  await picture.prepare();
 
   const friendCompass: Game["friendCompass"] = { current: null };
   let drawnAt = 0;

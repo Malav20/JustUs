@@ -2,6 +2,9 @@
 
 import * as THREE from "three";
 import { FullScreenQuad } from "three/addons/postprocessing/Pass.js";
+import type { Job } from "./translate";
+
+const CAMERA = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
 
 const VERTEX = "varying vec2 vUv;\nvoid main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }";
 
@@ -24,6 +27,11 @@ export class Pass<U extends Record<string, THREE.IUniform>> {
   constructor(readonly uniforms: U, fragmentShader: string, look: { blending?: THREE.Blending; defines?: Record<string, number> } = {}) {
     this.material = new THREE.ShaderMaterial({ uniforms, vertexShader: VERTEX, fragmentShader, depthTest: false, depthWrite: false, toneMapped: false, ...look });
     this.quad = new FullScreenQuad(this.material);
+  }
+
+  /** For translate.ts. */
+  job(target: THREE.WebGLRenderTarget | null): Job {
+    return { what: new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.material), camera: CAMERA, target };
   }
 
   /** Null draws on the screen. */
