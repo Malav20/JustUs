@@ -195,7 +195,7 @@ test("an ad on another movie holds nobody up", () => {
 test("someone who joins during the wait gets the place, and waits too", async () => {
   sync.handleAdStart(from("last", 100));
   sync.handleRequestState({ from: "first", url: M1 });
-  assert.deepEqual(player.sent.at(-1), { event: "STATE_RESPONSE", to: "first", time: 100, isPlaying: true, rate: 1 });
+  assert.deepEqual(player.sent.at(-1), { event: "STATE_RESPONSE", to: "first", time: 100, isPlaying: true });
 
   ({ sync, player } = makeParty());
   sync.isSynced = false;

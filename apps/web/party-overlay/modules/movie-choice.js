@@ -26,6 +26,12 @@
     return sent && sent.landed && sent.landed === videoKey(location.href) ? sent : null;
   }
 
+  /** Whether this device has only just followed someone here, who knows where the party is. */
+  function hasJustFollowed() {
+    const sent = readFollowed();
+    return Boolean(sent) && Date.now() - sent.at < ARRIVES_WITHIN_MS;
+  }
+
   function noteArrival() {
     const sent = readSession("justus_followed");
     const here = videoKey(location.href);
@@ -74,7 +80,6 @@
     if (myChoiceUrl && mine && !isSameVideo(myChoiceUrl, mine)) {
       isSynced = false; // another movie or the next episode: partyTick sees whether anyone is ahead
       stateAsks = 0;
-      leaderPlace = null;
     }
     if (myChoice && !isSameVideo(myChoiceUrl, mine)) myChoice = 0;
 

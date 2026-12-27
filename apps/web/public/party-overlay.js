@@ -156,6 +156,7 @@
   //   ready  whether a movie is open in its player
   //   chose  which choice its movie belongs to, see movie-choice.js
   //   seen   the last choice it went along with
+  //   synced whether its player is where the party is
   // ─────────────────────────────────────────────────────────────────
 
   // The ID is all it takes to join the camera call, so it is long and random.
@@ -288,6 +289,11 @@
     return isTie && byArrival(chooser, me) < 0 ? chooser.url : null;
   }
 
+  /** Whether another device knows where the party is in this movie. */
+  function isSomeoneInPlace(members, myId, myUrl) {
+    return members.some((m) => m.id !== myId && m.ready && m.synced !== false && isSameVideo(m.url, myUrl));
+  }
+
   /** Whether someone who came earlier has this movie's page open, so the time is theirs to set. */
   function isSomeoneAhead(members, myId, myUrl) {
     const me = members.find((m) => m.id === myId);
@@ -330,91 +336,74 @@
     return { columns, rows, width: 330, height: rows * (columns === 2 ? 124 : 96) };
   }
   // Timing rules for playback sync. Tested in apps/web/tests.
-  const SYNC = {
-    HEARTBEAT_INTERVAL_MS: 2000,
-    STEER_INTERVAL_MS: 500,
-    SYNC_ACTION_COOLDOWN_MS: 400,
-    // How long the leader needs to hear about something this person did
-    USER_ACTION_GRACE_MS: 3500,
-    USER_ACTION_GRACE_EXACT_MS: 1500, // when the clocks have been compared
-    START_CORRECTING_S: 0.06,
-    STOP_CORRECTING_S: 0.02,
-    HARD_SEEK_WHILE_PLAYING_S: 1.2,
-    HARD_SEEK_WHILE_PAUSED_S: 0.2,
-    EVENT_SEEK_THRESHOLD_S: 0.35,
-    MIN_MEANINGFUL_TIME_S: 0.5,
-    MAX_JUMP_LEAD_S: 3,
-    USUAL_TRIP_MS: 100,               // guess for a message's way here
-    MAX_TRIP_MS: 10000,
-  };
+const SYNC = {
+  HEARTBEAT_INTERVAL_MS: 2000,
+  USER_ACTION_GRACE_MS: 3500,
+  SYNC_ACTION_COOLDOWN_MS: 400,
+  RATE_DEADBAND_S: 0.15,
+  RATE_FAST: 1.04,
+  RATE_SLOW: 0.96,
+  HARD_SEEK_WHILE_PLAYING_S: 1.2,
+  HARD_SEEK_WHILE_PAUSED_S: 0.2,
+  HEARTBEAT_MAX_LATENCY_S: 0.4,
+  PLAY_MAX_LATENCY_S: 1.5,
+  EVENT_SEEK_THRESHOLD_S: 0.35,
+  MIN_MEANINGFUL_TIME_S: 0.5,
+};
 
-  // ── whose clock says what ─────────────────────────────────────────────────
-  // Two devices' clocks are easily a few tenths of a second apart. Taking the other one's word
-  // for when it sent something would keep the movies exactly that far apart, without either
-  // noticing. So the devices ask each other what time it is. The answer that came back fastest
-  // says it best: at most half of its trip can be wrong.
+function clampLatencySeconds(sentAt, now, maxSeconds) {
+  return Math.max(0, Math.min(maxSeconds, (now - sentAt) / 1000));
+}
 
-  /** One question and answer. `offset` is how far their clock is ahead of ours, in ms. */
-  function compareClocks(askedAt, theirTime, now) {
-    return { offset: theirTime - (askedAt + now) / 2, trip: now - askedAt };
+function expectedRemoteTime(payloadTime, isPlaying, latencySeconds) {
+  return isPlaying ? payloadTime + latencySeconds : payloadTime;
+}
+
+function playTargetTime(payloadTime, sentAt, now) {
+  const latency = Math.max(0, (now - sentAt) / 1000);
+  return payloadTime + (latency > 0 && latency < SYNC.PLAY_MAX_LATENCY_S ? latency : 0);
+}
+
+function shouldSeek(currentTime, targetTime, threshold = SYNC.EVENT_SEEK_THRESHOLD_S) {
+  return targetTime > 1.0 && Math.abs(currentTime - targetTime) > threshold;
+}
+
+  function computeHeartbeatCorrection(input) {
+    const latency = clampLatencySeconds(input.sentAt, input.now, SYNC.HEARTBEAT_MAX_LATENCY_S);
+    const expected = expectedRemoteTime(input.payloadTime, input.isPlaying, latency);
+    const delta = expected - input.currentTime;
+    const drift = Math.abs(delta);
+    const correction = {};
+
+    if (input.isPlaying) {
+      correction.ensurePlaying = true;
+      if (drift > SYNC.HARD_SEEK_WHILE_PLAYING_S && expected > SYNC.MIN_MEANINGFUL_TIME_S) {
+        correction.seekTo = expected;
+        correction.playbackRate = 1.0;
+      } else if (delta > SYNC.RATE_DEADBAND_S) {
+        correction.playbackRate = SYNC.RATE_FAST;
+      } else if (delta < -SYNC.RATE_DEADBAND_S) {
+        correction.playbackRate = SYNC.RATE_SLOW;
+      } else {
+        correction.playbackRate = 1.0;
+      }
+    } else {
+      correction.playbackRate = 1.0;
+      correction.ensurePaused = true;
+      if (drift > SYNC.HARD_SEEK_WHILE_PAUSED_S && expected > SYNC.MIN_MEANINGFUL_TIME_S) {
+        correction.seekTo = expected;
+      }
+    }
+    return correction;
   }
 
-  function bestSample(samples) {
-    return samples.reduce((best, s) => (!best || s.trip < best.trip ? s : best), null);
-  }
-
-  /** Keeps the last few answers, or only the new one if a clock was set in between. */
-  function addClockSample(samples, sample) {
-    const best = bestSample(samples);
-    const wasSet = best && Math.abs(best.offset - sample.offset) > (best.trip + sample.trip) / 2 + 20;
-    return [...(wasSet ? [] : samples), sample].slice(-8);
-  }
-
-  /** When a message was sent, by this device's clock. `offset` is null while it isn't known. */
-  function sentAtHere(sentAt, offset, now) {
-    if (offset !== null) return Math.min(now, Math.max(now - SYNC.MAX_TRIP_MS, sentAt - offset));
-    const trip = now - sentAt;
-    return now - (trip >= 0 && trip <= 400 ? trip : SYNC.USUAL_TRIP_MS);
-  }
-
-  // ── where the movie is ────────────────────────────────────────────────────
-  // A place is { time, at, isPlaying, rate }: the movie was at `time` when our clock said `at`.
-
-  function placeNow(place, now) {
-    return place.isPlaying ? place.time + ((now - place.at) / 1000) * place.rate : place.time;
-  }
-
-  /** Players tell their time a little unevenly. Small differences are averaged out. */
-  function blendPlace(old, fresh) {
-    if (!old || !old.isPlaying || !fresh.isPlaying || old.rate !== fresh.rate) return fresh;
-    const off = fresh.time - placeNow(old, fresh.at);
-    return Math.abs(off) < 0.12 ? { ...fresh, time: fresh.time - off * 0.65 } : fresh;
-  }
-
-  /**
-   * How much faster or slower to play, such as 0.05 for 5% faster. `gap` is how far this device
-   * is behind, in seconds. Once started, it goes on until the gap is nearly gone.
-   */
-  function chooseCorrection(gap, current) {
-    const off = Math.abs(gap);
-    const isGoingOn = current !== 0 && Math.sign(current) === Math.sign(gap);
-    if (off < (isGoingOn ? SYNC.STOP_CORRECTING_S : SYNC.START_CORRECTING_S)) return 0;
-    return Math.sign(gap) * (off > 0.3 ? 0.08 : off > 0.1 ? 0.05 : 0.025);
-  }
-
-  /** After a jump a player needs a moment to load. The next jump aims ahead by what was missing. */
-  function nextJumpLead(lead, gap) {
-    return Math.max(0, Math.min(SYNC.MAX_JUMP_LEAD_S, lead + gap * 0.8));
-  }
-
-  function shouldSeek(currentTime, targetTime, threshold = SYNC.EVENT_SEEK_THRESHOLD_S) {
-    return targetTime > 1.0 && Math.abs(currentTime - targetTime) > threshold;
-  }
-
-  /** The speed someone picked in a player's menu, or null for a correction or something odd. */
-  function chosenSpeed(rate) {
-    const step = Math.round(rate * 20) / 20;
-    return Math.abs(rate - step) < 0.001 && step >= 0.25 && step <= 4 ? step : null;
+  function computeHeartbeatPositionCorrection(input, localIsPlaying) {
+    if (localIsPlaying !== input.isPlaying) return {};
+    const full = computeHeartbeatCorrection(input);
+    const correction = {};
+    if (full.seekTo !== undefined) correction.seekTo = full.seekTo;
+    if (full.playbackRate !== undefined) correction.playbackRate = full.playbackRate;
+    return correction;
   }
 
   // ── ads that are part of a player's clock ─────────────────────────────────
@@ -759,17 +748,22 @@
     }
   }
 
-  // Straight on the element: it takes any speed, where the sites' own menus only have steps.
-  let rateSetHere = 1;
+  let currentPlaybackRate = 1.0;
   function setPlaybackRate(rate) {
-    rateSetHere = rate;
+    if (Math.abs(currentPlaybackRate - rate) < 0.01) return;
+    currentPlaybackRate = rate;
+    const ytp = getYouTubePlayer();
+    if (ytp && typeof ytp.setPlaybackRate === "function") {
+      try {
+        ytp.setPlaybackRate(rate);
+      } catch (e) {}
+    }
     const v = findVideoElement();
-    if (!v || isOwnRate(v.playbackRate)) return;
-    try { v.playbackRate = rate; } catch (e) {}
-  }
-
-  function isOwnRate(rate) {
-    return Math.abs(rate - rateSetHere) < 0.001;
+    if (v) {
+      try {
+        v.playbackRate = rate;
+      } catch (e) {}
+    }
   }
 
   // Site players keep their own volume, so go through their API when there is one.
@@ -2161,64 +2155,14 @@
     else await stopLocalCamera(); // stay off; the new side is used when it is switched on
   }
   // ─────────────────────────────────────────────────────────────────
-  // COMPARING CLOCKS with the other devices, see sync-math.js for why
-  // ─────────────────────────────────────────────────────────────────
-  const CLOCK_ASK_EVERY_MS = 30 * 1000;
-  const CLOCK_ASK_AT_FIRST_MS = 400;
-  const CLOCK_SAMPLES_AT_FIRST = 5;
-
-  const clocks = new Map(); // id → { samples, asked }
-  let clockAskedAt = 0;
-
-  /** How far that device's clock is ahead of this one, in ms, or null while it isn't known. */
-  function clockOffsetOf(id) {
-    return bestSample(clocks.get(id)?.samples || [])?.offset ?? null;
-  }
-
-  setInterval(() => {
-    if (!isConnected || !isInParty()) return;
-    const others = otherMembers();
-    if (!others.length) return;
-    // A device with an earlier version never answers: don't keep asking quickly
-    const isNew = (m) => {
-      const clock = clocks.get(m.id);
-      return !clock || (clock.samples.length < CLOCK_SAMPLES_AT_FIRST && clock.asked < CLOCK_SAMPLES_AT_FIRST * 2);
-    };
-    if (Date.now() - clockAskedAt < (others.some(isNew) ? CLOCK_ASK_AT_FIRST_MS : CLOCK_ASK_EVERY_MS)) return;
-    clockAskedAt = Date.now();
-    for (const { id } of others) {
-      const clock = clocks.get(id) || { samples: [], asked: 0 };
-      clocks.set(id, { ...clock, asked: clock.asked + 1 });
-    }
-    sendToParty("CLOCK_ASK");
-  }, 200);
-
-  function handleClockAsk(payload) {
-    sendToParty("CLOCK_ANSWER", { to: payload.from, askedAt: payload.sentAt });
-  }
-
-  function handleClockAnswer(payload) {
-    if (payload.to !== myId || !Number.isFinite(payload.askedAt) || !Number.isFinite(payload.sentAt)) return;
-    const sample = compareClocks(payload.askedAt, payload.sentAt, Date.now());
-    if (sample.trip < 0 || sample.trip > 5000) return;
-    const clock = clocks.get(payload.from) || { samples: [], asked: 0 };
-    clocks.set(payload.from, { ...clock, samples: addClockSample(clock.samples, sample) });
-  }
-  // ─────────────────────────────────────────────────────────────────
   // PLAYBACK SYNC
-  // Play, pause, jumps and speed from anyone apply to everyone. The fine corrections follow the
-  // leader only: with three or more devices, one that is loading would otherwise keep pulling
-  // the rest back. Between the leader's messages each device works out where the leader is.
+  // Play, pause and jumps from anyone apply to everyone. The regular position corrections
+  // come from the leader only: with three or more devices, one that is buffering would
+  // otherwise keep pulling the rest back.
   // ─────────────────────────────────────────────────────────────────
   let lastUserActionTime = 0;
   let lastHeartbeatAt = 0;
   let syncLockId = 0;
-  let leaderPlace = null;   // see sync-math.js
-  let correction = 0;       // how much faster or slower this device plays to even out a gap
-  let partyRate = 1;        // the speed people chose
-  // How long this site's player needs to load after a jump on this device, in seconds
-  let jumpLead = nextJumpLead(Number(readSetting("justus_jump_lead")) || 0, 0);
-  let hasJumped = false;    // a jump whose landing hasn't been checked yet
 
   // Blocks outgoing events while a remote action runs, including one that takes a while (Prime).
   function applySyncPlayerAction(fn) {
@@ -2242,37 +2186,11 @@
     return Number.isFinite(payload.time) && isSameVideo(payload.url, movieUrl());
   }
 
-  // ── where the others are ──────────────────────────────────────────────────
-  /** What a message says about the movie, by this device's clock. */
-  function placeFrom(payload, isPlaying = Boolean(payload.isPlaying)) {
-    const at = sentAtHere(payload.sentAt || Date.now(), clockOffsetOf(payload.from), Date.now());
-    return { time: payload.time, at, isPlaying, rate: payload.rate || partyRate, notedAt: Date.now() };
-  }
-
-  /** Where to land in the movie to be at `place` once it plays there. */
-  function landingTime(place) {
-    if (place.isPlaying) hasJumped = true;
-    return placeNow(place, Date.now()) + (place.isPlaying ? jumpLead * place.rate : 0);
-  }
-
-  function restorePlaybackRate() {
-    correction = 0;
-    setPlaybackRate(partyRate);
-  }
-
-  function setPartyRate(rate) {
-    if (!rate || rate === partyRate) return false;
-    partyRate = rate;
-    restorePlaybackRate();
-    return true;
-  }
-
   function goToParty(payload, isPlaying) {
     isSynced = true;
-    setPartyRate(payload.rate);
-    const place = (leaderPlace = placeFrom(payload, isPlaying));
     applySyncPlayerAction(() => {
-      const target = landingTime(place);
+      const now = Date.now();
+      const target = isPlaying ? playTargetTime(payload.time, payload.sentAt || now, now) : payload.time;
       return moveWithParty(target > SYNC.MIN_MEANINGFUL_TIME_S ? target : null, isPlaying);
     });
     if (isPlaying) checkItStarted();
@@ -2289,7 +2207,6 @@
     }, 6000);
   }
 
-  // ── what others do ────────────────────────────────────────────────────────
   function handleRemotePlay(payload) {
     if (!isAboutMyMovie(payload)) return;
     if (!isWatching()) {
@@ -2299,10 +2216,10 @@
     showNotice(`Played by ${labelOf(payload.from)}`);
     lastUserActionTime = Date.now();
     if (!isSynced) { goToParty(payload, true); return; }
-    const place = (leaderPlace = placeFrom(payload, true));
     applySyncPlayerAction(() => {
-      const isOff = shouldSeek(getPartyPlace(), placeNow(place, Date.now()));
-      return moveWithParty(isOff ? landingTime(place) : null, true);
+      const now = Date.now();
+      const target = playTargetTime(payload.time, payload.sentAt || now, now);
+      return moveWithParty(shouldSeek(getPartyPlace(), target) ? target : null, true);
     });
     checkItStarted();
   }
@@ -2313,8 +2230,6 @@
     showNotice(`Paused by ${labelOf(payload.from)}`);
     isSynced = true;
     lastUserActionTime = Date.now();
-    leaderPlace = placeFrom(payload, false);
-    restorePlaybackRate();
     applySyncPlayerAction(() => {
       const isOff =
         payload.time > SYNC.MIN_MEANINGFUL_TIME_S &&
@@ -2329,91 +2244,61 @@
     showNotice(`${labelOf(payload.from)} jumped to ${formatTime(payload.time)}`);
     lastUserActionTime = Date.now();
     if (!isSynced) { goToParty(payload, !!payload.isPlaying); return; }
-    const isPlaying = isHeld || isMyAd ? isPartyPlaying : isVideoPlaying();
-    const place = (leaderPlace = placeFrom(payload, isPlaying));
-    applySyncPlayerAction(() => moveWithParty(landingTime(place), isPlaying));
-  }
-
-  function handleRemoteRate(payload) {
-    if (!isAboutMyMovie(payload) || !chosenSpeed(payload.rate)) return;
-    if (setPartyRate(payload.rate)) showNotice(`${labelOf(payload.from)} set the speed to ${payload.rate}x`);
-    lastUserActionTime = Date.now();
-    leaderPlace = placeFrom(payload);
+    applySyncPlayerAction(() => moveWithParty(payload.time, isHeld || isMyAd ? isPartyPlaying : isVideoPlaying()));
   }
 
   function handleRemoteHeartbeat(payload) {
     if (payload.from !== pickLeader(members)?.id || !isAboutMyMovie(payload)) return;
     lastHeartbeatAt = Date.now();
     if (isSyncActionInProgress || isHeld || isMyAd || !isWatching()) return;
-    const isExact = clockOffsetOf(payload.from) !== null;
-    const grace = isExact ? SYNC.USER_ACTION_GRACE_EXACT_MS : SYNC.USER_ACTION_GRACE_MS;
-    if (Date.now() - lastUserActionTime < grace) return;
+    if (Date.now() - lastUserActionTime < SYNC.USER_ACTION_GRACE_MS) return;
 
-    const isPlaying = !!payload.isPlaying;
-    if (!isSynced) { goToParty(payload, isPlaying); return; }
-    setPartyRate(payload.rate);
-    leaderPlace = blendPlace(leaderPlace, placeFrom(payload));
+    const now = Date.now();
+    const localPlaying = isVideoPlaying();
+    const remotePlaying = !!payload.isPlaying;
+    if (!isSynced) { goToParty(payload, remotePlaying); return; }
 
     // Reconcile play state when explicit PLAY/PAUSE was missed (safe: sync lock blocks echo).
-    if (isPlaying !== isVideoPlaying()) {
-      applySyncPlayerAction(() => moveWithParty(null, isPlaying));
+    if (remotePlaying !== localPlaying) {
+      applySyncPlayerAction(() => moveWithParty(null, remotePlaying));
       return;
     }
-    if (isPlaying) { steer(); return; }
-    restorePlaybackRate();
-    const isOff = Math.abs(getMovieTime() - payload.time) > SYNC.HARD_SEEK_WHILE_PAUSED_S;
-    if (isOff && payload.time > SYNC.MIN_MEANINGFUL_TIME_S) applySyncPlayerAction(() => moveWithParty(payload.time, false));
+
+    const correction = computeHeartbeatPositionCorrection(
+      {
+        currentTime: getMovieTime(),
+        payloadTime: payload.time,
+        isPlaying: remotePlaying,
+        sentAt: payload.sentAt || now,
+        now,
+      },
+      localPlaying
+    );
+    // Only a jump may block this person's own play and pause; this runs every two seconds
+    if (correction.playbackRate !== undefined) setPlaybackRate(correction.playbackRate);
+    if (correction.seekTo !== undefined) {
+      applySyncPlayerAction(() => moveWithParty(correction.seekTo, remotePlaying));
+    }
   }
 
-  // ── staying together ──────────────────────────────────────────────────────
-  /** Evens out what is left of the gap to the leader, by speed or with a jump. */
-  function steer() {
-    if (!leaderPlace?.isPlaying || !isSynced || isSyncActionInProgress || isHeld || isMyAd) return;
-    if (!isInParty() || !isWatching() || !isVideoPlaying() || isLeader()) return;
-    if (lastUserActionTime > leaderPlace.notedAt) return; // this person did something the leader hasn't heard about
-    const v = findVideoElement();
-    if (!v || v.seeking || v.readyState < 3) return; // still loading
-    const now = Date.now();
-    if (now - leaderPlace.at > SYNC.HEARTBEAT_INTERVAL_MS * 4) { restorePlaybackRate(); return; }
+  const earlyQuestions = new Map(); // id → what it asked before this device knew the answer
 
-    const gap = placeNow(leaderPlace, now) - getMovieTime();
-    if (hasJumped) {
-      hasJumped = false;
-      if (Math.abs(gap) < SYNC.MAX_JUMP_LEAD_S) {
-        jumpLead = nextJumpLead(jumpLead, gap);
-        saveSetting("justus_jump_lead", jumpLead.toFixed(2));
-      }
+  function answerEarlyQuestions() {
+    for (const payload of earlyQuestions.values()) {
+      earlyQuestions.delete(payload.from);
+      if (Date.now() - payload.heardAt < 5000) handleRequestState(payload);
     }
-    if (Math.abs(gap) > SYNC.HARD_SEEK_WHILE_PLAYING_S) {
-      restorePlaybackRate();
-      const place = leaderPlace;
-      applySyncPlayerAction(() => moveWithParty(landingTime(place), true));
-      return;
-    }
-    // Speed only: this runs all the time and mustn't block this person's own play and pause
-    correction = chooseCorrection(gap, correction);
-    setPlaybackRate(partyRate * (1 + correction));
   }
 
-  setInterval(() => {
-    try { steer(); } catch (err) { console.warn("[JustUS]", err); }
-  }, SYNC.STEER_INTERVAL_MS);
-
-  setInterval(() => {
-    if (!isSynced || isSyncActionInProgress || isHeld || isMyAd || !isWatching() || !isLeader()) return;
-    restorePlaybackRate(); // may have been catching up with an earlier leader
-    const time = getMovieTime();
-    const isPlaying = isVideoPlaying();
-    if (time < SYNC.MIN_MEANINGFUL_TIME_S && !isPlaying) return;
-    sendToParty("SYNC_HEARTBEAT", { time, isPlaying, rate: partyRate });
-  }, SYNC.HEARTBEAT_INTERVAL_MS);
-
-  // ── newcomers ─────────────────────────────────────────────────────────────
   function handleRequestState(payload) {
+    if (!isSameVideo(payload.url, movieUrl())) return;
     // Someone who has not caught up yet would answer with the wrong position
-    if (!isSynced || isMyAd || !isWatching() || !isSameVideo(payload.url, movieUrl())) return;
+    if (!isSynced || isMyAd || !isWatching()) {
+      earlyQuestions.set(payload.from, { ...payload, heardAt: Date.now() });
+      return;
+    }
     const isPlaying = isHeld || isSyncActionInProgress ? isPartyPlaying : isVideoPlaying();
-    sendToParty("STATE_RESPONSE", { to: payload.from, time: getMovieTime(), isPlaying, rate: partyRate });
+    sendToParty("STATE_RESPONSE", { to: payload.from, time: getMovieTime(), isPlaying });
   }
 
   function handleStateResponse(payload) {
@@ -2421,7 +2306,15 @@
     goToParty(payload, !!payload.isPlaying);
   }
 
-  // ── what this person does ─────────────────────────────────────────────────
+  setInterval(() => {
+    if (!isSynced || isSyncActionInProgress || isHeld || isMyAd || !isWatching() || !isLeader()) return;
+    setPlaybackRate(1.0); // may have been catching up with an earlier leader
+    const time = getMovieTime();
+    const isPlaying = isVideoPlaying();
+    if (time < SYNC.MIN_MEANINGFUL_TIME_S && !isPlaying) return;
+    sendToParty("SYNC_HEARTBEAT", { time, isPlaying });
+  }, SYNC.HEARTBEAT_INTERVAL_MS);
+
   function attachLocalPlayerListeners() {
     const v = findVideoElement();
     if (!v || boundVideoEl === v) return;
@@ -2434,18 +2327,18 @@
     const report = (event, isPlaying) => {
       if (!isInParty() || isSyncActionInProgress || !isSynced) return;
       if (isMyAd || isAdShowing()) return; // the ad's own starts and stops
+      // The end isn't a pause. It would stop the others just before theirs, and the next episode with it
+      if (event === "PAUSE" && v.ended) return;
       const time = getMovieTime();
       if (isHeld) { // jumping is fine meanwhile, but playing has to wait
-        if (event === "SEEK") sendToParty(event, { time, isPlaying: isPartyPlaying, rate: partyRate });
+        if (event === "SEEK") sendToParty(event, { time, isPlaying: isPartyPlaying });
         updateWait();
         return;
       }
       if (event === "SEEK" && time < SYNC.MIN_MEANINGFUL_TIME_S) return;
       lastUserActionTime = Date.now();
-      leaderPlace = null; // the leader's last word is from before this
-      restorePlaybackRate();
       isPartyPlaying = isPlaying;
-      sendToParty(event, { time, isPlaying, rate: partyRate });
+      sendToParty(event, { time, isPlaying });
     };
     const localActions = {
       play() {
@@ -2470,16 +2363,6 @@
         })
       );
     }
-
-    // Someone picked another speed in the player's menu. A player that loads something goes back
-    // to normal speed by itself, which doesn't count.
-    v.addEventListener("ratechange", () => {
-      if (isStale() || isOwnRate(v.playbackRate) || v.readyState < 2 || v.seeking) return;
-      const rate = chosenSpeed(v.playbackRate);
-      if (!rate || !isInParty() || !isSynced || isMyAd || isAdShowing()) return;
-      if (setPartyRate(rate)) report("RATE", isVideoPlaying());
-      else restorePlaybackRate();
-    });
 
     v.addEventListener("playing", () => {
       if (!isStale()) setWakeLock(true);
@@ -2575,7 +2458,7 @@
     // An ad that starts right after a jump gets in its way: finish the jump afterwards
     placeAfterAd = Date.now() - lastPartyMove.at < 3000 ? lastPartyMove.time : null;
     if (IS_PRIME_SITE && readPrimeTimeline()) placeAtAd = readPrimeTimeline().time;
-    setPlaybackRate(1); // ads at normal speed
+    setPlaybackRate(1.0);
     // An ad only plays when the movie was playing. Some players pause it a moment before.
     if (isSynced && !isHeld) isPartyPlaying = true;
     isHeld = false;
@@ -2590,7 +2473,6 @@
   function endMyAd() {
     measureAd(clockAfterAd, myAdGoneAt - myAdStartedAt);
     isMyAd = false;
-    restorePlaybackRate();
     const isThere = placeAfterAd === null || Math.abs(getMovieTime() - placeAfterAd) < 1; // Prime also finishes jumps itself
     const time = isThere ? null : placeAfterAd;
     placeAfterAd = null;
@@ -2629,7 +2511,7 @@
     if (!isHeld) {
       isHeld = true;
       if (isSynced) isPartyPlaying = payload ? !!payload.isPlaying : isVideoPlaying();
-      restorePlaybackRate();
+      setPlaybackRate(1.0);
       // There is plenty of time to load, so get in place now rather than when the ad ends
       const place = payload ? payload.time + WAIT_AHEAD_S : null;
       const isOff = isSynced && place > 1 && Math.abs(getMovieTime() - place) > 0.7;
@@ -2646,11 +2528,11 @@
     if (payload && !isSynced) { goToParty(payload, !!payload.isPlaying); return; }
     if (!isSynced) { requestPartyState(); return; }
     const playing = payload ? !!payload.isPlaying : isPartyPlaying;
-    const place = payload ? (leaderPlace = placeFrom(payload, playing)) : null;
     applySyncPlayerAction(() => {
+      const now = Date.now();
+      const target = payload ? (playing ? playTargetTime(payload.time, payload.sentAt || now, now) : payload.time) : null;
       // Jumping makes the player load again; small differences are quicker to even out by speed
-      const isOff = place && shouldSeek(getMovieTime(), placeNow(place, Date.now()), 1);
-      return moveWithParty(isOff ? landingTime(place) : null, playing);
+      return moveWithParty(target !== null && shouldSeek(getMovieTime(), target, 1) ? target : null, playing);
     });
     if (playing) checkItStarted();
   }
@@ -2693,6 +2575,12 @@
   function readFollowed() {
     const sent = readSession("justus_followed");
     return sent && sent.landed && sent.landed === videoKey(location.href) ? sent : null;
+  }
+
+  /** Whether this device has only just followed someone here, who knows where the party is. */
+  function hasJustFollowed() {
+    const sent = readFollowed();
+    return Boolean(sent) && Date.now() - sent.at < ARRIVES_WITHIN_MS;
   }
 
   function noteArrival() {
@@ -2743,7 +2631,6 @@
     if (myChoiceUrl && mine && !isSameVideo(myChoiceUrl, mine)) {
       isSynced = false; // another movie or the next episode: partyTick sees whether anyone is ahead
       stateAsks = 0;
-      leaderPlace = null;
     }
     if (myChoice && !isSameVideo(myChoiceUrl, mine)) myChoice = 0;
 
@@ -2866,6 +2753,7 @@
   let memberLabels = new Map();
   const knownMembers = new Map(); // id → label, for "joined" and "left" messages
   const memberNews = new Map();   // id → what that device last said about itself
+  let hasIntroduced = false;      // to the others, since the last connection
 
   const isInParty = () => partySince > 0;
   const labelOf = (id) => memberLabels.get(id) || "Someone";
@@ -2884,9 +2772,15 @@
     return otherMembers().some((m) => m.ready && isSameVideo(m.url, mine));
   }
 
-  /** The list can be seconds behind, so whoever came earlier counts even if listed as not watching. */
+  /**
+   * Whether this device may take its own place in the movie for the party's. If several have just
+   * opened it, the first to arrive decides, even when the list says they haven't opened it yet:
+   * it can be seconds behind, or lack someone whose entry is just being renewed.
+   */
   function isNobodyToAsk() {
-    return members.some((m) => m.id === myId) && !isSomeoneElseWatching() && !isSomeoneAhead(members, myId, movieUrl());
+    const mine = movieUrl();
+    if (hasJustFollowed()) return false;
+    return members.some((m) => m.id === myId) && !isSomeoneInPlace(members, myId, mine) && !isSomeoneAhead(members, myId, mine);
   }
 
   // The apps open other sites through native code; elsewhere this is an ordinary link.
@@ -2978,7 +2872,6 @@
     myChoice = saved?.choice || 0;
     myChoiceUrl = saved?.choiceUrl || "";
     isStartingHere = !saved && !partyMovie() && Boolean(movieUrl());
-    partyRate = chosenSpeed(findVideoElement()?.playbackRate || 1) || 1;
     otherMembers().forEach((m) => knownMembers.set(m.id, labelOf(m.id)));
     showPanel(saved?.open !== false);
     saveParty();
@@ -2996,7 +2889,7 @@
     saveParty();
     stopCall();
     clearChat();
-    restorePlaybackRate(); // sync may have left it slightly fast or slow
+    setPlaybackRate(1.0); // sync may have left it slightly fast or slow
     announced = "";
     if (isConnected) partyChannel.untrack().catch(() => {});
     memberNews.delete(myId);
@@ -3042,9 +2935,6 @@
     on("SYNC_HEARTBEAT", handleRemoteHeartbeat);
     on("REQUEST_STATE", handleRequestState);
     on("STATE_RESPONSE", handleStateResponse);
-    on("RATE", handleRemoteRate);
-    on("CLOCK_ASK", handleClockAsk);
-    on("CLOCK_ANSWER", handleClockAnswer);
     on("MEMBER", handleMemberNews);
     on("AD_START", handleAdStart);
     on("AD_END", handleAdEnd);
@@ -3058,6 +2948,7 @@
       isConnected = status === "SUBSCRIBED";
       if (isConnected) isUnreachable = false;
       if (isConnected) connectedAt = Date.now();
+      hasIntroduced = false;
       announced = "";
       if (isConnected) announce();
       renderPanel();
@@ -3086,7 +2977,7 @@
   function announce() {
     if (!isConnected || !isInParty()) return;
     if (!isPresenceKnown && Date.now() - connectedAt < 3000) return; // first learn who is here
-    const me = { name: myName, kind: myKind, since: partySince, url: movieUrl(), ready: isWatching(), chose: myChoice, seen: seenChoice || 0, cam: isCamEnabled, ad: isMyAd };
+    const me = { name: myName, kind: myKind, since: partySince, url: movieUrl(), ready: isWatching(), chose: myChoice, seen: seenChoice || 0, synced: isSynced, cam: isCamEnabled, ad: isMyAd };
     const text = JSON.stringify(me);
     if (text === announced) return;
     announced = text;
@@ -3094,12 +2985,15 @@
     memberNews.set(myId, news);
     listMembers();
     partyChannel.track(news).catch(() => { announced = ""; });
-    sendToParty("MEMBER", { news }); // the list of members can take seconds to pass this on
+    // The list of members can take seconds to pass this on. A newcomer also asks for the others' news
+    sendToParty("MEMBER", { news, isNew: !hasIntroduced });
+    hasIntroduced = true;
   }
 
   function handleMemberNews(payload) {
     if (!payload.news || !(payload.news.since > 0)) return;
     memberNews.set(payload.from, payload.news);
+    if (payload.isNew && memberNews.has(myId)) sendToParty("MEMBER", { news: memberNews.get(myId) });
     if (isPresenceKnown) updateMembers();
   }
 
@@ -3166,11 +3060,16 @@
     if (!isSynced && isWatching()) {
       // Nobody to catch up with, or nobody who knows: all of them may just have opened the movie
       const isUnanswered = stateAsks > 0 && Date.now() - stateAskedAt >= ANSWER_WITHIN_MS;
-      const isUpToMe = isNobodyToAsk() || (isUnanswered && !isSomeoneElseWatching()) || (stateAsks >= 3 && isLeader());
+      const isInPlace = isSomeoneInPlace(members, myId, movieUrl());
+      const isUpToMe = isNobodyToAsk() || (isUnanswered && !isInPlace) || (stateAsks >= 3 && isLeader());
       if (isUpToMe && !isMyAd) isSynced = true;
       else if (Date.now() - stateAskedAt > 3000) requestPartyState();
     }
-    if (isSynced) stateAsks = 0;
+    if (isSynced) {
+      stateAsks = 0;
+      answerEarlyQuestions();
+    }
+    announce();
   }
 
   function requestPartyState() {
@@ -3205,7 +3104,7 @@
       const playing = isVideoPlaying();
       if (playing !== isWakeLockRequested) setWakeLock(playing);
       // Nobody to follow: don't stay on the slightly fast or slow catch-up speed
-      if (isInParty() && !isMyAd && Date.now() - lastHeartbeatAt > SYNC.HEARTBEAT_INTERVAL_MS * 4) restorePlaybackRate();
+      if (Date.now() - lastHeartbeatAt > SYNC.HEARTBEAT_INTERVAL_MS * 4) setPlaybackRate(1.0);
       renderPanel();
     } catch (err) {
       console.warn("[JustUS]", err);

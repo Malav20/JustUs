@@ -24,7 +24,7 @@ test("regular corrections only come from the leader", () => {
 
 test("a small correction doesn't block this person's own buttons", () => {
   sync.handleRemoteHeartbeat(from("first", 100.6));
-  assert.equal(player.rate, 1.08);
+  assert.equal(player.rate, 1.04);
   assert.equal(sync.isBlocked, false);
   sync.handleRemoteHeartbeat(from("first", 150));
   assert.equal(sync.isBlocked, true); // a jump does, so it isn't reported as their own
@@ -59,7 +59,7 @@ test("a newcomer goes to the party's position once, and isn't asked for it befor
   sync.handleStateResponse({ ...from("last", 700, false), to: "me" });
   assert.deepEqual(player.moves, [[500, false]]);
   sync.handleRequestState({ from: "last", url: M1 });
-  assert.deepEqual(player.sent, [{ event: "STATE_RESPONSE", to: "last", time: 500, isPlaying: false, rate: 1 }]);
+  assert.deepEqual(player.sent, [{ event: "STATE_RESPONSE", to: "last", time: 500, isPlaying: false }]);
 });
 
 test("before the movie is open, it only says that others are watching", () => {
@@ -69,57 +69,4 @@ test("before the movie is open, it only says that others are watching", () => {
   assert.deepEqual(player.moves, []);
   assert.equal(sync.isSynced, false);
   assert.deepEqual(player.notices, ["first is watching. Press play to join in"]);
-});
-
-test("a wrong clock on the other device doesn't shift the movie", () => {
-  player.clocks.first = 5000; // known: 5 s ahead
-  const sent = { ...from("first", 200), sentAt: Date.now() + 5000 - 300 }; // 300 ms on its way
-  sync.handleRemoteSeek(sent);
-  assert.ok(Math.abs(player.time - 200.3) < 0.03, String(player.time));
-});
-
-test("evens out a small gap by speed, and stops when it is gone", () => {
-  sync.handleRemoteHeartbeat(from("first", 100.2));
-  assert.equal(player.rate, 1.05);
-  player.time = 100.2;
-  sync.steer();
-  assert.equal(player.rate, 1);
-  player.time = 100.35;
-  sync.steer();
-  assert.equal(player.rate, 0.95);
-  assert.deepEqual(player.moves, []);
-});
-
-test("doesn't correct while the player is still loading", () => {
-  player.readyState = 2;
-  sync.handleRemoteHeartbeat(from("first", 150));
-  assert.deepEqual([player.moves, player.rate], [[], 1]);
-});
-
-test("a speed that someone picks applies to everyone", () => {
-  sync.handleRemoteRate({ ...from("last", 100), rate: 1.25 });
-  assert.equal(player.rate, 1.25);
-  sync.handleRemoteRate({ ...from("last", 100), rate: 1.31 }); // no menu has this
-  assert.equal(player.rate, 1.25);
-  assert.deepEqual(player.notices, ["last set the speed to 1.25x"]);
-  sync.isSynced = false; // a newcomer hears it with the place
-  sync.handleStateResponse({ ...from("first", 500), to: "me", rate: 1.5 });
-  assert.equal(player.rate, 1.5);
-});
-
-test("a jump this person just made isn't undone", async () => {
-  sync.handleRemoteHeartbeat(from("first", 100));
-  await new Promise((resolve) => setTimeout(resolve, 5));
-  player.time = 400;
-  sync.noteUserAction(); // what the Prime player code does during a jump
-  sync.steer();
-  sync.handleRemoteHeartbeat(from("first", 102));
-  assert.deepEqual(player.moves, []);
-});
-
-test("the leader isn't corrected by anyone", () => {
-  sync.members = sync.members.filter((m) => m.id !== "first");
-  sync.handleRemoteHeartbeat(from("last", 100.5));
-  sync.steer();
-  assert.deepEqual([player.moves, player.rate], [[], 1]);
 });

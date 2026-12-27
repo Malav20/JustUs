@@ -43,6 +43,7 @@
   let memberLabels = new Map();
   const knownMembers = new Map(); // id → label, for "joined" and "left" messages
   const memberNews = new Map();   // id → what that device last said about itself
+  let hasIntroduced = false;      // to the others, since the last connection
 
   const isInParty = () => partySince > 0;
   const labelOf = (id) => memberLabels.get(id) || "Someone";
@@ -61,9 +62,15 @@
     return otherMembers().some((m) => m.ready && isSameVideo(m.url, mine));
   }
 
-  /** The list can be seconds behind, so whoever came earlier counts even if listed as not watching. */
+  /**
+   * Whether this device may take its own place in the movie for the party's. If several have just
+   * opened it, the first to arrive decides, even when the list says they haven't opened it yet:
+   * it can be seconds behind, or lack someone whose entry is just being renewed.
+   */
   function isNobodyToAsk() {
-    return members.some((m) => m.id === myId) && !isSomeoneElseWatching() && !isSomeoneAhead(members, myId, movieUrl());
+    const mine = movieUrl();
+    if (hasJustFollowed()) return false;
+    return members.some((m) => m.id === myId) && !isSomeoneInPlace(members, myId, mine) && !isSomeoneAhead(members, myId, mine);
   }
 
   // The apps open other sites through native code; elsewhere this is an ordinary link.
@@ -155,7 +162,6 @@
     myChoice = saved?.choice || 0;
     myChoiceUrl = saved?.choiceUrl || "";
     isStartingHere = !saved && !partyMovie() && Boolean(movieUrl());
-    partyRate = chosenSpeed(findVideoElement()?.playbackRate || 1) || 1;
     otherMembers().forEach((m) => knownMembers.set(m.id, labelOf(m.id)));
     showPanel(saved?.open !== false);
     saveParty();
@@ -173,7 +179,7 @@
     saveParty();
     stopCall();
     clearChat();
-    restorePlaybackRate(); // sync may have left it slightly fast or slow
+    setPlaybackRate(1.0); // sync may have left it slightly fast or slow
     announced = "";
     if (isConnected) partyChannel.untrack().catch(() => {});
     memberNews.delete(myId);
@@ -219,9 +225,6 @@
     on("SYNC_HEARTBEAT", handleRemoteHeartbeat);
     on("REQUEST_STATE", handleRequestState);
     on("STATE_RESPONSE", handleStateResponse);
-    on("RATE", handleRemoteRate);
-    on("CLOCK_ASK", handleClockAsk);
-    on("CLOCK_ANSWER", handleClockAnswer);
     on("MEMBER", handleMemberNews);
     on("AD_START", handleAdStart);
     on("AD_END", handleAdEnd);
@@ -235,6 +238,7 @@
       isConnected = status === "SUBSCRIBED";
       if (isConnected) isUnreachable = false;
       if (isConnected) connectedAt = Date.now();
+      hasIntroduced = false;
       announced = "";
       if (isConnected) announce();
       renderPanel();
@@ -263,7 +267,7 @@
   function announce() {
     if (!isConnected || !isInParty()) return;
     if (!isPresenceKnown && Date.now() - connectedAt < 3000) return; // first learn who is here
-    const me = { name: myName, kind: myKind, since: partySince, url: movieUrl(), ready: isWatching(), chose: myChoice, seen: seenChoice || 0, cam: isCamEnabled, ad: isMyAd };
+    const me = { name: myName, kind: myKind, since: partySince, url: movieUrl(), ready: isWatching(), chose: myChoice, seen: seenChoice || 0, synced: isSynced, cam: isCamEnabled, ad: isMyAd };
     const text = JSON.stringify(me);
     if (text === announced) return;
     announced = text;
@@ -271,12 +275,15 @@
     memberNews.set(myId, news);
     listMembers();
     partyChannel.track(news).catch(() => { announced = ""; });
-    sendToParty("MEMBER", { news }); // the list of members can take seconds to pass this on
+    // The list of members can take seconds to pass this on. A newcomer also asks for the others' news
+    sendToParty("MEMBER", { news, isNew: !hasIntroduced });
+    hasIntroduced = true;
   }
 
   function handleMemberNews(payload) {
     if (!payload.news || !(payload.news.since > 0)) return;
     memberNews.set(payload.from, payload.news);
+    if (payload.isNew && memberNews.has(myId)) sendToParty("MEMBER", { news: memberNews.get(myId) });
     if (isPresenceKnown) updateMembers();
   }
 
@@ -343,11 +350,16 @@
     if (!isSynced && isWatching()) {
       // Nobody to catch up with, or nobody who knows: all of them may just have opened the movie
       const isUnanswered = stateAsks > 0 && Date.now() - stateAskedAt >= ANSWER_WITHIN_MS;
-      const isUpToMe = isNobodyToAsk() || (isUnanswered && !isSomeoneElseWatching()) || (stateAsks >= 3 && isLeader());
+      const isInPlace = isSomeoneInPlace(members, myId, movieUrl());
+      const isUpToMe = isNobodyToAsk() || (isUnanswered && !isInPlace) || (stateAsks >= 3 && isLeader());
       if (isUpToMe && !isMyAd) isSynced = true;
       else if (Date.now() - stateAskedAt > 3000) requestPartyState();
     }
-    if (isSynced) stateAsks = 0;
+    if (isSynced) {
+      stateAsks = 0;
+      answerEarlyQuestions();
+    }
+    announce();
   }
 
   function requestPartyState() {

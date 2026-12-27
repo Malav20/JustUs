@@ -21,7 +21,8 @@ function makeDevice() {
     globals: { device },
     setup: `
       const myId = "me", partySince = 2, IS_YOUTUBE_SITE = false;
-      let isSynced = true, stateAsks = 0, leaderPlace = null;
+      let isSynced = true, stateAsks = 0;
+      const followPlace = () => {};
       const location = { get href() { return device.href; }, get host() { return new URL(device.href).host; }, get pathname() { return new URL(device.href).pathname; }, get search() { return new URL(device.href).search; } };
       const document = { get scripts() { return [{ textContent: device.scripts }]; } };
       const readSession = (k) => device.session[k] ?? null, saveSession = (k, v) => { device.session[k] = v; };

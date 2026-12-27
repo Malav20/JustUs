@@ -10,6 +10,7 @@
   //   ready  whether a movie is open in its player
   //   chose  which choice its movie belongs to, see movie-choice.js
   //   seen   the last choice it went along with
+  //   synced whether its player is where the party is
   // ─────────────────────────────────────────────────────────────────
 
   // The ID is all it takes to join the camera call, so it is long and random.
@@ -140,6 +141,11 @@
     // Two people opened a movie at the same moment: the one who was here first wins
     const isTie = me.chose > 0 && me.chose === choiceOf(chooser);
     return isTie && byArrival(chooser, me) < 0 ? chooser.url : null;
+  }
+
+  /** Whether another device knows where the party is in this movie. */
+  function isSomeoneInPlace(members, myId, myUrl) {
+    return members.some((m) => m.id !== myId && m.ready && m.synced !== false && isSameVideo(m.url, myUrl));
   }
 
   /** Whether someone who came earlier has this movie's page open, so the time is theirs to set. */

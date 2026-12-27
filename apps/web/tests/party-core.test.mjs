@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { load } from "./load.mjs";
 import * as web from "../src/lib/party.ts";
 
-const core = load(["party-core.js"], "{ makePartyId, readPartyId, videoKey, isSameVideo, pickLeader, pickMovieChooser, withTitle, addressOf, movieToFollow, isSomeoneAhead, arrivalTime, labelMembers, tileLayout, OUR_NAMES, withEmoji, partnerOf }");
+const core = load(["party-core.js"], "{ makePartyId, readPartyId, videoKey, isSameVideo, pickLeader, pickMovieChooser, withTitle, addressOf, movieToFollow, isSomeoneAhead, isSomeoneInPlace, arrivalTime, labelMembers, tileLayout, OUR_NAMES, withEmoji, partnerOf }");
 const ID = "abcdefghjkmnpqrstuvw";
 const M1 = "https://www.netflix.com/watch/111";
 const M2 = "https://www.netflix.com/watch/222";
@@ -109,6 +109,15 @@ test("a newcomer asks whoever was on the movie first, even if they seem not to h
   assert.equal(core.isSomeoneAhead([a, b, c], "a", M1), false); // the first one sets the time
   assert.equal(core.isSomeoneAhead([a, b, c], "c", M2), false); // nobody else is on that movie
   assert.equal(core.isSomeoneAhead([a, b], "c", M1), false); // not in the list yet
+});
+
+test("someone who has only just opened the movie can't say where the party is", () => {
+  const others = (more) => [member("a", 1, M1, true, more), member("me", 2, M1)];
+  assert.equal(core.isSomeoneInPlace(others({ synced: true }), "me", M1), true);
+  assert.equal(core.isSomeoneInPlace(others({ synced: false }), "me", M1), false);
+  assert.equal(core.isSomeoneInPlace(others({}), "me", M1), true); // an earlier version doesn't say
+  assert.equal(core.isSomeoneInPlace(others({ synced: true, ready: false }), "me", M1), false);
+  assert.equal(core.isSomeoneInPlace(others({ synced: true }), "me", M2), false);
 });
 
 test("tells people with the same name apart", () => {
