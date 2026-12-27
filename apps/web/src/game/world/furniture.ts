@@ -1,0 +1,105 @@
+// Small things that stand around on the island. Most can be climbed.
+
+import * as THREE from "three";
+import type { Builder } from "./builder";
+
+export const WOOD = "#a87546";
+export const DARK_WOOD = "#7a5233";
+export const STONE = "#b4ab9c";
+const PETALS = ["#ef6f7a", "#ffd25a", "#fff4ea", "#c58ae0", "#ff9b5e"];
+
+export function crate(b: Builder, x: number, y: number, z: number, yaw = 0, size = 1, height = size) {
+  b.at(x, y, z, yaw, () => {
+    b.box(0, 0, 0, size, height, size, WOOD, { solid: true });
+    const [r, t] = [size / 2, 0.09];
+    for (const s of [-1, 1]) {
+      for (const up of [0, height - t]) {
+        b.box(0, up, s * r, size + 0.06, t, 0.06, DARK_WOOD);
+        b.box(s * r, up, 0, 0.06, t, size + 0.06, DARK_WOOD);
+      }
+      for (const e of [-1, 1]) b.box(s * r, 0, e * r, 0.1, height, 0.1, DARK_WOOD);
+    }
+  });
+}
+
+export function barrel(b: Builder, x: number, y: number, z: number) {
+  b.tube(x, y, z, 0.36, 0.44, 0.48, WOOD);
+  b.tube(x, y + 0.48, z, 0.44, 0.36, 0.48, WOOD);
+  for (const height of [0.16, 0.7]) b.tube(x, y + height, z, 0.435, 0.435, 0.08, "#5d5f66");
+  b.post(x, z, 0.43, y, y + 0.96);
+}
+
+export function bench(b: Builder, x: number, y: number, z: number, yaw: number, color = "#c98a52") {
+  b.at(x, y, z, yaw, () => {
+    for (const s of [-1, 1]) b.box(s * 0.85, 0, 0, 0.12, 0.5, 0.5, "#5d5f66");
+    for (let i = 0; i < 3; i++) b.box(0, 0.5, -0.2 + i * 0.2, 2.1, 0.07, 0.17, color);
+    for (let i = 0; i < 2; i++) b.box(0, 0.78 + i * 0.24, -0.34 - i * 0.04, 2.1, 0.17, 0.06, color, { pitch: -0.12 });
+    b.solid(0, 0, 2.1, 0.6, 0, 0.57);
+    b.solid(0, -0.36, 2.1, 0.12, 0, 1.2);
+  });
+}
+
+export function lampPost(b: Builder, x: number, y: number, z: number, height = 2.9) {
+  b.tube(x, y, z, 0.17, 0.12, 0.3, "#3d4450", {}, 8);
+  b.tube(x, y, z, 0.06, 0.05, height, "#3d4450", {}, 6);
+  b.box(x, y + height, z, 0.3, 0.42, 0.3, "#fff1c9", { glows: true });
+  b.tube(x, y + height + 0.42, z, 0.31, 0.05, 0.2, "#3d4450", { yaw: Math.PI / 4 }, 4);
+  b.box(x, y + height - 0.05, z, 0.36, 0.06, 0.36, "#3d4450");
+  b.post(x, z, 0.12, y, y + height + 0.6);
+  b.lamp(x, y + height + 0.2, z, 8);
+}
+
+export function flowerPot(b: Builder, x: number, y: number, z: number, size = 1, kind = 0) {
+  b.tube(x, y, z, 0.17 * size, 0.25 * size, 0.34 * size, "#c4683f", {}, 10);
+  b.tube(x, y + 0.3 * size, z, 0.28 * size, 0.28 * size, 0.07 * size, "#d47a4e", {}, 10);
+  flowers(b, x, y + 0.42 * size, z, 0.21 * size, kind);
+  b.post(x, z, 0.26 * size, y, y + 0.37 * size);
+}
+
+/** A little bush of leaves and blossoms. */
+export function flowers(b: Builder, x: number, y: number, z: number, radius: number, kind = 0) {
+  b.ball(x, y, z, radius, "#4f8f3a", [1, 0.75, 1]);
+  for (let i = 0; i < 5; i++) {
+    const a = i * 1.26 + kind;
+    b.ball(x + Math.cos(a) * radius * 0.7, y + radius * (0.45 + 0.2 * (i % 2)), z + Math.sin(a) * radius * 0.7, radius * 0.32, PETALS[(i + kind) % PETALS.length]);
+  }
+}
+
+export function fence(b: Builder, x: number, y: number, z: number, yaw: number, length: number) {
+  b.at(x, y, z, yaw, () => {
+    const posts = Math.max(2, Math.round(length / 1.3) + 1);
+    for (let i = 0; i < posts; i++) b.box(-length / 2 + (i / (posts - 1)) * length, 0, 0, 0.13, 0.85, 0.13, "#efe6d5");
+    for (const height of [0.28, 0.6]) b.box(0, height, 0, length, 0.1, 0.06, "#efe6d5");
+    b.solid(0, 0, length, 0.14, 0, 0.8);
+  });
+}
+
+export function signpost(b: Builder, x: number, y: number, z: number, boards: { yaw: number; color: string }[]) {
+  b.tube(x, y, z, 0.07, 0.06, 2.1, DARK_WOOD, {}, 6);
+  boards.forEach(({ yaw, color }, i) => {
+    b.at(x, y + 1.75 - i * 0.34, z, yaw, () => {
+      b.box(0, 0, 0.5, 0.06, 0.26, 0.9, color);
+      b.box(0, 0.035, 0.95, 0.055, 0.19, 0.19, color, { pitch: Math.PI / 4 });
+    });
+  });
+  b.post(x, z, 0.12, y, y + 2.1);
+}
+
+export function parasol(b: Builder, x: number, y: number, z: number, colors: [string, string]) {
+  b.tube(x, y, z, 0.05, 0.05, 2.5, "#f0e8d8", { roll: 0.08 }, 6);
+  const sides = 12;
+  for (let i = 0; i < sides; i++) {
+    const at = (k: number) => new THREE.Vector3(Math.cos((k / sides) * Math.PI * 2) * 1.7, -0.55, Math.sin((k / sides) * Math.PI * 2) * 1.7);
+    b.shape(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), at(i + 1), at(i)]), x - 0.1, y + 2.62, z, colors[i % 2]);
+  }
+  b.post(x, z, 0.1, y, y + 2);
+}
+
+export function boatHull(b: Builder, color: string, trim: string) {
+  const hull = (size: number) => new THREE.SphereGeometry(1, 18, 7, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2).scale(0.92 * size, 0.72 * size, 2.1 * size);
+  b.shape(hull(1), 0, 0.52, 0, color);
+  b.shape(hull(0.9), 0, 0.53, 0, "#d9b98a");
+  b.shape(new THREE.TorusGeometry(1, 0.055, 6, 28).rotateX(Math.PI / 2).scale(0.93, 1, 2.12), 0, 0.53, 0, trim);
+  b.shape(new THREE.CylinderGeometry(1, 1, 0.04, 18).scale(0.8, 1, 1.85), 0, 0.2, 0, "#c9a572"); // above the water line
+  for (const z of [-0.75, 0.55]) b.box(0, 0.3, z, 1.5, 0.08, 0.34, WOOD);
+}

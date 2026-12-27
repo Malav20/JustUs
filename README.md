@@ -38,6 +38,25 @@ apps/web/public/party-overlay.js ──► iPad and Android apps load it from th
 - **Nothing is saved in the database.** `/api/cleanup` runs daily (see `apps/web/vercel.json`) and deletes
   what versions before 2 left there. It also keeps Supabase awake, which pauses unused free projects.
 
+## Paw Island
+
+`/cats` is a small 3D game: an island to explore together as a cat or a dog, during the same video
+call. It runs in any browser and in the apps, and uses the party ID like the movies do.
+
+- **`src/game/rules/`** has everything that can be tested without a browser: the shape of the island, the
+  story, hearts and levels, and the messages between devices. These files import only each other, because
+  the tests run without installing packages. Everybody gets the same island, as it is worked out from
+  fixed numbers.
+- **`src/game/animal/`** builds and moves the animals, **`world/`** builds the island, **`play/`** runs story,
+  notes, cottage and games, **`net/`** connects the devices. **`components/cats/`** has the screens.
+- **LiveKit** carries the game as well as the call. Each device moves its own animal and tells the others,
+  15 times a second.
+- **Progress stays on your devices.** What was done is a list of marks that only grows; notes, furniture and
+  special days are records where the latest change wins. Both are put together whenever you meet, so a
+  note reaches the other device the next time you are both on the island. Photos are kept in the browser.
+- **To try it alone:** in development, `/cats?pair=1` shows two players side by side. More options are listed
+  in `CatGame.tsx`.
+
 ## Working on it
 
 ```bash

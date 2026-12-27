@@ -29,3 +29,12 @@ body {
 ::-webkit-scrollbar-thumb:hover {
   background: #3b4260;
 }
+
+/* Paw Island: good news slides in, a gift pops up */
+@keyframes toast {
+  from { opacity: 0; transform: translateY(10px); }
+}
+@keyframes pop {
+  0% { transform: scale(0.3); }
+  70% { transform: scale(1.15); }
+}

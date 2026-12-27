@@ -83,6 +83,13 @@ function LandingPageContent() {
               <span>Start Our Movie Date</span>
             </Link>
             <Link
+              href="/cats"
+              className="px-6 py-3 bg-gradient-to-r from-emerald-600 to-sky-600 hover:from-emerald-500 hover:to-sky-500 text-white font-bold text-sm rounded-xl shadow-lg shadow-emerald-600/20 transition-all flex items-center gap-2"
+            >
+              <span>🐾</span>
+              <span>Play Paw Island</span>
+            </Link>
+            <Link
               href="/downloads"
               className="px-5 py-3 bg-white/5 hover:bg-white/10 text-slate-200 font-semibold text-sm rounded-xl border border-white/10 transition-all flex items-center gap-2"
             >

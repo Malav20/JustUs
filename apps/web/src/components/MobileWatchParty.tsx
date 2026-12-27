@@ -116,6 +116,18 @@ export function MobileWatchParty() {
 
         <ServiceButtons onOpen={openService} />
 
+        {/* Runs in any browser, so it needs neither the extension nor the app */}
+        <Link
+          href="/cats"
+          className="w-full min-h-[84px] flex items-center gap-4 px-5 rounded-2xl bg-gradient-to-r from-emerald-700 to-sky-700 hover:from-emerald-600 hover:to-sky-600 border border-white/15 text-left transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-300"
+        >
+          <span aria-hidden="true" className="w-12 h-12 shrink-0 rounded-xl flex items-center justify-center bg-white/20 text-2xl">🐾</span>
+          <span>
+            <span className="block text-xl font-bold text-white">Paw Island</span>
+            <span className="block text-sm text-emerald-50">Explore an island together, as cat or dog</span>
+          </span>
+        </Link>
+
         <section className="rounded-2xl bg-[#12141F] border border-white/15 p-5 space-y-4">
           <h2 className="text-base font-bold text-white">{settings.partyId ? "Other devices" : "Set up once"}</h2>
 

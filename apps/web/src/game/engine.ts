@@ -1,0 +1,352 @@
+// Runs the game: the island, your animal, the others, the camera and the clock.
+
+import * as THREE from "three";
+import { keepPhoto, listPhotos } from "./album";
+import type { AnimalLook } from "./animal/animal";
+import { freeGeometries } from "./animal/body";
+import { FollowCamera } from "./follow-camera";
+import { Input } from "./input";
+import { Partners } from "./net/partners";
+import type { Wire } from "./net/wire";
+import { Ball } from "./play/ball";
+import { Carry } from "./play/carry";
+import { Celebrations } from "./play/celebrations";
+import { Fishing } from "./play/fishing";
+import { Home } from "./play/home";
+import { Notes } from "./play/notes";
+import { Quests, type Compass } from "./play/quests";
+import { Race } from "./play/race";
+import { Shared, emptyScreen, type Frame, type Part, type ScreenState, type Stage } from "./play/stage";
+import { Together, makeGrant } from "./play/together";
+import { timeOfDay } from "./rules/clock";
+import { COTTAGE, RACE_RINGS, RACE_START, CARRY_JOBS } from "./rules/pastimes";
+import type { Marks } from "./rules/progress";
+import { packRecords, type Records } from "./rules/records";
+import { seasonOf } from "./rules/seasons";
+import { CHAPTERS } from "./rules/story";
+import { PLACES, groundHeight } from "./rules/terrain";
+import { FISH, YARN } from "./rules/treasures";
+import { VILLAGERS } from "./rules/villagers";
+import { Sound } from "./sound";
+import { Store } from "./store";
+import { Walker, type Steering } from "./walker";
+import { makeIsland } from "./world/island";
+
+export interface GameOptions {
+  look: AnimalLook;
+  /** Your name with its emoji, an ID for this tab, and one that stays with this device. */
+  name: string;
+  id: string;
+  person: string;
+  /** For trying things out alone: someone who follows you around. */
+  friend: AnimalLook | null;
+  isTouch: boolean;
+  /** Fixes the time of day, from 0 to 1. */
+  time: number | null;
+  today: () => Date;
+  /** What has been done so far, and what to do when that changes. */
+  marks: Marks;
+  onSave: (marks: Marks) => void;
+  records: Records;
+  onSaveRecords: (records: Records) => void;
+  volume: number;
+}
+
+export interface Game {
+  readonly input: Input;
+  readonly quests: Quests;
+  readonly sound: Sound;
+  readonly screen: Store<ScreenState>;
+  readonly shared: Shared;
+  readonly together: Together;
+  readonly notes: Notes;
+  readonly home: Home;
+  /** Which way your partner is. */
+  readonly friendCompass: { current: (Compass & { name: string }) | null };
+  /** Lets you walk, and connects you to the others. */
+  enter(wire: Wire | null): void;
+  setLook(look: AnimalLook): void;
+  takePhoto(): void;
+  dispose(): void;
+}
+
+// Half of the hair layers look the same as all of them, and take half the time to draw
+const FUR_DETAIL = 0.5;
+const PHOTO_WIDTH = 960;
+const PHOTO_WAIT_S = 3;
+// Trees and rocks leave room for people and things to find
+const KEEP_CLEAR = [
+  ...CHAPTERS.flatMap((chapter) => chapter.steps.flatMap((step) => step.spots || [])),
+  ...VILLAGERS.flatMap((villager) => [villager.at, ...villager.favour.spots]), ...YARN, ...FISH,
+  ...RACE_RINGS, RACE_START, ...CARRY_JOBS.flatMap(({ from, to }) => [from, to]),
+  ...[-6, 0, 6].flatMap((dx) => [-5, 0, 5, 9].map((dz) => ({ x: COTTAGE.x + dx, z: COTTAGE.z + dz }))),
+];
+const START = { x: PLACES.village.x, z: PLACES.village.z + 5 };
+
+export function startGame(canvas: HTMLCanvasElement, options: GameOptions): Game {
+  const { isTouch, name, person } = options;
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
+  renderer.shadowMap.enabled = true;
+  const scene = new THREE.Scene();
+  const quality = isTouch ? { shadowSize: 1024, grass: 0.45, flakes: 420 } : { shadowSize: 2048, grass: 1, flakes: 1000 };
+  const island = makeIsland(scene, quality, seasonOf(options.today()), KEEP_CLEAR);
+  const input = new Input(canvas);
+  input.isPaused = true; // until you enter
+  const view = new FollowCamera(island.solids);
+  let look = options.look;
+
+  // Partners who arrive at the same time don't start inside each other
+  const beside = (parseInt(options.id.slice(0, 4), 36) % 5) - 2;
+  const me = new Walker(scene, island.solids, look, START.x + beside * 0.9, START.z);
+  me.heading = Math.PI;
+  view.reset(Math.PI);
+  const friend = options.friend && new Walker(scene, island.solids, options.friend, START.x + 1.6, START.z + 0.6);
+  const follow = friend && makeCompanion(friend);
+
+  const sound = new Sound(options.volume);
+  const screen = new Store<ScreenState>(emptyScreen(options.records));
+  const quests = new Quests(scene, island, me, sound, options.marks, {
+    onSave: options.onSave,
+    onAdd: (marks) => partners.send({ type: "marks", marks }),
+  });
+  const shared = new Shared(options.records, person, screen, options.onSaveRecords, (news) => partners.send({ type: "records", records: packRecords(news) }));
+
+  const listPartners = () => screen.show({ partners: [...partners.all.values()].map((p) => ({ id: p.id, name: p.name, isAway: p.isAway })) });
+  const partners = new Partners(scene, island.solids, options.id, {
+    name, person,
+    look: () => look,
+    marks: () => quests.read().marks,
+    records: () => shared.all,
+    onShared: (marks, records, who) => {
+      quests.join(marks, who);
+      shared.join(records);
+    },
+    onArrive: (partner) => {
+      listPartners();
+      quests.toast("👋", `${partner.name} is here!`);
+      sound.play("level");
+      ball.tellAll();
+    },
+    onLeave: (partner) => {
+      together.leave(partner);
+      carry.leave(partner.id);
+      listPartners();
+      quests.toast("🌙", `${partner.name} has gone home`);
+    },
+    onOldVersion: () => quests.toast("🔄", "One of you has an older version of the island. Reload the page on both devices"),
+  });
+  partners.on("away", listPartners);
+
+  const base = { scene, island, me, partners, quests, sound, shared, screen, name, person };
+  const stage: Stage = { ...base, grant: makeGrant(base) };
+  const together = new Together(stage);
+  const carry = new Carry(stage);
+  const ball = new Ball(stage);
+  const race = new Race(stage);
+  const notes = new Notes(stage);
+  const home = new Home(stage, (heading) => {
+    view.reset(heading);
+    view.distance = Math.min(view.distance, 5);
+  });
+  const parts: Part[] = [new Fishing(stage), race, ball, carry, together, notes, home, new Celebrations(stage, options.today)];
+  let ownedFor = quests.read().marks;
+  quests.subscribe(() => {
+    const { marks } = quests.read();
+    if (marks === ownedFor) return;
+    ownedFor = marks;
+    home.refresh(); // there may be new furniture
+  });
+  listPhotos().then((photos) => { if (photos[0]) home.setPicture(photos[0].data); });
+
+  // ── photos ────────────────────────────────────────────────────────────────
+  let photoIn: number | null = null;
+  const snap = () => {
+    renderer.render(scene, view.camera);
+    const small = document.createElement("canvas");
+    const share = Math.min(1, PHOTO_WIDTH / canvas.width);
+    small.width = Math.round(canvas.width * share);
+    small.height = Math.round(canvas.height * share);
+    small.getContext("2d")!.drawImage(canvas, 0, 0, small.width, small.height);
+    const photo = { id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, at: Date.now(), data: small.toDataURL("image/jpeg", 0.82) };
+    sound.play("jump", 2.4);
+    screen.show({ flashes: screen.read().flashes + 1 });
+    keepPhoto(photo).then((isKept) => {
+      quests.toast("📸", isKept ? "It's in your album" : "This browser can't keep photos");
+      if (isKept) screen.show({ photos: screen.read().photos + 1 });
+    });
+    home.setPicture(photo.data);
+    partners.send({ type: "photo", ...photo });
+    quests.add("photo-once");
+    const nearest = partners.nearest(me.position);
+    if (!nearest || nearest.distance > 30) return;
+    const isSeen = (at: THREE.Vector3) => {
+      const p = at.clone().add(new THREE.Vector3(0, 0.6, 0)).project(view.camera);
+      return Math.abs(p.x) < 0.95 && Math.abs(p.y) < 0.95 && p.z < 1;
+    };
+    if (isSeen(me.position) && isSeen(nearest.partner.position)) stage.grant("photo");
+  };
+  partners.on("smile", (partner) => {
+    quests.toast("📸", `${partner.name} is taking a photo. Smile!`);
+    sound.play("find");
+  });
+  partners.on("photo", (partner, { id, at, data }) => {
+    keepPhoto({ id, at, data }).then((isKept) => { if (isKept) screen.show({ photos: screen.read().photos + 1 }); });
+    home.setPicture(data);
+    quests.toast("🖼️", `${partner.name} took a photo. It's in your album, too`);
+  });
+
+  // ── the picture on the screen ─────────────────────────────────────────────
+  const sharpness = makeSharpness(Math.min(isTouch ? 1.5 : 2, devicePixelRatio));
+  const resize = () => {
+    const { clientWidth: width, clientHeight: height } = canvas;
+    renderer.setPixelRatio(sharpness.current);
+    renderer.setSize(width, height, false);
+    view.camera.aspect = width / Math.max(1, height);
+    // On a narrow screen, look wider so that as much fits in
+    view.camera.fov = view.camera.aspect < 1 ? 62 : 48;
+    view.camera.updateProjectionMatrix();
+  };
+  const resizer = new ResizeObserver(resize);
+  resizer.observe(canvas);
+  resize();
+
+  const friendCompass: Game["friendCompass"] = { current: null };
+  const timer = new THREE.Timer();
+  timer.connect(document); // no leap in time after the page was hidden
+  renderer.setAnimationLoop((now) => {
+    timer.update(now);
+    // Never backwards: the first frame can carry a time from before the timer started
+    const dt = Math.max(0, Math.min(0.05, timer.getDelta()));
+    const seconds = timer.getElapsed();
+    if (sharpness.measure(timer.getDelta())) resize();
+
+    input.isBusy = Boolean(quests.read().popup) || Boolean(screen.read().cover);
+    const wishes = input.takeWishes();
+    const { move } = input;
+    const sin = Math.sin(view.yaw), cos = Math.cos(view.yaw);
+    if (wishes.pose && !screen.read().pair) me.takePose(wishes.pose);
+    if (wishes.isSpeaking) {
+      me.animal.speak(0.45);
+      sound.speak(me.animal.coat.species);
+      partners.send({ type: "speak" });
+    }
+    const wasSwimming = me.isSwimming;
+    if (wishes.isJumping && !me.motion.isInAir) sound.play("jump");
+    let steering: Steering = { x: sin * move.y - cos * move.x, z: cos * move.y + sin * move.x, isRunning: input.isRunning, isJumping: wishes.isJumping };
+    const dark = island.sky.uniforms.uDark.value;
+    const frame: Frame = { dt, seconds, dark, camera: view.camera.position, steering };
+    for (const part of parts) {
+      frame.steering = steering;
+      steering = part.update(frame) ?? steering;
+    }
+    me.update(dt, steering);
+    partners.update(dt, me, view.camera.position, FUR_DETAIL);
+    if (friend && follow) {
+      friend.update(dt, follow(dt, me));
+      friend.animal.setDistance(view.camera.position.distanceTo(friend.position), FUR_DETAIL);
+    }
+    view.update(dt, me, input);
+    me.animal.setDistance(view.camera.position.distanceTo(me.position), FUR_DETAIL);
+    if (me.isSwimming && !wasSwimming) sound.play("splash");
+
+    quests.target = race.target ?? carry.target;
+    quests.update(dt, seconds, view.camera.position, view.yaw, wishes.isUsing, wishes.isSpeaking, FUR_DETAIL, input.isPaused ? [] : parts.flatMap((part) => part.offers?.() ?? []));
+    const nearest = partners.nearest(me.position);
+    if (!nearest || nearest.partner.isShy) friendCompass.current = null;
+    else {
+      const { position, name: who } = nearest.partner;
+      const towards = Math.atan2(position.x - me.position.x, position.z - me.position.z);
+      friendCompass.current = { name: who, turn: Math.atan2(Math.sin(view.yaw - towards), Math.cos(view.yaw - towards)), metres: Math.hypot(position.x - me.position.x, position.z - me.position.z) };
+    }
+
+    const isOutside = me.position.y < 200;
+    const out = Math.hypot(me.position.x, me.position.z);
+    sound.setSurroundings(isOutside ? Math.max(0.12, Math.min(1, (out - 80) / 45)) : 0.03, isOutside ? Math.min(1, 0.35 + me.position.y / 22) : 0, isOutside ? dark * Math.max(0, 1 - Math.max(0, out - 90) / 30) : 0);
+    island.update(options.time ?? timeOfDay(Date.now()), seconds, me.position, view.camera);
+    if (photoIn !== null) {
+      const before = Math.ceil(photoIn);
+      photoIn -= dt;
+      if (Math.ceil(photoIn) !== before && photoIn > 0) sound.play("talk", 1.2);
+      if (photoIn > 0) screen.show({ clock: { icon: "📸", text: "Smile!", seconds: Math.ceil(photoIn) } });
+      else {
+        photoIn = null;
+        screen.show({ clock: null });
+        snap();
+      }
+    }
+    renderer.render(scene, view.camera);
+  });
+
+  const game: Game = {
+    input, quests, sound, screen, shared, together, notes, home, friendCompass,
+    enter(wire) {
+      input.isPaused = false;
+      if (wire) partners.connect(wire);
+    },
+    setLook(next) {
+      look = next;
+      me.setLook(next);
+      partners.shareLook();
+    },
+    takePhoto() {
+      if (photoIn !== null) return;
+      photoIn = PHOTO_WAIT_S;
+      partners.send({ type: "smile" });
+    },
+    dispose() {
+      renderer.setAnimationLoop(null);
+      timer.dispose();
+      resizer.disconnect();
+      input.dispose();
+      partners.dispose();
+      parts.forEach((part) => part.dispose());
+      quests.dispose();
+      sound.dispose();
+      me.dispose();
+      friend?.dispose();
+      island.dispose();
+      freeGeometries();
+      renderer.dispose();
+    },
+  };
+  if (process.env.NODE_ENV === "development") Object.assign(window, { game: { ...game, renderer, scene, view, me, friend, island, options, partners, parts, carry, ball, race, stage, groundHeight } });
+  return game;
+}
+
+/** Draws fewer pixels when frames take too long, and more again when there is time to spare. */
+function makeSharpness(best: number) {
+  let total = 0, frames = 0;
+  const sharpness = {
+    current: best,
+    /** True when it has just changed. */
+    measure(seconds: number): boolean {
+      if (seconds > 0.25) return false; // the page was away
+      total += seconds;
+      frames++;
+      if (total < 1.5) return false;
+      const perFrame = total / frames;
+      total = frames = 0;
+      const before = sharpness.current;
+      if (perFrame > 1 / 40) sharpness.current = Math.max(0.7, before * 0.85);
+      else if (perFrame < 1 / 57) sharpness.current = Math.min(best, before * 1.06);
+      return Math.abs(sharpness.current - before) > 0.01;
+    },
+  };
+  return sharpness;
+}
+
+/** Runs after you, and sits down when you rest. */
+function makeCompanion(friend: Walker): (dt: number, me: Walker) => Steering {
+  let restedFor = 0;
+  return (dt, me) => {
+    const dx = me.position.x - friend.position.x, dz = me.position.z - friend.position.z;
+    const gap = Math.hypot(dx, dz);
+    if (gap > 30) friend.placeAt(me.position.x + 1.5, me.position.z + 1.5);
+    const isComing = gap > (friend.motion.speed > 0.1 ? 1.7 : 3);
+    restedFor = isComing ? 0 : restedFor + dt;
+    if (restedFor > 2 && friend.motion.pose === "stand") friend.takePose("sit");
+    const share = isComing ? 1 / gap : 0;
+    const isBelow = isComing && me.position.y - friend.position.y > 0.5;
+    return { x: dx * share, z: dz * share, isRunning: gap > 5, isJumping: isBelow && !friend.motion.isInAir };
+  };
+}

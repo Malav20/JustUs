@@ -1,0 +1,144 @@
+// What the parts of the game share: the island, the players, and what the screens show.
+
+import type * as THREE from "three";
+import type { Partner, Partners } from "../net/partners";
+import type { PairKind } from "../rules/messages";
+import { joinRecords, listRecords, packRecords, readRecord, type Entry, type Kind, type Records, type Value } from "../rules/records";
+import type { Celebration } from "../rules/seasons";
+import type { Sound } from "../sound";
+import { Store } from "../store";
+import type { Steering, Walker } from "../walker";
+import type { Island } from "../world/island";
+import type { Offer, Quests } from "./quests";
+
+export interface ScreenState {
+  partners: { id: string; name: string; isAway: boolean }[];
+  records: Records;
+  /** Somebody asks you to do something together. */
+  invite: { name: string; kind: PairKind } | null;
+  /** You have asked, and wait for an answer. */
+  asked: { name: string; kind: PairKind } | null;
+  pair: PairKind | null;
+  /** A clock at the top of the screen. */
+  clock: { icon: string; text: string; seconds: number } | null;
+  /** Covers the island while you count in hide and seek. */
+  cover: { title: string; text: string; seconds: number } | null;
+  fishing: "waiting" | "bite" | null;
+  isHome: boolean;
+  /** A piece of furniture that you are moving. */
+  placing: { id: string; name: string } | null;
+  celebrations: Celebration[];
+  /** Counts up when the album has changed, and when you have just taken a photo. */
+  photos: number;
+  flashes: number;
+}
+
+export const emptyScreen = (records: Records): ScreenState => ({
+  partners: [], records, invite: null, asked: null, pair: null, clock: null, cover: null, fishing: null, isHome: false, placing: null, celebrations: [], photos: 0, flashes: 0,
+});
+
+/** Changes that both of you can make, see rules/records.ts. */
+export class Shared {
+  private records: Map<string, Entry>;
+  private readonly watchers: (() => void)[] = [];
+
+  constructor(saved: Records, private readonly person: string, private readonly screen: Store<ScreenState>, private readonly onSave: (records: Records) => void, private readonly onChange: (records: Records) => void) {
+    this.records = new Map(saved);
+  }
+
+  get all(): Records {
+    return this.records;
+  }
+
+  watch(watcher: () => void) {
+    this.watchers.push(watcher);
+  }
+
+  change<K extends Kind>(kind: K, id: string, value: Value | null) {
+    const key = `${kind}-${id}`;
+    // Always later than what it replaces, even if a clock went backwards
+    const at = Math.max(Date.now(), (this.records.get(key)?.at ?? 0) + 1);
+    const news = new Map<string, Entry>([[key, { value, at, by: this.person }]]);
+    this.onChange(news);
+    this.join(news);
+  }
+
+  join(news: Records) {
+    const all = joinRecords(this.records, news);
+    if (JSON.stringify(packRecords(all)) === JSON.stringify(packRecords(this.records))) return;
+    this.records = all;
+    this.onSave(all);
+    this.screen.show({ records: all });
+    this.watchers.forEach((watcher) => watcher());
+  }
+
+  list<K extends Kind>(kind: K) {
+    return listRecords(this.records, kind);
+  }
+
+  read<K extends Kind>(kind: K, id: string) {
+    return readRecord(this.records, kind, id);
+  }
+}
+
+export interface Stage {
+  scene: THREE.Scene;
+  island: Island;
+  me: Walker;
+  partners: Partners;
+  quests: Quests;
+  sound: Sound;
+  shared: Shared;
+  screen: Store<ScreenState>;
+  /** Your name, and an ID that stays the same on this device. */
+  name: string;
+  person: string;
+  /** Today's wish for two comes true, if it is this one. */
+  grant(pairWish: string): void;
+}
+
+export interface Frame {
+  dt: number;
+  seconds: number;
+  /** 0 by day, 1 at night. */
+  dark: number;
+  camera: THREE.Vector3;
+  /** Where you want to go. */
+  steering: Steering;
+}
+
+/** One part of the game, such as fishing or the cottage. */
+export interface Part {
+  /** May change where you go, for example when you hold tails. */
+  update(frame: Frame): Steering | void;
+  offers?(): Offer[];
+  dispose(): void;
+}
+
+/** For whoever doesn't steer: walk beside the one who does, on the side where you are. */
+export function walkAlong(from: THREE.Vector3, partner: Partner, apart: number): Steering | null {
+  const { speed } = partner.motion;
+  if (speed < 0.25) return null;
+  const [sin, cos] = [Math.sin(partner.heading), Math.cos(partner.heading)];
+  const dx = from.x - partner.position.x, dz = from.z - partner.position.z;
+  const side = dx * cos - dz * sin >= 0 ? 1 : -1;
+  // A little ahead of where it is drawn, because the news of it is a moment old
+  const lead = speed * 0.25;
+  const x = partner.position.x + cos * side * apart + sin * lead - from.x, z = partner.position.z - sin * side * apart + cos * lead - from.z;
+  const gap = Math.hypot(x, z) || 1;
+  const pace = Math.min(1, gap * 0.9);
+  // Keep in step, and close the gap
+  const wantedX = sin * 0.75 + (x / gap) * pace, wantedZ = cos * 0.75 + (z / gap) * pace;
+  const length = Math.max(1, Math.hypot(wantedX, wantedZ));
+  return { x: wantedX / length, z: wantedZ / length, isRunning: speed > 2.4 || gap > 1.6, isJumping: false };
+}
+
+/** Keeps two animals together that hold on to each other: whoever strays is drawn back. */
+export function stayClose(steering: Steering, from: THREE.Vector3, to: THREE.Vector3, near: number, far: number): Steering {
+  const dx = to.x - from.x, dz = to.z - from.z;
+  const gap = Math.hypot(dx, dz) || 1;
+  const pull = Math.max(0, Math.min(1, (gap - near) / (far - near)));
+  const x = steering.x * (1 - 0.6 * pull) + (dx / gap) * pull, z = steering.z * (1 - 0.6 * pull) + (dz / gap) * pull;
+  const length = Math.max(1, Math.hypot(x, z));
+  return { ...steering, x: x / length, z: z / length, isRunning: steering.isRunning && pull < 0.6, isJumping: steering.isJumping && pull < 0.3 };
+}
