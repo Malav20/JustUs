@@ -9,6 +9,8 @@ class MainViewController: CAPBridgeViewController, WKScriptMessageHandler {
     private var hubDragOrigin: CGPoint = .zero
     private var hubDidDrag = false
     private let hubClickThreshold: CGFloat = 10
+    private var hubButtonCheck: DispatchWorkItem?
+    private static let streamingSites = ["primevideo.com", "amazon.com", "netflix.com", "youtube.com"]
 
     private var deviceVolumeObservation: NSKeyValueObservation?
     private var volumeView: MPVolumeView?
@@ -28,7 +30,7 @@ class MainViewController: CAPBridgeViewController, WKScriptMessageHandler {
         window.__JUSTUS_OVERLAY_LOADING__ = true;
         window.__JUSTUS_NATIVE_IOS__ = true;
 
-        var url = 'https://just-us-web.vercel.app/party-overlay.js?v=ios-audio-v10&t=' + Date.now();
+        var url = 'https://just-us-web.vercel.app/party-overlay.js?t=' + Date.now();
         var policy = null;
         try {
             policy = window.trustedTypes ? window.trustedTypes.createPolicy('justus-loader', {
@@ -283,18 +285,38 @@ class MainViewController: CAPBridgeViewController, WKScriptMessageHandler {
     
     override func observeValue(forKeyPath keyPath: String?, of object: Any?, change: [NSKeyValueChangeKey : Any]?, context: UnsafeMutableRawPointer?) {
         if keyPath == #keyPath(WKWebView.url), let webView = self.webView, let currentUrl = webView.url {
-            let urlString = currentUrl.absoluteString
-            let isExternal = urlString.contains("netflix.com") || urlString.contains("primevideo.com") || urlString.contains("amazon.com") || urlString.contains("youtube.com") || urlString.contains("youtu.be")
+            let host = currentUrl.host ?? ""
+            let isStreamingSite = Self.streamingSites.contains { host == $0 || host.hasSuffix("." + $0) }
+            let isOwnPage = host.isEmpty || host == "just-us-web.vercel.app"
             
             DispatchQueue.main.async {
-                self.floatingHubButton?.isHidden = !isExternal
-                if isExternal, let btn = self.floatingHubButton {
-                    self.view.bringSubviewToFront(btn)
-                    
+                if isStreamingSite {
                     webView.evaluateJavaScript(Self.overlayLoader, completionHandler: nil)
+                }
+                if isOwnPage {
+                    self.hubButtonCheck?.cancel()
+                    self.floatingHubButton?.isHidden = true
+                } else {
+                    self.checkHubButton()
                 }
             }
         }
+    }
+
+    // The controls on the page have a Home button. This one is the way out of pages without them,
+    // such as sign-in pages.
+    private func checkHubButton() {
+        hubButtonCheck?.cancel()
+        let check = DispatchWorkItem { [weak self] in
+            self?.webView?.evaluateJavaScript("window.__JUSTUS_HAS_HOME__ === true") { result, _ in
+                guard let self = self, let btn = self.floatingHubButton else { return }
+                let pageHasHome = (result as? Bool) ?? false
+                btn.isHidden = pageHasHome
+                if !pageHasHome { self.view.bringSubviewToFront(btn) }
+            }
+        }
+        hubButtonCheck = check
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6, execute: check)
     }
 }
 

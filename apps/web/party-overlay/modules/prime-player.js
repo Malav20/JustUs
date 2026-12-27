@@ -94,12 +94,12 @@
     };
     ["play", "pause", "seeking", "seeked"].forEach((type) => v.addEventListener(type, onEvent));
 
-    // A guest who opens the movie late joins at the party's position, rather than
+    // Someone who opens the movie late joins at the party's position, rather than
     // pulling everyone to wherever Prime resumes for them.
     v.addEventListener("loadstart", () => {
-      if (!isStale() && activeChannel && !isHost) isInitialSyncCompleted = false;
+      if (!isStale() && isInParty() && !isMyAd) isSynced = isPresenceKnown && !isSomeoneElseWatching();
     });
     v.addEventListener("playing", () => {
-      if (!isStale() && !isHost && !isInitialSyncCompleted) requestPartyState();
+      if (!isStale() && isInParty() && !isSynced) requestPartyState();
     });
   }

@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>JustUS</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <label for="name">Your name</label>
+  <input id="name" maxlength="30" autocomplete="off" />
+
+  <div class="services">
+    <button data-url="https://www.primevideo.com/">Prime Video</button>
+    <button data-url="https://www.netflix.com/browse">Netflix</button>
+    <button data-url="https://www.youtube.com/">YouTube</button>
+  </div>
+
+  <section>
+    <p id="status"></p>
+    <form id="paste" hidden>
+      <label for="link">Paste the link from the other device</label>
+      <input id="link" autocomplete="off" spellcheck="false" />
+      <button class="main">Use this link</button>
+    </form>
+    <div class="row">
+      <button id="copy" class="main">Copy link</button>
+      <button id="make" class="main">Make a link</button>
+      <button id="have">I have a link</button>
+    </div>
+    <p id="message" role="status"></p>
+  </section>
+
+  <script src="party-core.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

@@ -1,4 +1,4 @@
-// Mirrors extension/src/shared/sync-core.ts — keep in lock-step with that file.
+  // Timing rules for playback sync. Tested in apps/web/tests.
 const SYNC = {
   HEARTBEAT_INTERVAL_MS: 2000,
   USER_ACTION_GRACE_MS: 3500,
@@ -67,4 +67,23 @@ function shouldSeek(currentTime, targetTime, threshold = SYNC.EVENT_SEEK_THRESHO
     if (full.seekTo !== undefined) correction.seekTo = full.seekTo;
     if (full.playbackRate !== undefined) correction.playbackRate = full.playbackRate;
     return correction;
+  }
+
+  // ── ads that are part of a player's clock ─────────────────────────────────
+  // `ads` is a list of { at, length } in order, with `at` in movie time. All in seconds.
+
+  /** Movie time at a position of the clock. It stands still during an ad. */
+  function movieTimeAt(clock, ads) {
+    let adsSoFar = 0;
+    for (const ad of ads) {
+      if (clock <= ad.at + adsSoFar) break;
+      if (clock < ad.at + adsSoFar + ad.length) return ad.at;
+      adsSoFar += ad.length;
+    }
+    return clock - adsSoFar;
+  }
+
+  /** Where the clock is at a moment of the movie. */
+  function clockAt(movieTime, ads) {
+    return ads.reduce((clock, ad) => (ad.at < movieTime ? clock + ad.length : clock), movieTime);
   }

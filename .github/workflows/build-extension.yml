@@ -20,21 +20,13 @@ jobs:
         with:
           node-version: 24
 
-      - name: Install extension dependencies
-        run: npm --prefix extension install
+      - name: Build and package the extension
+        run: node scripts/package-extension.mjs
 
-      - name: Build extension
-        env:
-          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
-          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
-          NEXT_PUBLIC_LIVEKIT_URL: ${{ secrets.NEXT_PUBLIC_LIVEKIT_URL }}
-          NEXT_PUBLIC_APP_URL: ${{ secrets.NEXT_PUBLIC_APP_URL }}
-        run: npm --prefix extension run build
-
-      - name: Package extension zip
-        run: node scripts/package-extension.mjs --skip-build
-
+      # The downloads page serves this file, so only for merged code. The GitHub release has it too.
       - name: Upload extension to Supabase Storage
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
+        continue-on-error: true
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL || secrets.NEXT_PUBLIC_SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}

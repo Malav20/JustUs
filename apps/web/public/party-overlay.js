@@ -1,17 +1,20 @@
-// JustUS iOS / Android / iPadOS Injected Watch Party Overlay
-// Built from apps/web/party-overlay/modules — run: npm run build:overlay
-// Playback-sync thresholds match extension/src/shared/sync-core.ts (change both together).
+// JustUS party controls, built from apps/web/party-overlay/modules.
+// Don't edit this file: change the modules, then run npm run build:overlay
 
-// JustUS iOS / iPadOS Injected Watch Party Overlay
-// Provides Floating Party HUD, Cross-Platform Supabase Playback Sync, Event Logging & Chat
+// JustUS party controls: the button, the call window, chat and playback sync.
+// The iPad and Android apps load this from the website; the Chrome extension ships a copy.
 //
-// NOTE: This is a standalone vanilla script injected into arbitrary streaming pages,
-// so it cannot import from the app bundle. Its playback-sync thresholds/timings are
-// intentionally kept in lock-step with the canonical extension/src/shared/sync-core.ts
-// (the SYNC object). Change both together.
+// A standalone vanilla script that runs inside streaming pages, so it can't import anything.
 
 (function () {
-  window.__JUSTUS_OVERLAY_VERSION__ = "ios-audio-v10";
+  // The iPad app loads this on every page it opens, including JustUS itself and sign-in pages.
+  // amazon.com also hosts the shop and Prime's sign-in.
+  const isStreamingPage =
+    /(^|\.)(primevideo|netflix|youtube)\./.test(location.hostname) ||
+    (/(^|\.)amazon\./.test(location.hostname) && location.pathname.includes("/gp/video"));
+  if (!isStreamingPage) return;
+
+  window.__JUSTUS_OVERLAY_VERSION__ = "together-v1";
   if (window.__JUSTUS_PARTY_OVERLAY_LOADED__) {
     if (typeof window.__JUSTUS_ENSURE_MOUNTED__ === "function") {
       window.__JUSTUS_ENSURE_MOUNTED__();
@@ -23,15 +26,6 @@
   let SUPABASE_URL = window.__JUSTUS_CONFIG__?.supabaseUrl || "";
   let SUPABASE_ANON_KEY = window.__JUSTUS_CONFIG__?.supabaseAnonKey || "";
   const API_BASE = window.__JUSTUS_CONFIG__?.appUrl || "https://just-us-web.vercel.app";
-
-  // Keep a generated name: peers identify each other by it, so it must survive page loads.
-  function loadUserName() {
-    const saved = readSetting("justus_username");
-    if (saved) return saved;
-    const generated = "iPad_User_" + Math.floor(Math.random() * 100000);
-    saveSetting("justus_username", generated);
-    return generated;
-  }
 
   function readSetting(key) {
     try { return localStorage.getItem(key); } catch { return null; }
@@ -89,64 +83,36 @@
     }
   }
 
+  // Kept for this tab only, so a party survives page loads but not a closed tab.
+  function readSession(key) {
+    try { return JSON.parse(sessionStorage.getItem(key)); } catch { return null; }
+  }
+  function saveSession(key, value) {
+    try {
+      if (value === null) sessionStorage.removeItem(key);
+      else sessionStorage.setItem(key, JSON.stringify(value));
+    } catch {}
+  }
+
   let supabaseClient = null;
-  let activeChannel = null;
-  let activeRoomId = null;
-  let currentUserName = loadUserName();
-  let isHost = false;
-  let isSyncActionInProgress = false;
-  let isInitialSyncCompleted = false;
-  let heartbeatTimer = null;
+  let isSyncActionInProgress = false; // the player is moving because of someone else
   let boundVideoEl = null;
 
-  // Persist party state across page navigations (YouTube SPA full-reloads)
-  function savePartyState() {
-    try {
-      if (activeRoomId) {
-        sessionStorage.setItem("justus_active_room", activeRoomId);
-        sessionStorage.setItem("justus_is_host", isHost ? "1" : "0");
-      } else {
-        sessionStorage.removeItem("justus_active_room");
-        sessionStorage.removeItem("justus_is_host");
-      }
-    } catch (e) {}
-  }
-  function restorePartyState() {
-    try {
-      const savedRoom = sessionStorage.getItem("justus_active_room");
-      const savedHost = sessionStorage.getItem("justus_is_host");
-      if (savedRoom) {
-        activeRoomId = savedRoom;
-        isHost = savedHost === "1";
-        return true;
-      }
-    } catch (e) {}
-    return false;
-  }
-
-  // Storage of events & chat
-  const eventLogs = [];
-
-  // Load the Supabase SDK and create one shared client. The callback always runs,
-  // so the drawer still updates when sync is unavailable.
+  // Load the Supabase SDK and create one shared client. Rejects when sync is unavailable.
   let supabaseLoading = null;
-  function loadSupabase(callback) {
+  function loadSupabase() {
     supabaseLoading = supabaseLoading || (async () => {
       await ensureConfigLoaded();
       if (!window.supabase?.createClient) {
-        await loadScript("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js");
+        await loadScript("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.121.0/dist/umd/supabase.min.js");
       }
       if (!SUPABASE_URL || !SUPABASE_ANON_KEY) throw new Error("Supabase is not configured");
       supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
         auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
       });
     })();
-    supabaseLoading.then(callback, (err) => {
-      supabaseLoading = null; // allow another try
-      console.warn("[JustUS] Sync service unavailable:", err);
-      callback();
-      addEventLog("⚠️ Could not reach the sync service. Check your connection, then rejoin.", "System");
-    });
+    supabaseLoading.catch(() => { supabaseLoading = null; }); // allow another try
+    return supabaseLoading;
   }
 
   // ── Touch / mobile helpers (iPad WKWebView + YouTube gesture competition) ──
@@ -156,15 +122,8 @@
     /iPad|iPhone|iPod/.test(navigator.userAgent) ||
     (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   const IS_TOUCH_DEVICE = IS_IOS || IS_ANDROID || navigator.maxTouchPoints > 0;
-  const DRAG_THRESHOLD_PX = IS_TOUCH_DEVICE ? 14 : 6;
 
-  function getEventPoint(e) {
-    if (e.touches && e.touches.length) return e.touches[0];
-    if (e.changedTouches && e.changedTouches.length) return e.changedTouches[0];
-    return e;
-  }
-
-  /** One handler per tap — touchstart on iOS avoids double-fire with synthetic click. */
+  /** One handler per tap: touchstart for fingers, click for a mouse (some laptops have both). */
   function bindOverlayTap(el, handler) {
     if (!el || !handler) return;
     let lastTap = 0;
@@ -181,18 +140,228 @@
       lastTap = now;
       handler(e);
     };
-    if (IS_TOUCH_DEVICE) {
-      el.addEventListener("touchstart", run, { passive: false, capture: true });
-    } else {
-      el.addEventListener("click", run);
-    }
+    if (IS_TOUCH_DEVICE) el.addEventListener("touchstart", run, { passive: false, capture: true });
+    el.addEventListener("click", run);
   }
+
+  // ─────────────────────────────────────────────────────────────────
+  // PARTY RULES
+  // Plain functions without page or network access: the room ID, which movie a page shows,
+  // who picks the movie, and who sets the time. Tested in apps/web/tests, and also loaded on
+  // its own by the extension's popup.
+  //
+  // A member is { id, name, kind, since, url, ready }:
+  //   since  when that device entered the party (ms)
+  //   url    the page it is on
+  //   ready  whether a movie is open in its player
+  // ─────────────────────────────────────────────────────────────────
+
+  // The ID is all it takes to join the camera call, so it is long and random.
+  // Mirrored in apps/web/src/lib/party.ts.
+  const PARTY_ID_LENGTH = 20;
+  const PARTY_ID_CHARS = "abcdefghjkmnpqrstuvwxyz23456789";
+
+  function makePartyId() {
+    const bytes = crypto.getRandomValues(new Uint8Array(PARTY_ID_LENGTH));
+    return Array.from(bytes, (b) => PARTY_ID_CHARS[b % PARTY_ID_CHARS.length]).join("");
+  }
+
+  /** The party ID in a pasted link, an address, or the bare ID. Null if there is none. */
+  function readPartyId(text) {
+    const match = String(text || "").trim().match(/(?:^|\/join\/|[#&]justus=)([a-z0-9]{20})(?![a-z0-9])/i);
+    return match ? match[1].toLowerCase() : null;
+  }
+
+  /** Which movie a page address is for, such as "netflix:8001", or null for home and browse pages. */
+  function videoKey(rawUrl) {
+    let url;
+    try { url = new URL(rawUrl); } catch { return null; }
+    const host = url.hostname;
+    const path = url.pathname;
+    if (/(^|\.)netflix\./.test(host)) {
+      const id = path.match(/\/watch\/(\d+)/);
+      return id && `netflix:${id[1]}`;
+    }
+    if (/(^|\.)(primevideo|amazon)\./.test(host)) {
+      const id = path.match(/\/detail\/([^/]+)/);
+      return id && `prime:${id[1]}`;
+    }
+    if (/(^|\.)youtube\./.test(host)) {
+      const id = path === "/watch" ? url.searchParams.get("v") : path.match(/^\/(?:live|shorts)\/([^/]+)/)?.[1];
+      return id ? `youtube:${id}` : null;
+    }
+    if (host === "youtu.be") return path.length > 1 ? `youtube:${path.split("/")[1]}` : null;
+    return null;
+  }
+
+  // Tracking parameters differ between viewers, so whole addresses are only compared
+  // where there is no movie ID.
+  function isSameVideo(url1, url2) {
+    const key1 = videoKey(url1);
+    const key2 = videoKey(url2);
+    if (key1 || key2) return key1 === key2;
+    const page = (url) => String(url || "").split(/[?#]/)[0];
+    return page(url1) === page(url2);
+  }
+
+  function byArrival(a, b) {
+    return a.since - b.since || (a.id < b.id ? -1 : 1);
+  }
+
+  /** The first to arrive picks the movie, among those who have a movie page open. */
+  function pickMovieChooser(members) {
+    return members.filter((m) => videoKey(m.url)).sort(byArrival)[0] || null;
+  }
+
+  /** Sets the time for everyone: the first to arrive who has the party's movie in the player. */
+  function pickLeader(members) {
+    const ready = members.filter((m) => m.ready).sort(byArrival);
+    const chooser = pickMovieChooser(members);
+    return (chooser && ready.find((m) => isSameVideo(m.url, chooser.url))) || ready[0] || null;
+  }
+
+  /**
+   * The movie this device should open, or null. Nobody follows someone who came later, so
+   * the first to arrive can browse for the next movie while the others are still on the last.
+   */
+  function movieToFollow(members, myId, myUrl) {
+    const me = members.find((m) => m.id === myId);
+    const chooser = pickMovieChooser(members);
+    if (!me || !chooser || byArrival(chooser, me) >= 0) return null;
+    return isSameVideo(chooser.url, myUrl) ? null : chooser.url;
+  }
+
+  /** Device clocks differ, so a newcomer always counts as later than everyone already there. */
+  function arrivalTime(members, now) {
+    return Math.max(now, ...members.map((m) => m.since + 1));
+  }
+
+  /** Map of id to a name that tells people apart: "Alex", or "Alex (iPad)" when two share a name. */
+  function labelMembers(members) {
+    const nameOf = (m) => m.name || m.kind || "Someone";
+    const countBy = (key) => members.reduce((map, m) => map.set(key(m), (map.get(key(m)) || 0) + 1), new Map());
+    const withKind = (m) => `${nameOf(m)} (${m.kind || "device"})`;
+    const names = countBy(nameOf);
+    const kinds = countBy(withKind);
+    const seen = new Map();
+    const labels = new Map();
+    for (const m of [...members].sort(byArrival)) {
+      if (names.get(nameOf(m)) === 1) {
+        labels.set(m.id, nameOf(m));
+        continue;
+      }
+      const key = withKind(m);
+      const nth = (seen.get(key) || 0) + 1;
+      seen.set(key, nth);
+      labels.set(m.id, kinds.get(key) === 1 ? key : `${nameOf(m)} (${m.kind || "device"} ${nth})`);
+    }
+    return labels;
+  }
+
+  /** Columns, rows and pixel size of the video area for this many people. */
+  function tileLayout(count) {
+    if (count <= 1) return { columns: 1, rows: 1, width: 264, height: 198 };
+    if (count === 2) return { columns: 2, rows: 1, width: 330, height: 165 };
+    const columns = count <= 4 ? 2 : 3;
+    const rows = Math.ceil(count / columns);
+    return { columns, rows, width: 330, height: rows * (columns === 2 ? 124 : 96) };
+  }
+  // Timing rules for playback sync. Tested in apps/web/tests.
+const SYNC = {
+  HEARTBEAT_INTERVAL_MS: 2000,
+  USER_ACTION_GRACE_MS: 3500,
+  SYNC_ACTION_COOLDOWN_MS: 400,
+  RATE_DEADBAND_S: 0.15,
+  RATE_FAST: 1.04,
+  RATE_SLOW: 0.96,
+  HARD_SEEK_WHILE_PLAYING_S: 1.2,
+  HARD_SEEK_WHILE_PAUSED_S: 0.2,
+  HEARTBEAT_MAX_LATENCY_S: 0.4,
+  PLAY_MAX_LATENCY_S: 1.5,
+  EVENT_SEEK_THRESHOLD_S: 0.35,
+  MIN_MEANINGFUL_TIME_S: 0.5,
+};
+
+function clampLatencySeconds(sentAt, now, maxSeconds) {
+  return Math.max(0, Math.min(maxSeconds, (now - sentAt) / 1000));
+}
+
+function expectedRemoteTime(payloadTime, isPlaying, latencySeconds) {
+  return isPlaying ? payloadTime + latencySeconds : payloadTime;
+}
+
+function playTargetTime(payloadTime, sentAt, now) {
+  const latency = Math.max(0, (now - sentAt) / 1000);
+  return payloadTime + (latency > 0 && latency < SYNC.PLAY_MAX_LATENCY_S ? latency : 0);
+}
+
+function shouldSeek(currentTime, targetTime, threshold = SYNC.EVENT_SEEK_THRESHOLD_S) {
+  return targetTime > 1.0 && Math.abs(currentTime - targetTime) > threshold;
+}
+
+  function computeHeartbeatCorrection(input) {
+    const latency = clampLatencySeconds(input.sentAt, input.now, SYNC.HEARTBEAT_MAX_LATENCY_S);
+    const expected = expectedRemoteTime(input.payloadTime, input.isPlaying, latency);
+    const delta = expected - input.currentTime;
+    const drift = Math.abs(delta);
+    const correction = {};
+
+    if (input.isPlaying) {
+      correction.ensurePlaying = true;
+      if (drift > SYNC.HARD_SEEK_WHILE_PLAYING_S && expected > SYNC.MIN_MEANINGFUL_TIME_S) {
+        correction.seekTo = expected;
+        correction.playbackRate = 1.0;
+      } else if (delta > SYNC.RATE_DEADBAND_S) {
+        correction.playbackRate = SYNC.RATE_FAST;
+      } else if (delta < -SYNC.RATE_DEADBAND_S) {
+        correction.playbackRate = SYNC.RATE_SLOW;
+      } else {
+        correction.playbackRate = 1.0;
+      }
+    } else {
+      correction.playbackRate = 1.0;
+      correction.ensurePaused = true;
+      if (drift > SYNC.HARD_SEEK_WHILE_PAUSED_S && expected > SYNC.MIN_MEANINGFUL_TIME_S) {
+        correction.seekTo = expected;
+      }
+    }
+    return correction;
+  }
+
+  function computeHeartbeatPositionCorrection(input, localIsPlaying) {
+    if (localIsPlaying !== input.isPlaying) return {};
+    const full = computeHeartbeatCorrection(input);
+    const correction = {};
+    if (full.seekTo !== undefined) correction.seekTo = full.seekTo;
+    if (full.playbackRate !== undefined) correction.playbackRate = full.playbackRate;
+    return correction;
+  }
+
+  // ── ads that are part of a player's clock ─────────────────────────────────
+  // `ads` is a list of { at, length } in order, with `at` in movie time. All in seconds.
+
+  /** Movie time at a position of the clock. It stands still during an ad. */
+  function movieTimeAt(clock, ads) {
+    let adsSoFar = 0;
+    for (const ad of ads) {
+      if (clock <= ad.at + adsSoFar) break;
+      if (clock < ad.at + adsSoFar + ad.length) return ad.at;
+      adsSoFar += ad.length;
+    }
+    return clock - adsSoFar;
+  }
+
+  /** Where the clock is at a moment of the movie. */
+  function clockAt(movieTime, ads) {
+    return ads.reduce((clock, ad) => (ad.at < movieTime ? clock + ad.length : clock), movieTime);
+  }
+  const IS_YOUTUBE_SITE = /(^|\.)youtube\./.test(window.location.hostname);
 
   // Detect Video Player (YouTube, Netflix API, Prime, or HTML5 video)
   function findVideoElement() {
     const main = document.querySelector(".html5-main-video, .watch-video video, .sizing-wrapper video, #dv-web-player video, .webPlayerUIContainer video, .rendererContainer video");
     // Never treat our own call window, or the trailer on Prime's title pages, as the movie.
-    return main || Array.from(document.querySelectorAll("video")).find((v) => !v.closest("#justus-pip, .draper-player-container")) || null;
+    return main || Array.from(document.querySelectorAll("video")).find((v) => !v.closest("#justus-party-overlay-root, .draper-player-container")) || null;
   }
 
   function getYouTubePlayer() {
@@ -230,8 +399,6 @@
     } catch (e) {}
     return null;
   }
-
-  // ─────────────────────────────────────────────────────────────────
   // ─────────────────────────────────────────────────────────────────
   // AMAZON PRIME VIDEO PLAYER
   // Prime pauses and resumes itself around every seek, and drops a play() that comes right
@@ -328,13 +495,13 @@
     };
     ["play", "pause", "seeking", "seeked"].forEach((type) => v.addEventListener(type, onEvent));
 
-    // A guest who opens the movie late joins at the party's position, rather than
+    // Someone who opens the movie late joins at the party's position, rather than
     // pulling everyone to wherever Prime resumes for them.
     v.addEventListener("loadstart", () => {
-      if (!isStale() && activeChannel && !isHost) isInitialSyncCompleted = false;
+      if (!isStale() && isInParty() && !isMyAd) isSynced = isPresenceKnown && !isSomeoneElseWatching();
     });
     v.addEventListener("playing", () => {
-      if (!isStale() && !isHost && !isInitialSyncCompleted) requestPartyState();
+      if (!isStale() && isInParty() && !isSynced) requestPartyState();
     });
   }
   // SCREEN WAKE LOCK CONTROLLER (Keep Screen Awake while Playing)
@@ -379,33 +546,13 @@
     } catch (e) {}
   }
 
-  // Resilient visibility and network reconnect handlers
-  if (typeof document !== "undefined") {
-    document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "visible") {
-        if (isWakeLockRequested || isVideoPlaying()) {
-          setWakeLock(true);
-        }
-        // Re-verify and restore channel connectivity on tab resume
-        if (activeRoomId && supabaseClient) {
-          if (!activeChannel || activeChannel.state === "errored" || activeChannel.state === "closed") {
-            console.log("[JustUS] Tab resumed, reconnecting Realtime channel...");
-            connectRealtimeChannel(activeRoomId, isHost);
-          }
-        }
-      }
-    });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && (isWakeLockRequested || isVideoPlaying())) setWakeLock(true);
+  });
 
-    window.addEventListener("online", () => {
-      console.log("[JustUS] Network back online, restoring party state...");
-      if (activeRoomId && supabaseClient) {
-        connectRealtimeChannel(activeRoomId, isHost);
-      }
-    });
-  }
-
-  // Move the player to a position (null to stay where it is) and leave it playing or paused.
-  function syncPlayerTo(time, playing) {
+  // Move the player to a time in the movie (null to stay where it is) and leave it playing or paused.
+  function syncPlayerTo(movieTime, playing) {
+    const time = movieTime === null ? null : toPlayerClock(movieTime);
     if (IS_PRIME_SITE) {
       setWakeLock(playing);
       return primeGoTo(time, playing);
@@ -580,6 +727,7 @@
     if (v && volume > 0 && v.muted) v.muted = false;
   }
 
+  /** The player's own clock, which may include ads: see getMovieTime() in ads.js. */
   function getCurrentVideoTime() {
     const netflixPlayer = getNetflixPlayer();
     if (netflixPlayer && typeof netflixPlayer.getCurrentTime === "function") {
@@ -619,485 +767,697 @@
     const formattedSecs = secs < 10 ? `0${secs}` : `${secs}`;
     return `${formattedMins}:${formattedSecs}`;
   }
+  // ─────────────────────────────────────────────────────────────────
+  // ADS IN THIS PLAYER: is one showing, and what time is it in the movie itself
+  //
+  // On Prime the ads are part of the video: after a 60-second ad its clock is a minute ahead of
+  // a device that had none. So everything sent to the party is movie time, without the ads.
+  // YouTube's player already answers in movie time. Netflix doesn't say, so there the jump in
+  // its clock during an ad is measured.
+  // ─────────────────────────────────────────────────────────────────
+  const PRIME_MOVIE_PARTS = ["Feature", "UnresolvedMain"]; // the rest is ads, promos and recaps
+  const NETFLIX_AD_SELECTOR = "[data-uia='ads-info-container'], [data-uia='ads-info-time']";
+  const PRIME_AD_SELECTOR = "[class*='atvwebplayersdk-ad-timer']";
+  const YOUTUBE_AD_SELECTOR = ".html5-video-player.ad-showing, .html5-video-player.ad-interrupting";
 
-  // ─────────────────────────────────────────────────────────────────
-  // SHADOW DOM OVERLAY UI CREATION
-  // ─────────────────────────────────────────────────────────────────
-  const hostDiv = document.createElement("div");
-  hostDiv.id = "justus-party-overlay-root";
-  if (typeof IS_IOS !== "undefined" && IS_IOS) {
-    hostDiv.classList.add("ju-is-ios");
+  let primeStores = null;      // Prime's own player state, read from its page
+  let primeStoresAt = 0;
+  let clockOffset = 0;         // Prime's clock compared to its timeline; normally 0
+  let areAdsInClock = true;
+  let lastClockSample = null;
+  let measuredAds = [];        // for players that don't list their ads
+  let measuredFor = "";
+  let clockBeforeAd = null;
+  let lastJumpAt = 0;
+
+  // Prime's page is built with React, which keeps the player's state reachable from its elements.
+  function getPrimeStores() {
+    // Prime makes a new player for every movie, so look again now and then
+    if (Date.now() - primeStoresAt < (primeStores ? 2000 : 300)) return primeStores;
+    primeStoresAt = Date.now();
+    primeStores = null;
+    let looked = 0;
+    for (const el of document.querySelectorAll("#dv-web-player *, .webPlayerUIContainer *")) {
+      const key = Object.keys(el).find((k) => /^__react(Fiber|InternalInstance)\$/.test(k));
+      if (!key) continue;
+      for (let node = el[key]; node; node = node.return) {
+        const stores = node.stateNode?.context?.stores;
+        if (stores?.timeline && stores.adPlayback) return (primeStores = stores);
+      }
+      if (++looked >= 40) break;
+    }
+    return null;
   }
-  hostDiv.style.cssText =
-    "position: fixed !important; top: 0 !important; left: 0 !important; width: 100vw !important; height: 100vh !important; z-index: 2147483647 !important; pointer-events: none !important; margin: 0 !important; padding: 0 !important; border: none !important;";
 
-  const shadow = hostDiv.attachShadow({ mode: "open" });
+  /** Prime's timeline as { ads: [{ at, length }], part, time, adsBefore } in seconds, or null. */
+  function readPrimeTimeline() {
+    try {
+      const timeline = getPrimeStores()?.timeline;
+      const playhead = timeline?.playhead;
+      if (!playhead?.item) return null;
+      const titleOf = (item) => item.period?.chapter?.title?.id;
+      const isMovie = (item) => PRIME_MOVIE_PARTS.includes(item.contentInfo?.contentType);
+      const ads = [];
+      let movie = 0;
+      let extra = 0;
+      let now = null;
+      for (const item of timeline.items) {
+        if (titleOf(item) !== titleOf(playhead.item)) continue;
+        if (item === playhead.item || (item.id && item.id === playhead.item.id)) {
+          const into = playhead.offsetMs / 1000;
+          now = { part: item, isAd: !isMovie(item), time: movie + (isMovie(item) ? into : 0), adsBefore: extra + (isMovie(item) ? 0 : into) };
+        }
+        const length = Number.isFinite(item.durationMs) ? item.durationMs / 1000 : 0;
+        if (isMovie(item)) { movie += length; continue; }
+        if (length) ads.push({ at: movie, length });
+        extra += length;
+      }
+      return now && Number.isFinite(now.time) ? { ads, ...now } : null;
+    } catch {
+      return null; // Prime changed its page: go by what is on screen
+    }
+  }
 
-  const style = document.createElement("style");
-  style.textContent = `
-    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-    
-    .badges-container {
-      position: fixed !important;
-      top: max(14px, env(safe-area-inset-top, 14px)) !important;
-      right: max(16px, env(safe-area-inset-right, 16px)) !important;
-      display: flex !important;
-      align-items: center !important;
-      gap: 8px !important;
-      z-index: 2147483647 !important;
-      pointer-events: none !important;
-      transform: translate3d(0, 0, 0) !important;
-      will-change: transform !important;
+  function isAdShowing() {
+    if (IS_YOUTUBE_SITE) return Boolean(document.querySelector(YOUTUBE_AD_SELECTOR));
+    if (IS_PRIME_SITE) {
+      const timeline = readPrimeTimeline();
+      if (timeline) return timeline.isAd;
     }
-    
-    .floating-pill {
-      height: 38px !important;
-      padding: 0 14px !important;
-      border-radius: 19px !important;
-      background: #111320 !important;
-      border: 1px solid rgba(255, 255, 255, 0.22) !important;
-      color: #ffffff !important;
-      font-size: 12px !important;
-      font-weight: 700 !important;
-      display: flex !important;
-      align-items: center !important;
-      gap: 7px !important;
-      cursor: pointer !important;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6) !important;
-      pointer-events: auto !important;
-      user-select: none !important;
-      -webkit-user-select: none !important;
-      -webkit-touch-callout: none !important;
-      touch-action: manipulation !important;
-      -ms-touch-action: manipulation !important;
-      transition: transform 0.15s ease, background 0.2s ease !important;
-      transform: translate3d(0, 0, 0) !important;
-      opacity: 1 !important;
-      visibility: visible !important;
-    }
-    .floating-pill:active { transform: translate3d(0, 0, 0) scale(0.96) !important; }
-    .floating-pill.hidden { display: none !important; }
-    .floating-pill.video-pill {
-      background: #1e1b4b !important;
-      border-color: rgba(99, 102, 241, 0.45) !important;
-    }
-    .floating-pill.video-pill.active {
-      background: #064e3b !important;
-      border-color: rgba(16, 185, 129, 0.5) !important;
-    }
-    .status-dot {
-      width: 7px;
-      height: 7px;
-      border-radius: 50%;
-      background: #10B981;
-      box-shadow: 0 0 8px #10B981;
-    }
-    .status-dot.idle { background: #6366F1; box-shadow: 0 0 8px #6366F1; }
-    .status-dot.active { background: #10B981; box-shadow: 0 0 8px #10B981; animation: pulseRing 1.8s infinite; }
-    .status-dot.off { background: #94A3B8; box-shadow: none; }
+    const isVisible = (el) => (el.checkVisibility ? el.checkVisibility() : el.getClientRects().length > 0);
+    return [...document.querySelectorAll(IS_PRIME_SITE ? PRIME_AD_SELECTOR : NETFLIX_AD_SELECTOR)].some(isVisible);
+  }
 
-    @keyframes pulseRing {
-      0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7); }
-      70% { transform: scale(1); box-shadow: 0 0 0 6px rgba(16, 185, 129, 0); }
-      100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
-    }
+  function adsInClock() {
+    if (!areAdsInClock) return [];
+    return (IS_PRIME_SITE && readPrimeTimeline()?.ads) || (measuredFor === movieUrl() ? measuredAds : []);
+  }
 
-    /* PIP video window is built in document.body by livekit.js with inline styles.
-       No Shadow DOM video elements. */
+  function getMovieTime() {
+    return Math.max(0, movieTimeAt(getCurrentVideoTime() - clockOffset, adsInClock()));
+  }
 
-    .drawer-overlay {
-      position: fixed !important;
-      top: 0 !important;
-      right: 0 !important;
-      bottom: 0 !important;
-      width: min(340px, 92vw) !important;
-      max-width: 100vw !important;
-      background: #0e101a !important;
-      border-left: 1px solid rgba(255, 255, 255, 0.15) !important;
-      box-shadow: -10px 0 40px rgba(0, 0, 0, 0.75) !important;
-      display: flex !important;
-      flex-direction: column !important;
-      color: #F1F5F9 !important;
-      z-index: 2147483647 !important;
-      pointer-events: auto !important;
-      transform: translate3d(100%, 0, 0) !important;
-      will-change: transform !important;
-      transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1) !important;
-    }
-    .drawer-overlay.open {
-      transform: translate3d(0, 0, 0) !important;
-    }
+  function toPlayerClock(movieTime) {
+    return clockAt(movieTime, adsInClock()) + clockOffset;
+  }
 
-    .drawer-header {
-      padding: 14px 16px;
-      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-    }
-    .brand-title {
-      font-size: 14px;
-      font-weight: 800;
-      background: linear-gradient(135deg, #fff, #94A3B8);
-      -webkit-background-clip: text;
-      -webkit-text-fill-color: transparent;
-      display: flex;
-      align-items: center;
-      gap: 6px;
-    }
-    .close-btn {
-      background: rgba(255, 255, 255, 0.08);
-      border: 1px solid rgba(255, 255, 255, 0.1);
-      color: #94A3B8;
-      width: 28px;
-      height: 28px;
-      border-radius: 14px;
-      font-size: 13px;
-      font-weight: bold;
-      cursor: pointer;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-    }
+  /** Runs a few times a second while the movie plays, to see how the clock treats ads. */
+  function followClock(v) {
+    if (v.seeking) lastJumpAt = Date.now();
+    const hasJumped = Date.now() - lastJumpAt < 1500;
+    if (hasJumped) clockBeforeAd = null;
+    if (hasJumped || v.paused) { lastClockSample = null; return; }
+    clockBeforeAd = getCurrentVideoTime();
+    const timeline = IS_PRIME_SITE ? readPrimeTimeline() : null;
+    if (!timeline || timeline.isAd) { lastClockSample = null; return; }
 
-    .tabs-bar {
-      display: flex;
-      padding: 8px 12px;
-      gap: 6px;
-      background: rgba(0, 0, 0, 0.3);
-      border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-    }
-    .tab-btn {
-      flex: 1;
-      padding: 8px;
-      border-radius: 10px;
-      background: transparent;
-      border: none;
-      color: #94A3B8;
-      font-size: 11px;
-      font-weight: 700;
-      cursor: pointer;
-      transition: all 0.15s ease;
-    }
-    .tab-btn.active {
-      background: rgba(99, 102, 241, 0.25);
-      color: #fff;
-      border: 1px solid rgba(99, 102, 241, 0.4);
-    }
+    // Prime updates its timeline about four times a second, so it runs slightly behind
+    const difference = clockBeforeAd - timeline.time;
+    const hasAds = timeline.adsBefore <= 1 || Math.abs(difference - timeline.adsBefore) <= Math.abs(difference);
+    const rest = difference - (hasAds ? timeline.adsBefore : 0);
+    const offset = Math.abs(rest) < 1 ? 0 : rest;
+    const last = lastClockSample;
+    lastClockSample = { part: timeline.part, time: timeline.time, offset, hasAds };
+    // Only believe it when the timeline moves along and says the same twice
+    if (!last || last.part !== timeline.part || last.time === timeline.time) return;
+    if (last.hasAds !== hasAds || Math.abs(last.offset - offset) > 0.6) return;
+    if (timeline.adsBefore > 1) areAdsInClock = hasAds;
+    if (Math.abs(clockOffset - offset) > 0.6) clockOffset = offset;
+  }
 
-    .drawer-body {
-      flex: 1;
-      overflow-y: auto;
-      padding: 14px;
-      display: flex;
-      flex-direction: column;
-      gap: 12px;
-    }
+  /** After an ad on a player that doesn't list them: did its clock run on during the ad? */
+  function measureAd(clockAfter, shownForMs) {
+    if (IS_YOUTUBE_SITE || clockBeforeAd === null || (IS_PRIME_SITE && readPrimeTimeline())) return;
+    const length = clockAfter - clockBeforeAd;
+    if (length < 3 || length > shownForMs / 1000 + 5) return; // it stood still, or someone jumped
+    if (measuredFor !== movieUrl()) { measuredFor = movieUrl(); measuredAds = []; }
+    const at = movieTimeAt(clockBeforeAd, measuredAds);
+    measuredAds = [...measuredAds, { at, length }].sort((a, b) => a.at - b.at);
+  }
+  // ─── Chat: sent to whoever is in the party, kept only in this tab ───────────
+  const MAX_CHAT_MESSAGES = 200;
+  const MAX_CHAT_LENGTH = 500;
 
-    .input-field {
-      width: 100%;
-      background: rgba(0, 0, 0, 0.4);
-      border: 1px solid rgba(255, 255, 255, 0.15);
-      border-radius: 12px;
-      padding: 10px 12px;
-      color: #fff;
-      font-size: 12px;
-      outline: none;
-    }
-    .input-field:focus {
-      border-color: #6366F1;
-    }
+  let chatMessages = readSession("justus_chat") || []; // { name, text, isMine }
+  let unreadCount = 0;
 
-    .action-btn {
-      width: 100%;
-      padding: 12px;
-      border-radius: 12px;
-      background: linear-gradient(135deg, #E50914, #991B1B);
-      color: #fff;
-      font-size: 12px;
-      font-weight: 700;
-      border: none;
-      cursor: pointer;
-      box-shadow: 0 4px 14px rgba(229, 9, 20, 0.35);
-      transition: transform 0.1s ease, filter 0.2s ease;
-    }
-    .action-btn.indigo {
-      background: linear-gradient(135deg, #6366F1, #4F46E5);
-      box-shadow: 0 4px 14px rgba(99, 102, 241, 0.35);
-    }
-    .action-btn.emerald {
-      background: linear-gradient(135deg, #10B981, #059669);
-      box-shadow: 0 4px 14px rgba(16, 185, 129, 0.35);
-    }
-    .action-btn:active { transform: scale(0.98); }
+  function addChatMessage(message) {
+    chatMessages = [...chatMessages, message].slice(-MAX_CHAT_MESSAGES);
+    saveSession("justus_chat", chatMessages);
+    renderChat();
+  }
 
-    .action-header-btn {
-      background: rgba(239, 68, 68, 0.15);
-      border: 1px solid rgba(239, 68, 68, 0.35);
-      color: #F87171;
-      padding: 5px 10px;
-      border-radius: 12px;
-      font-size: 11px;
-      font-weight: 700;
-      cursor: pointer;
-      display: flex;
-      align-items: center;
-      gap: 4px;
-      transition: background 0.15s ease, transform 0.1s ease;
+  function sendChat(text) {
+    const message = text.trim().slice(0, MAX_CHAT_LENGTH);
+    if (!message) return false;
+    if (!isConnected || !isInParty()) {
+      showNotice("Not connected. Try again in a moment.");
+      return false;
     }
-    .action-header-btn:active {
-      transform: scale(0.95);
-    }
+    sendToParty("CHAT", { text: message });
+    addChatMessage({ name: "You", text: message, isMine: true });
+    return true;
+  }
 
-    .party-active-card {
-      background: rgba(255, 255, 255, 0.04);
-      border: 1px solid rgba(255, 255, 255, 0.1);
-      border-radius: 14px;
-      padding: 12px;
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-    }
-    .room-badge {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      background: rgba(0, 0, 0, 0.4);
-      padding: 8px 10px;
-      border-radius: 10px;
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      font-size: 11px;
-    }
-    .copy-btn {
-      background: rgba(99, 102, 241, 0.3);
-      border: 1px solid rgba(99, 102, 241, 0.5);
-      color: #C7D2FE;
-      padding: 4px 8px;
-      border-radius: 6px;
-      font-size: 10px;
-      font-weight: 700;
-      cursor: pointer;
-    }
+  function receiveChat(payload) {
+    const text = String(payload.text || "").slice(0, MAX_CHAT_LENGTH);
+    if (!text) return;
+    const name = labelOf(payload.from);
+    addChatMessage({ name, text, isMine: false });
+    if (isChatVisible()) return;
+    unreadCount++;
+    showNotice(`${name}: ${text}`);
+    renderPanel();
+  }
 
-    .event-feed {
-      flex: 1;
-      min-height: 200px;
-      max-height: 380px;
-      overflow-y: auto;
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-      padding-right: 4px;
-    }
-    .feed-item {
-      padding: 8px 10px;
-      border-radius: 10px;
-      background: rgba(255, 255, 255, 0.03);
-      border: 1px solid rgba(255, 255, 255, 0.05);
-      font-size: 11px;
-      display: flex;
-      flex-direction: column;
-      gap: 2px;
-    }
-    .feed-item.chat {
-      background: rgba(99, 102, 241, 0.15);
-      border-color: rgba(99, 102, 241, 0.25);
-    }
-    .feed-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      color: #94A3B8;
-      font-size: 10px;
-    }
-    .feed-sender { font-weight: 700; color: #A5B4FC; }
+  function clearChat() {
+    chatMessages = [];
+    unreadCount = 0;
+    saveSession("justus_chat", null);
+    renderChat();
+  }
+  // ─── Look of the floating button, the messages and the window's controls ────
+  const ICON = (paths, size = 20) =>
+    `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+  const ICONS = {
+    mic: ICON('<path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/>'),
+    micOff: ICON('<path d="m2 2 20 20"/><path d="M9 9v3a3 3 0 0 0 5.12 2.12M15 9.34V5a3 3 0 0 0-5.94-.6"/><path d="M17 16.95A7 7 0 0 1 5 12v-2m14 0v2a7 7 0 0 1-.11 1.23"/><path d="M12 19v3"/>'),
+    cam: ICON('<path d="m22 8-6 4 6 4V8Z"/><rect width="14" height="12" x="2" y="6" rx="2"/>'),
+    camOff: ICON('<path d="m2 2 20 20"/><path d="M10.7 6H14a2 2 0 0 1 2 2v2.5l1 1L22 8v8"/><path d="M16 16a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h2"/>'),
+    flip: ICON('<path d="M3 12a9 9 0 0 1 15.5-6.2L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15.5 6.2L3 16"/><path d="M3 21v-5h5"/>'),
+    chat: ICON('<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2Z"/>'),
+    end: ICON('<path d="M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7 2 2 0 0 1 1.72 2v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.42 19.42 0 0 1-6-6 19.8 19.8 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 1.72 1.84 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91"/><path d="m22 2-20 20"/>'),
+    home: ICON('<path d="m3 10 9-7 9 7v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M9 22v-9h6v9"/>', 18),
+    back: ICON('<path d="m15 18-6-6 6-6"/>', 18),
+  };
 
-    .reactions-bar {
-      display: flex;
-      justify-content: space-between;
-      gap: 4px;
-      padding: 6px 0;
-    }
-    .reaction-btn {
-      flex: 1;
-      background: rgba(255, 255, 255, 0.06);
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      border-radius: 8px;
-      padding: 6px 0;
-      font-size: 15px;
-      cursor: pointer;
-      text-align: center;
-      transition: transform 0.1s ease;
-    }
-    .reaction-btn:active { transform: scale(1.2); }
-
-    .chat-input-bar {
-      display: flex;
-      gap: 6px;
-      padding-top: 6px;
-      border-top: 1px solid rgba(255, 255, 255, 0.08);
-    }
+  const FONT = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+  const BASE_CSS = `
+    * { box-sizing: border-box; font-family: ${FONT}; }
+    [hidden] { display: none !important; }
+    button { margin: 0; border: 0; padding: 0; color: inherit; background: none; font-size: 13px; font-weight: 600; cursor: pointer; touch-action: manipulation; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+    button:focus-visible, input:focus-visible { outline: 2px solid #A5B4FC; outline-offset: 2px; }
+    .badge { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: #DC2626; color: #fff; font-size: 11px; line-height: 18px; text-align: center; font-weight: 700; }
   `;
 
-  shadow.appendChild(style);
+  const FLOATING_CSS = `${BASE_CSS}
+    :host { display: block; color: #F1F5F9; }
+    .pill { position: absolute; right: max(16px, env(safe-area-inset-right)); bottom: calc(96px + env(safe-area-inset-bottom)); display: flex; align-items: stretch; height: 44px; border-radius: 22px; background: #12141F; border: 1px solid rgba(255,255,255,0.22); box-shadow: 0 8px 24px rgba(0,0,0,0.55); overflow: hidden; pointer-events: auto; transition: opacity 0.4s; }
+    .pill.quiet { opacity: 0.3; }
+    .pill button { display: flex; align-items: center; gap: 8px; padding: 0 16px; max-width: 260px; }
+    .pill span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .pill #pill-home { padding: 0 12px 0 14px; border-right: 1px solid rgba(255,255,255,0.16); }
+    .pill.live { background: #4338CA; }
+    .notice { position: absolute; top: calc(24px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); max-width: min(420px, 86vw); padding: 10px 16px; border-radius: 12px; background: rgba(18,20,31,0.94); border: 1px solid rgba(255,255,255,0.16); font-size: 14px; line-height: 1.4; text-align: center; overflow-wrap: anywhere; opacity: 0; transition: opacity 0.25s; }
+    .notice.on { opacity: 1; }
+    @media (prefers-reduced-motion: reduce) { .pill, .notice { transition: none; } }
+  `;
 
-  // Floating Badges Container
-  const badgesContainer = document.createElement("div");
-  badgesContainer.className = "badges-container";
-  setHtml(badgesContainer, `
-    <div class="floating-pill video-pill hidden" id="ju-video-pill">
-      <span class="status-dot idle" id="ju-video-dot"></span>
-      <span id="ju-video-pill-text">📹 Video Call</span>
+  const CONTROLS_CSS = `${BASE_CSS}
+    :host { display: block; color: #F1F5F9; }
+    #main, #chat-page { padding: 10px 12px 12px; }
+    .bar { display: flex; justify-content: center; gap: 8px; margin-bottom: 6px; }
+    .round { position: relative; flex: none; width: 40px; height: 40px; border-radius: 20px; display: flex; align-items: center; justify-content: center; background: rgba(255,255,255,0.14); }
+    .round.off { background: rgba(255,255,255,0.05); color: #94A3B8; }
+    .round.red { background: #B91C1C; }
+    .round .badge { position: absolute; top: -4px; right: -4px; }
+    .wide { display: block; width: 100%; height: 40px; border-radius: 10px; background: #4F46E5; margin-bottom: 8px; }
+    .row { display: grid; grid-template-columns: 44px 1fr 38px; align-items: center; gap: 8px; height: 36px; font-size: 13px; }
+    .row output { text-align: right; color: #CBD5E1; font-size: 12px; font-variant-numeric: tabular-nums; }
+    input[type="range"] { width: 100%; height: 36px; margin: 0; accent-color: #818CF8; touch-action: pan-y; }
+    input:disabled { opacity: 0.35; }
+    .hint { margin: 0 0 6px; font-size: 12px; line-height: 1.4; color: #A3B0C2; }
+    .foot { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 6px; }
+    .foot button { height: 36px; border-radius: 10px; background: rgba(255,255,255,0.08); }
+    .foot #leave { color: #FCA5A5; }
+    .head { display: flex; align-items: center; height: 32px; }
+    .head button { display: flex; align-items: center; gap: 2px; height: 32px; padding-right: 10px; margin-left: -4px; }
+    #messages { height: 180px; overflow-y: auto; overscroll-behavior: contain; margin: 4px 0 8px; font-size: 14px; line-height: 1.4; -webkit-user-select: text; user-select: text; }
+    #messages p { margin: 0 0 6px; overflow-wrap: anywhere; }
+    #messages b { color: #A5B4FC; font-weight: 600; margin-right: 6px; }
+    #messages .mine b { color: #CBD5E1; }
+    #messages .empty { color: #A3B0C2; }
+    .reactions { display: flex; justify-content: space-between; margin-bottom: 8px; }
+    .reactions button { width: 36px; height: 36px; font-size: 20px; line-height: 36px; border-radius: 10px; }
+    form { display: flex; gap: 8px; margin: 0; }
+    form input { flex: 1; min-width: 0; height: 40px; padding: 0 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.2); background: #090A14; color: #F1F5F9; font-size: 16px; } /* 16px: iOS zooms in on anything smaller */
+    form button { flex: none; height: 40px; padding: 0 14px; border-radius: 10px; background: #4F46E5; }
+    @media (hover: hover) { button:hover { filter: brightness(1.2); } }
+  `;
+  // ─────────────────────────────────────────────────────────────────
+  // THE BUTTON AND THE WINDOW
+  //
+  // #justus-party-overlay-root      covers the screen, lets taps through
+  //   floating (shadow)             the button and short messages
+  //   panel                         the movable window, while in a party
+  //     stage                       everyone's video
+  //     controls (shadow)           call buttons, volume, Home / Hide / Leave, and chat
+  //
+  // Streaming sites' CSS can't reach into the shadow parts. The videos stay outside them,
+  // with inline styles: iOS WKWebView doesn't play video inline inside a shadow root.
+  // ─────────────────────────────────────────────────────────────────
+  const HIDE_CONTROLS_AFTER_MS = 6000;
+  const REACTIONS = ["❤️", "😂", "🍿", "🔥", "😮", "👏"];
+
+  function makeElement(tag, css, parent) {
+    const el = document.createElement(tag);
+    el.style.cssText = css;
+    parent?.appendChild(el);
+    return el;
+  }
+
+  function makeVideo(css, parent) {
+    const video = makeElement("video", css, parent);
+    video.muted = true; // sound goes through call-audio.js
+    video.playsInline = true;
+    for (const [name, value] of [["playsinline", ""], ["webkit-playsinline", ""], ["x-webkit-airplay", "deny"], ["disablepictureinpicture", ""], ["controlslist", "nodownload nofullscreen noremoteplayback"]]) {
+      video.setAttribute(name, value);
+    }
+    return video;
+  }
+
+  const root = makeElement("div", "all:initial;position:fixed;inset:0;width:100vw;height:100vh;max-width:none;max-height:none;margin:0;padding:0;border:0;display:block;overflow:visible;background:transparent;z-index:2147483647;pointer-events:none;");
+  root.id = "justus-party-overlay-root";
+
+  // ── the button and short messages ─────────────────────────────────────────
+  const floatingHost = makeElement("div", "position:absolute;inset:0;display:block;pointer-events:none;", root);
+  const floating = floatingHost.attachShadow({ mode: "open" });
+  setHtml(floating, `
+    <style>${FLOATING_CSS}</style>
+    <div class="pill" id="pill" hidden>
+      <button id="pill-home" aria-label="Home">${ICONS.home}</button>
+      <button id="pill-go"><span id="pill-text"></span><b class="badge" id="pill-badge" hidden></b></button>
     </div>
-    <div class="floating-pill" id="ju-party-pill">
-      <span class="status-dot idle" id="ju-status-dot"></span>
-      <span id="ju-pill-text">🎉 Watch Party</span>
+    <div class="notice" id="notice" role="status"></div>
+  `);
+  const pill = floating.getElementById("pill");
+
+  let noticeTimer = null;
+  let steadyNotice = "";
+  function showNotice(text) {
+    const notice = floating.getElementById("notice");
+    notice.textContent = text;
+    notice.classList.add("on");
+    clearTimeout(noticeTimer);
+    noticeTimer = setTimeout(showSteadyNotice, Math.min(8000, 2500 + text.length * 40));
+  }
+
+  /** Stays on screen until it is replaced by "", and comes back after short messages. */
+  function setSteadyNotice(text) {
+    if (text === steadyNotice) return;
+    steadyNotice = text;
+    clearTimeout(noticeTimer);
+    showSteadyNotice();
+  }
+  function showSteadyNotice() {
+    const notice = floating.getElementById("notice");
+    if (steadyNotice) notice.textContent = steadyNotice;
+    notice.classList.toggle("on", Boolean(steadyNotice));
+  }
+
+  // ── the window ────────────────────────────────────────────────────────────
+  const panel = makeElement("div", `position:absolute;display:none;width:264px;box-sizing:border-box;background:#12141F;border:1px solid rgba(255,255,255,0.2);border-radius:16px;box-shadow:0 12px 40px rgba(0,0,0,0.7);overflow:hidden;pointer-events:auto;cursor:default;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;font-family:${FONT};`, root);
+  panel.id = "justus-panel";
+  const stage = makeElement("div", "position:relative;width:100%;background:#090A14;cursor:grab;touch-action:none;", panel);
+  const tiles = makeElement("div", "position:absolute;inset:0;display:grid;gap:2px;", stage);
+  const stageText = makeElement("div", "position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:0 20px;color:#CBD5E1;font-size:13px;font-weight:600;line-height:1.4;text-align:center;box-sizing:border-box;", stage);
+  const ownVideo = makeVideo("position:absolute;top:8px;left:8px;width:64px;height:48px;object-fit:cover;border-radius:8px;border:1.5px solid rgba(255,255,255,0.55);background:#1A1C2A;box-sizing:border-box;display:none;", stage);
+
+  const controlsHost = makeElement("div", "display:block;", panel);
+  const controls = controlsHost.attachShadow({ mode: "open" });
+  setHtml(controls, `
+    <style>${CONTROLS_CSS}</style>
+    <div id="main">
+      <button class="wide" id="hear" hidden>Tap to hear the call</button>
+      <button class="wide" id="start-call" hidden>Start call</button>
+      <div class="bar">
+        <button class="round" id="mic"></button>
+        <button class="round" id="cam"></button>
+        <button class="round" id="flip" aria-label="Switch camera">${ICONS.flip}</button>
+        <button class="round" id="open-chat" aria-label="Chat">${ICONS.chat}<b class="badge" id="chat-badge" hidden></b></button>
+        <button class="round red" id="end" aria-label="End call">${ICONS.end}</button>
+      </div>
+      <label class="row"><span>Movie</span><input type="range" id="video" min="0" max="100" aria-label="Movie volume"><output id="video-value"></output></label>
+      <label class="row"><span>Call</span><input type="range" id="call" min="0" max="100" aria-label="Call volume"><output id="call-value"></output></label>
+      <p class="hint" id="locked-hint" hidden>Use the volume buttons for the movie. Update the app to get this slider.</p>
+      <div class="foot"><button id="home">Home</button><button id="hide">Hide</button><button id="leave">Leave</button></div>
+    </div>
+    <div id="chat-page" hidden>
+      <div class="head"><button id="close-chat">${ICONS.back}Back</button></div>
+      <div id="messages" role="log" aria-label="Chat"></div>
+      <div class="reactions">${REACTIONS.map((r) => `<button data-reaction="${r}" aria-label="Send ${r}">${r}</button>`).join("")}</div>
+      <form><input id="chat-input" maxlength="${MAX_CHAT_LENGTH}" placeholder="Message" aria-label="Message" autocomplete="off" enterkeyhint="send"><button>Send</button></form>
     </div>
   `);
-  shadow.appendChild(badgesContainer);
+  const control = (id) => controls.getElementById(id);
 
-  const partyPill = shadow.getElementById("ju-party-pill");
-  const videoPill = shadow.getElementById("ju-video-pill");
+  let isPanelOpen = false;
+  let areControlsOpen = false;
+  let isDraggingSlider = false;
+  let lastTouchedAt = 0;     // the window
+  let lastActivityAt = 0;    // anywhere on the page
+  const tileNodes = new Map(); // id → { box, video, note, label, track }
 
-  // Drawer Overlay Element (stays in Shadow DOM — no video inside)
-  const drawer = document.createElement("div");
-  drawer.className = "drawer-overlay";
-  shadow.appendChild(drawer);
+  const isChatVisible = () => isPanelOpen && !control("chat-page").hidden;
 
-  function ensureOverlayMounted() {
-    try {
-      const existing = document.getElementById("justus-party-overlay-root");
-      const target = document.body || document.documentElement;
-      if (!existing && target) {
-        target.appendChild(hostDiv);
-      } else if (existing && target && existing.parentElement !== target) {
-        target.appendChild(existing);
+  function showPanel(open) {
+    isPanelOpen = open;
+    panel.style.display = open ? "block" : "none";
+    if (!open) { control("chat-page").hidden = true; control("main").hidden = false; }
+    if (open) { openControls(); playTiles(); }
+    renderPanel();
+  }
+
+  function openControls() {
+    lastTouchedAt = Date.now();
+    if (areControlsOpen) return;
+    areControlsOpen = true;
+    renderPanel();
+  }
+
+  function openChat(open) {
+    control("chat-page").hidden = !open;
+    control("main").hidden = open;
+    if (open) { unreadCount = 0; renderChat(); }
+    lastTouchedAt = Date.now();
+    renderPanel();
+  }
+
+  setInterval(() => {
+    if (!areControlsOpen || !isPanelOpen || isDraggingSlider || isChatVisible()) return;
+    if (Date.now() - lastTouchedAt < HIDE_CONTROLS_AFTER_MS) return;
+    areControlsOpen = false;
+    renderPanel();
+  }, 1000);
+
+  // ── drawing ───────────────────────────────────────────────────────────────
+  function setText(el, text) {
+    if (el.textContent !== text) el.textContent = text;
+  }
+  function setIcon(el, icon) {
+    if (el.dataset.icon === icon) return;
+    el.dataset.icon = icon;
+    setHtml(el, ICONS[icon]);
+  }
+  function setBadge(el, count) {
+    el.hidden = !count;
+    setText(el, count > 99 ? "99+" : String(count));
+  }
+
+  function renderPanel() {
+    renderPill();
+    if (!isPanelOpen) return;
+    renderStage();
+    controlsHost.style.display = areControlsOpen ? "block" : "none";
+
+    const canCall = isVideoCallActive || isLkConnecting;
+    const hasOthers = otherMembers().length > 0;
+    control("hear").hidden = !isSoundBlocked;
+    control("start-call").hidden = canCall || !isCallOff || !hasOthers;
+    setIcon(control("mic"), isMicEnabled ? "mic" : "micOff");
+    control("mic").setAttribute("aria-label", isMicEnabled ? "Turn mic off" : "Turn mic on");
+    control("mic").classList.toggle("off", !isMicEnabled);
+    setIcon(control("cam"), isCamEnabled ? "cam" : "camOff");
+    control("cam").setAttribute("aria-label", isCamEnabled ? "Turn camera off" : "Turn camera on");
+    control("cam").classList.toggle("off", !isCamEnabled);
+    control("mic").hidden = control("cam").hidden = control("end").hidden = !canCall;
+    control("flip").hidden = !canCall || !(IS_IOS || IS_ANDROID);
+    setBadge(control("chat-badge"), unreadCount);
+    renderVolumes();
+    placePanel();
+  }
+
+  function renderPill() {
+    const others = otherMembers();
+    let text;
+    if (!partyId) text = "Set up JustUS";
+    else if (isInParty()) text = `JustUS · ${others.length + 1}`;
+    else if (others.length) text = `Join ${labelOf(others[0].id)}${others.length > 1 ? ` + ${others.length - 1}` : ""}`;
+    else text = "Watch together";
+    setText(floating.getElementById("pill-text"), text);
+    setBadge(floating.getElementById("pill-badge"), isInParty() ? unreadCount : 0);
+    const canJoin = !isInParty() && others.length > 0;
+    pill.classList.toggle("live", canJoin);
+    pill.classList.toggle("quiet", !canJoin && isVideoPlaying() && Date.now() - lastActivityAt > 4000);
+    // On a computer, stay out of the way until there is a movie or a party
+    const isUseful = IS_IOS || IS_ANDROID || others.length > 0 || isInParty() || isWatching() || videoKey(location.href);
+    pill.hidden = isPanelOpen || !isUseful;
+    floating.getElementById("pill-home").hidden = !(IS_IOS || IS_ANDROID);
+  }
+
+  function stageMessage() {
+    if (isCallOff) return "You left the call";
+    if (!isConnected) return "Connecting…";
+    if (!otherMembers().length) return "Waiting for others to join";
+    if (callFailures) return "The call didn't connect. Trying again…";
+    return isVideoCallActive ? "Waiting for others in the call" : "Connecting the call…";
+  }
+
+  function renderStage() {
+    for (const [id, node] of tileNodes) {
+      if (callPeople.has(id)) continue;
+      node.video.srcObject = null;
+      node.box.remove();
+      tileNodes.delete(id);
+    }
+    for (const [id, person] of callPeople) {
+      const node = tileNodes.get(id) || makeTile(id);
+      const member = members.find((m) => m.id === id);
+      setText(node.label, member ? labelOf(id) : person.name);
+      if (node.track !== person.track) {
+        node.track = person.track;
+        if (person.track) setVideoSrc(node.video, new MediaStream([person.track]));
+        else node.video.srcObject = null;
       }
-    } catch (e) {}
-  }
-  let mountScheduled = false;
-  function scheduleEnsureMounted() {
-    if (mountScheduled) return;
-    mountScheduled = true;
-    requestAnimationFrame(() => {
-      mountScheduled = false;
-      ensureOverlayMounted();
-    });
-  }
+      const hasPicture = Boolean(person.track) && member?.cam !== false;
+      node.video.style.visibility = hasPicture ? "visible" : "hidden";
+      node.note.style.display = hasPicture ? "none" : "flex";
+      setText(node.note, member?.cam === false ? "Camera off" : "Starting camera…");
+    }
 
-  if (document.body || document.documentElement) ensureOverlayMounted();
-  window.__JUSTUS_ENSURE_MOUNTED__ = ensureOverlayMounted;
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", ensureOverlayMounted);
-  }
-  window.addEventListener("yt-navigate-finish", ensureOverlayMounted);
-  window.addEventListener("popstate", ensureOverlayMounted);
-  window.addEventListener("load", ensureOverlayMounted);
-  try {
-    const observer = new MutationObserver(() => {
-      if (!document.getElementById("justus-party-overlay-root")) scheduleEnsureMounted();
-    });
-    observer.observe(document.documentElement, { childList: true, subtree: false });
-  } catch (e) {}
-
-  let isDrawerOpen = false;
-
-  function openDrawer() {
-    try { isDrawerOpen = true; drawer.classList.add("open"); renderDrawerContent(); } catch {}
-  }
-  function closeDrawer(e) {
-    if (e) { try { e.preventDefault(); e.stopPropagation(); } catch {} }
-    isDrawerOpen = false;
-    drawer.classList.remove("open");
-  }
-  function toggleDrawer() {
-    if (isDrawerOpen || drawer.classList.contains("open")) closeDrawer();
-    else openDrawer();
+    const count = callPeople.size;
+    const layout = tileLayout(count);
+    const width = Math.min(layout.width, window.innerWidth - 24);
+    panel.style.width = `${width}px`;
+    stage.style.height = count ? `${Math.round((layout.height * width) / layout.width)}px` : "88px";
+    tiles.style.gridTemplateColumns = `repeat(${layout.columns}, 1fr)`;
+    tiles.style.gridTemplateRows = `repeat(${layout.rows}, 1fr)`;
+    stageText.style.display = count ? "none" : "flex";
+    if (!count) setText(stageText, stageMessage());
+    renderOwnCamera();
   }
 
-  // Badge taps — bindOverlayTap avoids double-fire on iPad
-  bindOverlayTap(partyPill, () => toggleDrawer());
-  bindOverlayTap(videoPill, () => toggleVideoCallWindow());
+  function makeTile(id) {
+    const box = makeElement("div", "position:relative;overflow:hidden;background:#0D0F1A;min-width:0;min-height:0;", tiles);
+    const video = makeVideo("position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block;background:#0D0F1A;", box);
+    const note = makeElement("div", "position:absolute;inset:0;display:none;align-items:center;justify-content:center;color:#A3B0C2;font-size:12px;font-weight:600;", box);
+    const label = makeElement("div", "position:absolute;right:6px;bottom:6px;max-width:calc(100% - 12px);box-sizing:border-box;padding:2px 8px;border-radius:8px;background:rgba(9,10,20,0.72);color:#F1F5F9;font-size:12px;font-weight:600;line-height:1.5;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;", box);
+    const node = { box, video, note, label, track: null };
+    tileNodes.set(id, node);
+    return node;
+  }
 
-  // Prevent touches inside drawer from reaching the streaming page
-  drawer.addEventListener("touchstart", (e) => e.stopPropagation(), { passive: false });
-  drawer.addEventListener("touchmove",  (e) => e.stopPropagation(), { passive: false });
-  drawer.addEventListener("touchend",   (e) => e.stopPropagation(), { passive: false });
-  drawer.addEventListener("click",      (e) => e.stopPropagation());
-  // Without this, typing in chat triggers the site's shortcuts (YouTube: "m" mutes, "k" pauses)
-  ["keydown", "keyup", "keypress"].forEach((type) => drawer.addEventListener(type, (e) => e.stopPropagation()));
+  function renderOwnCamera() {
+    const track = isCamEnabled ? localCameraStream?.getVideoTracks()[0] : null;
+    if (track?.readyState !== "live") {
+      ownVideo.style.display = "none";
+      if (!localCameraStream) ownVideo.srcObject = null;
+      return;
+    }
+    if (ownVideo.srcObject?.getVideoTracks()[0] !== track) setVideoSrc(ownVideo, new MediaStream([track]));
+    else if (ownVideo.paused) ownVideo.play().catch(() => {});
+    ownVideo.style.display = "block";
+  }
 
-  // ─────────────────────────────────────────────────────────────────
-  // NOTE: The video call PIP window is built in document.body by
-  // livekit.js so that iOS WKWebView applies its inline-playback
-  // policy to the <video> elements (Shadow DOM blocks inline playback).
-  // ─────────────────────────────────────────────────────────────────
-  // ─── Volume sliders (shown in the drawer and inside the call window) ───────
-  // Each panel has its own shadow root so streaming-site CSS cannot restyle it.
+  // Mirrors LiveKit's own Safari workaround in Track.ts:
+  //   - No `autoplay` attribute (iOS low-power mode shows pause overlay)
+  //   - srcObject assigned twice with setTimeout(0) to force WebKit repaint
+  //   - play() called exactly once, inside the timeout
+  function setVideoSrc(videoEl, stream) {
+    videoEl.srcObject = stream;
+    setTimeout(() => {
+      if (videoEl.srcObject !== stream) return;
+      videoEl.srcObject = stream;
+      videoEl.play().catch((err) => {
+        // AbortError = a second play() raced us; ignore.
+        if (err?.name !== "AbortError") console.warn("[JustUS] play():", err);
+      });
+    }, 0);
+  }
 
-  const VOLUME_PANEL_CSS = `
-    :host { display: block; }
-    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-    .row { display: grid; grid-template-columns: 38px 1fr 36px; align-items: center; gap: 8px; height: 32px; font-size: 11px; font-weight: 600; color: #F1F5F9; }
-    .row output { text-align: right; color: #CBD5E1; font-variant-numeric: tabular-nums; }
-    input[type="range"] { width: 100%; height: 32px; margin: 0; accent-color: #818CF8; touch-action: pan-y; }
-    input:disabled { opacity: 0.35; }
-    .switch { display: flex; align-items: center; gap: 8px; min-height: 28px; font-size: 11px; color: #F1F5F9; }
-    .switch input { width: 16px; height: 16px; margin: 0; flex: none; accent-color: #818CF8; }
-    .hint { margin: 2px 0 0; font-size: 10px; line-height: 1.35; color: #94A3B8; }
-    [hidden] { display: none !important; }
-  `;
+  /** Browsers pause these when the window moves, hides or comes back from the background. */
+  function playTiles() {
+    for (const video of [ownVideo, ...[...tileNodes.values()].map((n) => n.video)]) {
+      if (video.srcObject && video.paused) video.play().catch(() => {});
+    }
+  }
 
-  let volumePanels = [];
+  function renderVolumes() {
+    const canSetVideo = canSetVideoVolume();
+    const video = Math.round(getVideoVolume() * 100);
+    const call = Math.round(getCallVolume() * 100);
+    control("video").value = video;
+    control("video").disabled = !canSetVideo;
+    setText(control("video-value"), canSetVideo ? `${video}%` : "–");
+    control("call").value = call;
+    setText(control("call-value"), `${call}%`);
+    control("locked-hint").hidden = canSetVideo;
+  }
 
-  function createVolumePanel() {
-    const host = document.createElement("div");
-    const root = host.attachShadow({ mode: "open" });
-    setHtml(root, `
-      <style>${VOLUME_PANEL_CSS}</style>
-      <label class="row"><span>Video</span><input type="range" id="video" min="0" max="100" aria-label="Video volume"><output id="video-value"></output></label>
-      <label class="row"><span>Call</span><input type="range" id="call" min="0" max="100" aria-label="Call volume"><output id="call-value"></output></label>
-      <p class="hint" id="locked-hint" hidden>Use the volume buttons for the video. Update the app to get this slider.</p>
-      <div id="full-volume" hidden>
-        <label class="switch"><input type="checkbox" id="full-volume-input"><span>Full video volume while I talk</span></label>
-        <p class="hint">Turns off echo cancelling. Best with headphones.</p>
-      </div>
-    `);
-    const get = (id) => root.getElementById(id);
+  function renderChat() {
+    const list = control("messages");
+    list.textContent = "";
+    if (!chatMessages.length) {
+      const empty = document.createElement("p");
+      empty.className = "empty";
+      empty.textContent = "No messages yet";
+      list.appendChild(empty);
+    }
+    for (const message of chatMessages) {
+      const line = document.createElement("p");
+      const name = document.createElement("b");
+      name.textContent = message.name;
+      if (message.isMine) line.className = "mine";
+      line.append(name, message.text); // as text, never as HTML
+      list.appendChild(line);
+    }
+    list.scrollTop = list.scrollHeight;
+  }
 
-    get("video").addEventListener("input", (e) => setVideoVolume(e.target.value / 100));
-    get("call").addEventListener("input", (e) => setCallVolume(e.target.value / 100));
-    get("full-volume-input").addEventListener("change", (e) => setFullVideoVolume(e.target.checked));
+  // ── position ──────────────────────────────────────────────────────────────
+  // Kept as distances from the bottom right corner, so the window grows up and to the left.
+  let place = { right: 16, bottom: 96 };
+  try { place = { ...place, ...JSON.parse(readSetting("justus_window") || "{}") }; } catch {}
 
-    // Keep drags and arrow keys away from the call window and the site's player.
-    ["touchstart", "touchmove", "touchend", "pointerdown", "mousedown", "click", "keydown", "keyup"].forEach((type) =>
-      host.addEventListener(type, (e) => e.stopPropagation())
-    );
+  function placePanel() {
+    const { offsetWidth: width, offsetHeight: height } = panel;
+    const view = window.visualViewport;
+    const keyboard = view ? Math.max(0, window.innerHeight - view.height - view.offsetTop) : 0;
+    const fit = (value, size, space) => Math.max(4, Math.min(space - size - 4, value));
+    const bottom = Math.max(place.bottom, keyboard > 80 ? keyboard + 8 : 0);
+    panel.style.right = `${fit(place.right, width, window.innerWidth)}px`;
+    panel.style.bottom = `${fit(bottom, height, window.innerHeight)}px`;
+  }
+  window.addEventListener("resize", () => { if (isPanelOpen) renderPanel(); });
+  window.visualViewport?.addEventListener("resize", () => { if (isPanelOpen) placePanel(); });
 
-    const paint = () => {
-      const video = Math.round(getVideoVolume() * 100);
-      const call = Math.round(getCallVolume() * 100);
-      const canSetVideo = canSetVideoVolume();
-      get("video").value = video;
-      get("video").disabled = !canSetVideo;
-      get("video-value").textContent = canSetVideo ? `${video}%` : "–";
-      get("call").value = call;
-      get("call-value").textContent = `${call}%`;
-      get("locked-hint").hidden = canSetVideo;
-      get("full-volume").hidden = !IS_IOS;
-      get("full-volume-input").checked = !wantsEchoCancelling();
+  (function makeWindowMovable() {
+    let drag = null;
+    const start = (x, y) => {
+      const box = panel.getBoundingClientRect();
+      drag = { x, y, right: window.innerWidth - box.right, bottom: window.innerHeight - box.bottom, moved: false };
     };
-    volumePanels = volumePanels.filter((p) => p.host.isConnected);
-    volumePanels.push({ host, paint });
-    paint();
-    return host;
+    const move = (x, y) => {
+      if (!drag) return;
+      if (!drag.moved && Math.hypot(x - drag.x, y - drag.y) < 8) return;
+      drag.moved = true;
+      place = { right: drag.right - (x - drag.x), bottom: drag.bottom - (y - drag.y) };
+      placePanel();
+    };
+    const end = () => {
+      if (!drag) return;
+      const { moved } = drag;
+      drag = null;
+      if (!moved) return false;
+      place = { right: parseFloat(panel.style.right), bottom: parseFloat(panel.style.bottom) };
+      saveSetting("justus_window", JSON.stringify(place));
+      return true;
+    };
+    const toggleControls = () => {
+      if (!areControlsOpen) { openControls(); return; }
+      if (isChatVisible()) return;
+      areControlsOpen = false;
+      renderPanel();
+    };
+
+    // Touch events on touch screens: pointer events get cancelled there by YouTube's gestures
+    stage.addEventListener("touchstart", (e) => { e.preventDefault(); start(e.touches[0].clientX, e.touches[0].clientY); }, { passive: false });
+    stage.addEventListener("touchmove", (e) => { e.preventDefault(); move(e.touches[0].clientX, e.touches[0].clientY); }, { passive: false });
+    stage.addEventListener("touchend", (e) => { e.preventDefault(); if (end() === false) toggleControls(); }, { passive: false });
+    stage.addEventListener("touchcancel", () => { drag = null; });
+
+    stage.addEventListener("pointerdown", (e) => {
+      if (e.pointerType === "touch" || e.button !== 0) return;
+      try { stage.setPointerCapture(e.pointerId); } catch {}
+      start(e.clientX, e.clientY);
+    });
+    stage.addEventListener("pointermove", (e) => { if (e.pointerType !== "touch") move(e.clientX, e.clientY); });
+    stage.addEventListener("pointerup", (e) => { if (e.pointerType !== "touch") end(); });
+    // With a mouse, pointing at the window is enough to open its controls
+    panel.addEventListener("pointermove", (e) => { if (e.pointerType !== "touch") openControls(); });
+  })();
+
+  // ── buttons ───────────────────────────────────────────────────────────────
+  const onTap = (id, handler) =>
+    bindOverlayTap(control(id), () => { lastTouchedAt = Date.now(); unlockCallAudio(); handler(); });
+  onTap("hear", allowSound);
+  onTap("start-call", restartCall);
+  onTap("mic", toggleMic);
+  onTap("cam", toggleCam);
+  onTap("flip", flipCamera);
+  onTap("end", endCall);
+  onTap("open-chat", () => openChat(true));
+  onTap("close-chat", () => openChat(false));
+  onTap("home", goHome);
+  onTap("hide", () => showPanel(false));
+  onTap("leave", leaveParty);
+  controls.querySelectorAll("[data-reaction]").forEach((btn) => bindOverlayTap(btn, () => sendChat(btn.dataset.reaction)));
+
+  bindOverlayTap(floating.getElementById("pill-home"), goHome);
+  bindOverlayTap(floating.getElementById("pill-go"), () => {
+    unlockCallAudio();
+    if (!partyId) openPage(HOME_URL);
+    else if (isInParty()) showPanel(true);
+    else enterParty();
+  });
+
+  control("video").addEventListener("input", (e) => { lastTouchedAt = Date.now(); setVideoVolume(e.target.value / 100); });
+  control("call").addEventListener("input", (e) => { lastTouchedAt = Date.now(); setCallVolume(e.target.value / 100); });
+  ["video", "call"].forEach((id) => {
+    control(id).addEventListener("pointerdown", () => { isDraggingSlider = true; });
+    ["pointerup", "pointercancel", "change"].forEach((type) =>
+      control(id).addEventListener(type, () => { isDraggingSlider = false; lastTouchedAt = Date.now(); })
+    );
+  });
+  controls.querySelector("form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    if (sendChat(control("chat-input").value)) control("chat-input").value = "";
+  });
+
+  // ── living inside someone else's page ─────────────────────────────────────
+  // Taps and keys meant for us must not reach the site (on YouTube, "m" mutes and "k" pauses)
+  ["click", "dblclick", "mousedown", "mouseup", "pointerdown", "pointerup", "touchstart", "touchmove", "touchend", "wheel", "contextmenu", "submit"].forEach((type) =>
+    root.addEventListener(type, (e) => e.stopPropagation(), { passive: true })
+  );
+  ["keydown", "keyup", "keypress"].forEach((type) =>
+    window.addEventListener(type, (e) => { if (root.contains(e.target)) e.stopImmediatePropagation(); }, true)
+  );
+  ["pointermove", "pointerdown", "touchstart", "keydown"].forEach((type) =>
+    window.addEventListener(type, () => {
+      lastActivityAt = Date.now();
+      if (pill.classList.contains("quiet")) pill.classList.remove("quiet");
+    }, { capture: true, passive: true })
+  );
+
+  // In full screen, Chrome only shows and only lets people use what is inside that element
+  function mountPoint() {
+    const full = document.fullscreenElement;
+    if (full && !["VIDEO", "IFRAME", "HTML", "BODY"].includes(full.tagName)) return full;
+    return document.body || document.documentElement;
   }
 
-  function refreshVolumePanels() {
-    volumePanels.forEach((p) => p.paint());
+  function ensureMounted() {
+    const parent = mountPoint();
+    if (!parent || root.parentElement === parent) return;
+    try {
+      parent.moveBefore(root, null); // newer browsers: keeps the videos playing
+    } catch {
+      parent.appendChild(root);
+    }
+    playTiles();
   }
-  // ─── Call audio: microphone, friend's voice, and volume balance ────────────
+  document.addEventListener("fullscreenchange", ensureMounted);
+  // ─── Call audio: microphone, the others' voices, and volume balance ─────────
   //
   // Why the video used to get quieter in a call: on iOS, capturing the mic with
   // echo cancelling on starts Apple's voice processing, which turns down every
@@ -1121,11 +1481,8 @@
   let micSyncRunning    = false;
   let audioMode         = "idle"; // idle | listen | talk
 
-  let remoteAudioEl     = null;   // <audio> in body for the friend's voice
-  let remoteAudioTrack  = null;
+  const voices          = new Map(); // person's id → { track, el, source, gain }
   let callAudioCtx      = null;
-  let callSourceNode    = null;
-  let callGainNode      = null;
 
   let volumesLocked     = false;  // true on iPhone: media element volume has no effect
   let nativeAudio       = null;   // { volume, headphones } reported by the iOS app
@@ -1133,7 +1490,6 @@
   let chosenVideoVolume = null;   // set with our slider; re-applied when the player is replaced
   let videoVolumeSetAt  = 0;
   let callGain          = readCallGain();
-  let fullVideoVolume   = readSetting("justus_full_video_volume"); // "1", "0", or null = decide from headphones
 
   function clampVolume(v) {
     return Math.max(0, Math.min(1, Number(v) || 0));
@@ -1170,16 +1526,15 @@
 
   // ── microphone ────────────────────────────────────────────────────────────
   function wantsEchoCancelling() {
-    if (!IS_IOS) return true; // only iOS turns the video down for it
-    if (fullVideoVolume !== null) return fullVideoVolume !== "1";
-    return !nativeAudio?.headphones;
+    return !IS_IOS || !nativeAudio?.headphones; // only iOS turns the video down for it
   }
 
   function toggleMic() {
     if (livekitRoom?.state !== "connected") return;
     isMicEnabled = !isMicEnabled;
     if (!isMicEnabled && lkLocalAudioTrack) lkLocalAudioTrack.mediaStreamTrack.enabled = false; // silent at once
-    updatePipCtrlButtons();
+    saveParty();
+    renderPanel();
     syncMic();
   }
 
@@ -1235,8 +1590,8 @@
       if (!stillWanted()) return; // muted, hung up or dropped meanwhile: not a mic problem
       console.warn("[JustUS] Mic:", err);
       isMicEnabled = false;
-      updatePipCtrlButtons();
-      addEventLog("⚠️ Mic unavailable. Check permissions, then try again.", "System");
+      renderPanel();
+      showNotice("Can't use the microphone. Allow it in the settings, then try again.");
     }
   }
 
@@ -1262,7 +1617,7 @@
 
   // Changing the audio session can stall or end the camera on iOS.
   function checkCameraAfterAudioChange() {
-    [200, 600].forEach((ms) => setTimeout(restoreLocalVideoPreview, ms));
+    [200, 600].forEach((ms) => setTimeout(renderOwnCamera, ms));
     setTimeout(() => {
       if (!isCamEnabled || livekitRoom?.state !== "connected") return;
       const vt = localCameraStream?.getVideoTracks()[0];
@@ -1270,22 +1625,27 @@
     }, 1500);
   }
 
-  // ── friend's voice ────────────────────────────────────────────────────────
-  function playRemoteAudio(track) {
-    stopRemoteAudio();
-    remoteAudioTrack = track;
-    remoteAudioEl = track.attach();
-    document.body.appendChild(remoteAudioEl); // MUST be in body, not Shadow DOM
+  // ── the others' voices ────────────────────────────────────────────────────
+  function playVoice(id, track) {
+    stopVoice(id);
+    const el = track.attach();
+    voices.set(id, { track, el, source: null, gain: null });
+    document.body.appendChild(el); // in body, so it keeps playing when the call window moves or hides
     applyCallVolume();
   }
 
-  function stopRemoteAudio(track) {
-    if (track && track !== remoteAudioTrack) return;
-    try { callSourceNode?.disconnect(); } catch {}
-    try { callGainNode?.disconnect(); } catch {}
-    callSourceNode = callGainNode = null;
-    try { remoteAudioEl?.remove(); } catch {}
-    remoteAudioEl = remoteAudioTrack = null;
+  function stopVoice(id, track) {
+    const voice = voices.get(id);
+    if (!voice || (track && track !== voice.track)) return;
+    voices.delete(id);
+    try { voice.source?.disconnect(); } catch {}
+    try { voice.gain?.disconnect(); } catch {}
+    try { voice.track.detach(voice.el); } catch {}
+    voice.el.remove();
+  }
+
+  function stopAllVoices() {
+    [...voices.keys()].forEach((id) => stopVoice(id));
   }
 
   /** iPhone only. iOS starts audio contexts from a tap, so call this from tap handlers. */
@@ -1304,34 +1664,35 @@
     } catch {}
   }
 
-  function connectCallGain() {
+  function connectGain(voice) {
     if (callAudioCtx?.state !== "running") return false;
-    if (callGainNode) return true;
+    if (voice.gain) return true;
     try {
-      callSourceNode = callAudioCtx.createMediaStreamSource(new MediaStream([remoteAudioTrack.mediaStreamTrack]));
-      callGainNode = callAudioCtx.createGain();
-      callSourceNode.connect(callGainNode);
-      callGainNode.connect(callAudioCtx.destination);
+      voice.source = callAudioCtx.createMediaStreamSource(new MediaStream([voice.track.mediaStreamTrack]));
+      voice.gain = callAudioCtx.createGain();
+      voice.source.connect(voice.gain);
+      voice.gain.connect(callAudioCtx.destination);
       return true;
     } catch (err) {
       console.warn("[JustUS] Call volume:", err);
-      callSourceNode = callGainNode = null;
+      voice.source = voice.gain = null;
       return false;
     }
   }
 
   function applyCallVolume() {
-    if (!remoteAudioEl) return;
-    const gain = getCallVolume() / outputBase();
-    if (!volumesLocked) {
-      remoteAudioEl.muted = false;
-      remoteAudioEl.volume = gain;
-      return;
+    const level = getCallVolume() / outputBase();
+    for (const voice of voices.values()) {
+      if (!volumesLocked) {
+        voice.el.muted = false;
+        voice.el.volume = level;
+        continue;
+      }
+      const viaWebAudio = connectGain(voice);
+      if (viaWebAudio) voice.gain.gain.value = level;
+      // Without a running audio context, play the element itself so the call is never lost.
+      voice.el.muted = viaWebAudio || level === 0;
     }
-    const viaWebAudio = connectCallGain();
-    if (viaWebAudio) callGainNode.gain.value = gain;
-    // Without a running audio context, play the element itself so the call is never lost.
-    remoteAudioEl.muted = viaWebAudio || gain === 0;
   }
 
   // ── volume levels (0..1, as shown on the sliders) ─────────────────────────
@@ -1353,7 +1714,7 @@
     saveSetting("justus_call_gain", String(callGain));
     unlockCallAudio();
     applyCallVolume();
-    refreshVolumePanels();
+    renderVolumes();
   }
 
   function canSetVideoVolume() {
@@ -1378,14 +1739,7 @@
     chosenVideoVolume = v;
     videoVolumeSetAt = Date.now();
     setPlayerVolume(v);
-    refreshVolumePanels();
-  }
-
-  function setFullVideoVolume(on) {
-    fullVideoVolume = on ? "1" : "0";
-    saveSetting("justus_full_video_volume", fullVideoVolume);
-    refreshVolumePanels();
-    syncMic();
+    renderVolumes();
   }
 
   // Follow volume changes made with the site's own controls, and carry our
@@ -1400,15 +1754,15 @@
       const changed = Math.abs(videoEl.volume - lastVolume) > 0.01;
       lastVolume = videoEl.volume;
       if (changed && Date.now() - videoVolumeSetAt > 500) chosenVideoVolume = null;
-      refreshVolumePanels();
+      renderVolumes();
     });
-    refreshVolumePanels();
+    renderVolumes();
   }
 
   // ── iPhone detection and native app state ─────────────────────────────────
   (function detectVolumeLock() {
     if (!IS_IOS) return;
-    const setLocked = (locked) => { volumesLocked = locked; refreshVolumePanels(); };
+    const setLocked = (locked) => { volumesLocked = locked; renderVolumes(); };
     const probe = document.createElement("audio");
     try {
       if (probe.matches(":volume-locked")) { setLocked(true); return; }
@@ -1425,27 +1779,20 @@
       headphones: !!state?.headphones,
     };
     applyCallVolume();
-    refreshVolumePanels();
+    renderVolumes();
     if (isMicEnabled) syncMic(); // headphones in or out changes the echo setting
   };
   postNative("callAudio", { action: "ready" });
-  // ─── JustUS Video Call PIP ─────────────────────────────────────────────────
+  // ─── Video call ────────────────────────────────────────────────────────────
+  // Starts by itself once two people are in the party, camera on and mic off.
+  // The window that shows it is in panel.js; mic, voices and volume are in call-audio.js.
   //
-  // Architecture: The entire PIP window lives in document.body, never in the
-  // Shadow DOM. This is the only way iOS WKWebView applies its inline-playback
-  // policy to <video> elements.
-  //
-  // Camera: getUserMedia() directly — no LiveKit camera management.
-  //   LiveKit is used only for signalling/transport (publishTrack).
-  //   This prevents LiveKit's internal mute/restart logic from touching the
-  //   track and causing the "flash then black" symptom on iOS WKWebView.
-  //
-  // Camera off: mediaStreamTrack.enabled = false. Never call track.stop()
-  // mid-call on iOS.
-  // Mic, remote audio and volume levels: see call-audio.js.
+  // Camera: getUserMedia() directly, with LiveKit only for transport (publishTrack).
+  // Its own mute/restart logic causes a "flash then black" camera on iOS WKWebView.
+  // Camera off: mediaStreamTrack.enabled = false. Never stop the track mid-call on iOS.
   // ──────────────────────────────────────────────────────────────────────────
+  const HANG_UP_WHEN_ALONE_MS = 60 * 1000; // people come and go when they change pages
 
-  // ── state ─────────────────────────────────────────────────────────────────
   let livekitRoom        = null;
   let lkLocalVideoTrack  = null;   // LiveKit LocalVideoTrack (published camera)
   let localCameraStream  = null;   // raw MediaStream from getUserMedia
@@ -1453,312 +1800,190 @@
   let cameraRequest      = 0;      // newest camera request; older ones discard their stream
   let callAttempt        = 0;      // newest connect attempt; older ones stop when they see it changed
 
-  // The PIP container and its children (all in document.body)
-  let pipContainer       = null;
-  let pipRemoteVideo     = null;
-  let pipLocalVideo      = null;
-  let pipWaitOverlay     = null;
-  let pipCtrlOverlay     = null;
-  let pipStatusText      = null;
-  let pipVolumeSheet     = null;
-
+  const callPeople       = new Map(); // id → { name, track }; everyone else in the call
   let isVideoCallActive  = false;
+  let isLkConnecting     = false;
   let isMicEnabled       = false;
   let isCamEnabled       = true;
+  let isCallOff          = false;  // this person ended the call; it stays off until they start it
+  let isSoundBlocked     = false;  // the browser wants a tap before it plays the call
   let currentFacingMode  = "user";
-  let isLkConnecting     = false;
-  let reconnectTimer     = null;
-  let autoCallScheduled  = false;
-  let userHungUp         = false;
-  let ctrlHideTimer      = null;
-  // Simple stroke icons for PIP controls (no emoji)
-  const PIP_ICONS = {
-    close: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>',
-    mic: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>',
-  micOff: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="2" x2="22" y1="2" y2="22"/><path d="M9 9v3a3 3 0 0 0 5.12 2.12M15 9.34V5a3 3 0 0 0-5.94-1.32"/><path d="M17 16.95A7 7 0 0 1 5 12v-2m14 0v2a7 7 0 0 1-.11 1.23"/><line x1="12" x2="12" y1="19" y2="22"/></svg>',
-    cam: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m22 8-6 4 6 4V8Z"/><rect width="14" height="12" x="2" y="6" rx="2"/></svg>',
-    camOff: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m2 2 20 20"/><path d="M7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16"/><path d="m9.5 7.5 3 2.5 3-2.5"/></svg>',
-    flip: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21.5 2v6h-6"/><path d="M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/></svg>',
-    volume: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>',
-    end: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7 2 2 0 0 1 1.72 2v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.42 19.42 0 0 1-6-6 19.8 19.8 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 1.72 1.84 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91"/></svg>',
-  };
+  let callFailures       = 0;
+  let nextCallTry        = 0;
+  let aloneSince         = 0;
 
-  const PIP_BTN = "width:32px;height:32px;border-radius:16px;background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.2);color:#fff;cursor:pointer;display:flex;align-items:center;justify-content:center;touch-action:manipulation;padding:0;";
-
-  // ── identity ───────────────────────────────────────────────────────────────
-  function getLkIdentity() {
-    try {
-      let id = sessionStorage.getItem("justus_lk_id");
-      if (!id) { id = currentUserName + "_" + Math.random().toString(36).slice(2, 8); sessionStorage.setItem("justus_lk_id", id); }
-      return id;
-    } catch { return currentUserName + "_" + Math.random().toString(36).slice(2, 8); }
+  // ── when to be in the call ─────────────────────────────────────────────────
+  function updateCall() {
+    if (isCallOff) return;
+    if (!otherMembers().length) {
+      if (!livekitRoom) return;
+      aloneSince = aloneSince || Date.now();
+      if (Date.now() - aloneSince > HANG_UP_WHEN_ALONE_MS) hangUp();
+      return;
+    }
+    aloneSince = 0;
+    if (!livekitRoom && !isLkConnecting && Date.now() >= nextCallTry) connectCall();
   }
-  function clearLkIdentity() { try { sessionStorage.removeItem("justus_lk_id"); } catch {} }
 
-  // ── SDK loader ─────────────────────────────────────────────────────────────
+  function endCall() {
+    isCallOff = true;
+    hangUp();
+    saveParty();
+  }
+
+  function restartCall() {
+    isCallOff = false;
+    callFailures = nextCallTry = 0;
+    unlockCallAudio();
+    saveParty();
+    updateCall();
+    renderPanel();
+  }
+
+  /** For leaving the party: the next one starts with the call on again. */
+  function stopCall() {
+    hangUp();
+    isCallOff = false;
+    isCamEnabled = true;
+    callFailures = nextCallTry = 0;
+  }
+
+  // ── connecting ─────────────────────────────────────────────────────────────
   async function loadLiveKitSDK() {
     if (window.LivekitClient) return;
     await loadScript("https://cdn.jsdelivr.net/npm/livekit-client@2.6.0/dist/livekit-client.umd.min.js");
   }
 
-  // ── PIP DOM builder ────────────────────────────────────────────────────────
-  // Everything here is a plain document.body element so iOS WKWebView inline-
-  // playback policy applies. All styles are inline to prevent page CSS bleed.
-  function buildPip() {
-    if (document.getElementById("justus-pip")) return; // already built
-
-    // ── container ────────────────────────────────────────────────────────────
-    const pip = document.createElement("div");
-    pip.id = "justus-pip";
-    pip.style.cssText = [
-      "position:fixed",
-      "bottom:80px",
-      "right:16px",
-      "width:240px",
-      "height:180px",
-      "min-width:160px",
-      "min-height:120px",
-      "background:#090a14",
-      "border-radius:16px",
-      "border:1.5px solid rgba(255,255,255,0.22)",
-      "box-shadow:0 12px 40px rgba(0,0,0,0.85)",
-      "z-index:2147483646",
-      "overflow:hidden",
-      "display:none",
-      "touch-action:none",
-      "user-select:none",
-      "-webkit-user-select:none",
-      "font-family:-apple-system,BlinkMacSystemFont,sans-serif",
-      "box-sizing:border-box",
-    ].join(";");
-
-    // ── remote video — fills entire pip ──────────────────────────────────────
-    const rv = document.createElement("video");
-    rv.id = "justus-rv";
-    rv.muted = true;
-    rv.playsInline = true;
-    rv.setAttribute("playsinline", "");
-    rv.setAttribute("webkit-playsinline", "");
-    rv.setAttribute("x-webkit-airplay", "deny");
-    rv.setAttribute("disablepictureinpicture", "");
-    rv.setAttribute("controlslist", "nodownload nofullscreen noremoteplayback");
-    rv.style.cssText = "position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block;background:#090a14;";
-    pip.appendChild(rv);
-
-    // ── local camera preview — small, top-left ────────────────────────────────
-    const lv = document.createElement("video");
-    lv.id = "justus-lv";
-    lv.muted = true;
-    lv.playsInline = true;
-    lv.setAttribute("playsinline", "");
-    lv.setAttribute("webkit-playsinline", "");
-    lv.setAttribute("x-webkit-airplay", "deny");
-    lv.setAttribute("disablepictureinpicture", "");
-    lv.setAttribute("controlslist", "nodownload nofullscreen noremoteplayback");
-    lv.style.cssText = "position:absolute;top:8px;left:8px;width:64px;height:48px;object-fit:cover;border-radius:8px;border:1.5px solid rgba(255,255,255,0.55);background:#1a1c2a;display:none;z-index:2;";
-    pip.appendChild(lv);
-
-    // ── waiting overlay ───────────────────────────────────────────────────────
-    const wait = document.createElement("div");
-    wait.id = "justus-pip-wait";
-    wait.style.cssText = "position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;background:#0d0f1a;z-index:1;pointer-events:none;";
-    setHtml(wait, `
-      <div style="width:10px;height:10px;border-radius:50%;background:#6366f1;"></div>
-      <span id="justus-pip-status" style="color:#94a3b8;font-size:11px;font-weight:600;text-align:center;padding:0 12px;">Connecting…</span>
-    `);
-    pip.appendChild(wait);
-
-    // ── controls overlay (tap to reveal) ──────────────────────────────────────
-    const ctrl = document.createElement("div");
-    ctrl.id = "justus-pip-ctrl";
-    ctrl.style.cssText = "position:absolute;inset:0;display:flex;flex-direction:column;justify-content:space-between;padding:6px;z-index:3;opacity:0;pointer-events:none;transition:opacity 0.2s;background:linear-gradient(to bottom,rgba(0,0,0,0.65) 0%,transparent 40%,transparent 55%,rgba(0,0,0,0.85) 100%);";
-    setHtml(ctrl, `
-      <button id="justus-btn-close" title="Close" style="align-self:flex-end;width:26px;height:26px;border-radius:13px;background:rgba(0,0,0,0.7);border:1px solid rgba(255,255,255,0.3);color:#fff;cursor:pointer;display:flex;align-items:center;justify-content:center;touch-action:manipulation;padding:0;">${PIP_ICONS.close}</button>
-      <div style="display:flex;align-items:center;justify-content:center;gap:6px;padding:4px 8px;background:rgba(8,10,20,0.92);border:1px solid rgba(255,255,255,0.15);border-radius:20px;">
-        <button id="justus-btn-mic" title="Mic" style="${PIP_BTN} opacity:0.35;">${PIP_ICONS.micOff}</button>
-        <button id="justus-btn-cam" title="Camera" style="${PIP_BTN}">${PIP_ICONS.cam}</button>
-        <button id="justus-btn-flip" title="Flip" style="${PIP_BTN}">${PIP_ICONS.flip}</button>
-        <button id="justus-btn-volume" title="Volume" style="${PIP_BTN}">${PIP_ICONS.volume}</button>
-        <button id="justus-btn-end" title="End call" style="${PIP_BTN} background:#7f1d1d;border-color:rgba(239,68,68,0.4);">${PIP_ICONS.end}</button>
-      </div>
-    `);
-    pip.appendChild(ctrl);
-
-    // ── volume sheet (opened from the volume button) ──────────────────────────
-    const sheet = document.createElement("div");
-    sheet.id = "justus-pip-volume";
-    sheet.style.cssText = "position:absolute;inset:0;display:none;flex-direction:column;padding:6px 10px 8px;z-index:4;background:rgba(9,10,20,0.95);";
-    setHtml(sheet, `<button id="justus-btn-volume-close" title="Close volume" style="align-self:flex-end;width:26px;height:26px;border-radius:13px;background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.2);color:#fff;cursor:pointer;display:flex;align-items:center;justify-content:center;touch-action:manipulation;padding:0;flex:none;">${PIP_ICONS.close}</button>`);
-    sheet.appendChild(createVolumePanel());
-    pip.appendChild(sheet);
-
-    document.body.appendChild(pip);
-
-    pipContainer   = pip;
-    pipRemoteVideo = rv;
-    pipLocalVideo  = lv;
-    pipWaitOverlay = wait;
-    pipCtrlOverlay = ctrl;
-    pipVolumeSheet = sheet;
-    pipStatusText  = wait.querySelector("#justus-pip-status");
-
-    setupPipInteractions(pip, ctrl);
-    updatePipCtrlButtons();
+  async function fetchCallAccess() {
+    const res = await fetch(`${API_BASE}/api/livekit/token`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ roomName: partyId, identity: myId, name: myName || myKind }),
+    });
+    const access = res.ok ? await res.json() : null;
+    if (!access?.token || !access.wsUrl) throw new Error(`No access to the call (HTTP ${res.status})`);
+    return access;
   }
 
-  // ── PIP drag + tap-to-reveal controls ─────────────────────────────────────
-  function setupPipInteractions(pip, ctrl) {
-    let dragStartX = 0, dragStartY = 0;
-    let pipStartX = 0, pipStartY = 0;
-    let dragging = false, moved = false;
-    const DRAG_THRESHOLD = 8;
+  async function connectCall() {
+    const attempt = ++callAttempt;
+    const isCancelled = () => attempt !== callAttempt; // hung up (or started again) meanwhile
+    isLkConnecting = true;
+    renderPanel();
 
-    function getPoint(e) {
-      return e.touches ? e.touches[0] : e;
-    }
+    let room = null;
+    try {
+      await loadLiveKitSDK();
+      const LK = window.LivekitClient;
+      const access = await fetchCallAccess();
+      if (isCancelled()) return;
 
-    function onStart(e) {
-      if (e.target.closest("button, #justus-pip-volume")) return;
-      const pt = getPoint(e);
-      dragStartX = pt.clientX;
-      dragStartY = pt.clientY;
-      const r = pip.getBoundingClientRect();
-      pipStartX = r.left;
-      pipStartY = r.top;
-      dragging = true;
-      moved = false;
-      try { e.preventDefault(); } catch {}
-    }
-
-    function onMove(e) {
-      if (!dragging) return;
-      const pt = getPoint(e);
-      const dx = pt.clientX - dragStartX;
-      const dy = pt.clientY - dragStartY;
-      if (Math.abs(dx) > DRAG_THRESHOLD || Math.abs(dy) > DRAG_THRESHOLD) moved = true;
-      if (moved) {
-        const W = pip.offsetWidth, H = pip.offsetHeight;
-        const newX = Math.max(4, Math.min(window.innerWidth - W - 4, pipStartX + dx));
-        const newY = Math.max(4, Math.min(window.innerHeight - H - 4, pipStartY + dy));
-        pip.style.right  = "auto";
-        pip.style.bottom = "auto";
-        pip.style.left   = newX + "px";
-        pip.style.top    = newY + "px";
-        try { e.preventDefault(); } catch {}
-      }
-    }
-
-    function onEnd(e) {
-      if (!dragging) return;
-      dragging = false;
-      if (!moved) togglePipControls();
-      try { e.preventDefault(); } catch {}
-    }
-
-    // Touch (iOS primary path)
-    pip.addEventListener("touchstart", onStart, { passive: false });
-    window.addEventListener("touchmove", onMove, { passive: false });
-    window.addEventListener("touchend", onEnd, { passive: false });
-
-    // Pointer (desktop fallback)
-    pip.addEventListener("pointerdown", onStart);
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onEnd);
-
-    // Controls: prevent touch from bubbling to drag handler
-    ctrl.addEventListener("touchstart", (e) => e.stopPropagation(), { passive: true });
-
-    // Buttons
-    function pipBtn(id, fn) {
-      const btn = pip.querySelector("#" + id);
-      if (!btn) return;
-      btn.addEventListener("touchstart", (e) => { e.stopPropagation(); e.preventDefault(); fn(); schedulePipControlsHide(); }, { passive: false });
-      btn.addEventListener("click", (e) => { e.stopPropagation(); fn(); schedulePipControlsHide(); });
-    }
-
-    pipBtn("justus-btn-close", () => { pipContainer.style.display = "none"; });
-    pipBtn("justus-btn-end",   () => { leaveLiveKitCall(); });
-    pipBtn("justus-btn-mic",   () => { toggleMic(); });
-    pipBtn("justus-btn-cam",   () => { toggleCam(); });
-    pipBtn("justus-btn-flip",  () => { flipCamera(); });
-    pipBtn("justus-btn-volume",       () => { unlockCallAudio(); refreshVolumePanels(); pipVolumeSheet.style.display = "flex"; });
-    pipBtn("justus-btn-volume-close", () => { pipVolumeSheet.style.display = "none"; });
-  }
-
-  function togglePipControls() {
-    if (!pipCtrlOverlay) return;
-    const visible = pipCtrlOverlay.style.opacity === "1";
-    pipCtrlOverlay.style.opacity = visible ? "0" : "1";
-    pipCtrlOverlay.style.pointerEvents = visible ? "none" : "auto";
-    if (!visible) schedulePipControlsHide();
-  }
-
-  function schedulePipControlsHide() {
-    clearTimeout(ctrlHideTimer);
-    ctrlHideTimer = setTimeout(() => {
-      if (pipCtrlOverlay) { pipCtrlOverlay.style.opacity = "0"; pipCtrlOverlay.style.pointerEvents = "none"; }
-    }, 4000);
-  }
-
-  function restoreLocalVideoPreview() {
-    if (!pipLocalVideo || !localCameraStream || !isCamEnabled) return;
-    const vt = localCameraStream.getVideoTracks()[0];
-    if (!vt || vt.readyState !== "live") return;
-
-    const existing =
-      pipLocalVideo.srcObject instanceof MediaStream
-        ? pipLocalVideo.srcObject.getVideoTracks()[0]
-        : null;
-
-    if (existing !== vt) {
-      setVideoSrc(pipLocalVideo, new MediaStream([vt]));
-    } else if (pipLocalVideo.paused) {
-      pipLocalVideo.play().catch(() => {});
-    }
-    pipLocalVideo.style.display = "block";
-  }
-
-  function updatePipCtrlButtons() {
-    const micBtn = pipContainer?.querySelector("#justus-btn-mic");
-    const camBtn = pipContainer?.querySelector("#justus-btn-cam");
-    if (micBtn) {
-      micBtn.style.opacity = isMicEnabled ? "1" : "0.35";
-      setHtml(micBtn, isMicEnabled ? PIP_ICONS.mic : PIP_ICONS.micOff);
-    }
-    if (camBtn) {
-      camBtn.style.opacity = isCamEnabled ? "1" : "0.35";
-      setHtml(camBtn, isCamEnabled ? PIP_ICONS.cam : PIP_ICONS.camOff);
-    }
-  }
-
-  // Mirrors LiveKit's own Safari workaround in Track.ts:
-  //   - No `autoplay` attribute (iOS low-power mode shows pause overlay)
-  //   - srcObject assigned twice with setTimeout(0) to force WebKit repaint
-  //   - play() called exactly once, inside the timeout
-  function setVideoSrc(videoEl, stream) {
-    if (!videoEl || !stream) return;
-    videoEl.srcObject = stream;
-    setTimeout(() => {
-      videoEl.srcObject = stream;
-      videoEl.play().catch((err) => {
-        // AbortError = a second play() raced us; ignore.
-        if (err?.name !== "AbortError") console.warn("[JustUS] play():", err);
+      room = new LK.Room({
+        adaptiveStream: false,
+        dynacast: false,
+        publishDefaults: { simulcast: false, videoCodec: "vp8" },
       });
-    }, 0);
+      livekitRoom = room;
+      listenToCall(LK, room);
+
+      await room.connect(access.wsUrl, access.token);
+      if (isCancelled()) { room.disconnect(true); return; }
+      isVideoCallActive = true;
+      callFailures = 0;
+      room.remoteParticipants.forEach(addPerson);
+      renderPanel();
+      syncMic(); // sets the audio session, and restores the mic after a page load or a dropped connection
+      if (isCamEnabled) await startLocalCamera();
+    } catch (err) {
+      if (isCancelled()) return;
+      console.warn("[JustUS] Call:", err);
+      if (livekitRoom === room) livekitRoom = null;
+      callFailures++;
+      nextCallTry = Date.now() + Math.min(60000, 2500 * 2 ** callFailures);
+    } finally {
+      if (!isCancelled()) isLkConnecting = false;
+      renderPanel();
+    }
   }
 
-  // ── local camera via getUserMedia (bypasses LiveKit camera management) ─────
+  function addPerson(participant) {
+    const person = callPeople.get(participant.identity) || { name: "", track: null };
+    person.name = participant.name || "";
+    callPeople.set(participant.identity, person);
+    return person;
+  }
+
+  function listenToCall(LK, room) {
+    const on = (event, handler) =>
+      room.on(event, (...args) => {
+        if (livekitRoom !== room) return;
+        handler(...args);
+        renderPanel();
+      });
+    on(LK.RoomEvent.ParticipantConnected, addPerson);
+    on(LK.RoomEvent.ParticipantDisconnected, ({ identity }) => {
+      callPeople.delete(identity);
+      stopVoice(identity);
+    });
+    // Video goes to our own element through srcObject, not track.attach(); see setVideoSrc
+    on(LK.RoomEvent.TrackSubscribed, (track, _publication, participant) => {
+      const person = addPerson(participant);
+      if (track.kind === LK.Track.Kind.Video) person.track = track.mediaStreamTrack;
+      else playVoice(participant.identity, track);
+    });
+    on(LK.RoomEvent.TrackUnsubscribed, (track, _publication, participant) => {
+      const person = callPeople.get(participant.identity);
+      if (track.kind === LK.Track.Kind.Audio) stopVoice(participant.identity, track);
+      else if (person?.track === track.mediaStreamTrack) person.track = null;
+    });
+    on(LK.RoomEvent.AudioPlaybackStatusChanged, () => { isSoundBlocked = !room.canPlaybackAudio; });
+    on(LK.RoomEvent.Disconnected, () => {
+      // Dropped, not hung up: updateCall connects again, with the mic as it was
+      livekitRoom = null;
+      isVideoCallActive = false;
+      nextCallTry = Date.now() + 2500;
+      callPeople.clear();
+      stopAllVoices();
+      syncMic();
+    });
+  }
+
+  function allowSound() {
+    isSoundBlocked = false;
+    unlockCallAudio();
+    livekitRoom?.startAudio().catch(() => {});
+    voices.forEach((voice) => voice.el.play().catch(() => {}));
+    renderPanel();
+  }
+
+  function hangUp() {
+    callAttempt++;
+    isLkConnecting = false;
+    isSoundBlocked = false;
+    aloneSince = 0;
+    const room = livekitRoom;
+    livekitRoom = null;
+    isVideoCallActive = false;
+    isMicEnabled = false;
+    cameraRequest++;
+    stopLocalCamera(); // safe to stop hardware on hang up, unlike toggling
+    callPeople.clear();
+    stopAllVoices();
+    syncMic();
+    try { callAudioCtx?.suspend(); } catch {}
+    if (room) { try { room.disconnect(true); } catch {} }
+    renderPanel();
+  }
+
+  // ── own camera ─────────────────────────────────────────────────────────────
   async function startLocalCamera(force = false) {
-    if (!navigator.mediaDevices?.getUserMedia) {
-      addEventLog("⚠️ Camera is not available here", "System");
-      return;
-    }
     const request = ++cameraRequest;
     try {
+      if (!navigator.mediaDevices?.getUserMedia) throw new Error("no camera access here");
       const current = localCameraStream?.getVideoTracks()[0];
       if (!force && current?.readyState === "live") {
         current.enabled = isCamEnabled;
-        restoreLocalVideoPreview();
+        renderOwnCamera();
         if (cameraRoom !== livekitRoom) await publishCameraTrack(current);
         return;
       }
@@ -1766,10 +1991,10 @@
       await stopLocalCamera();
       const stream = await navigator.mediaDevices.getUserMedia({
         video: {
-          facingMode  : { ideal: currentFacingMode },
-          width       : { ideal: 480 },
-          height      : { ideal: 360 },
-          frameRate   : { ideal: 24 },
+          facingMode: { ideal: currentFacingMode },
+          width: { ideal: 480 },
+          height: { ideal: 360 },
+          frameRate: { ideal: 24 },
         },
         audio: false,
       });
@@ -1779,18 +2004,22 @@
         return;
       }
       localCameraStream = stream;
-      restoreLocalVideoPreview();
+      renderOwnCamera();
       await publishCameraTrack(stream.getVideoTracks()[0]);
     } catch (err) {
+      if (request !== cameraRequest) return;
       console.warn("[JustUS] Camera:", err);
-      addEventLog("⚠️ Camera — " + (err.message || err.name), "System");
+      isCamEnabled = false;
+      announce();
+      renderPanel();
+      showNotice("Can't use the camera. Allow it in the settings, then try again.");
     }
   }
 
   async function stopLocalCamera() {
     localCameraStream?.getTracks().forEach((t) => { try { t.stop(); } catch {} });
     localCameraStream = null;
-    if (pipLocalVideo) { pipLocalVideo.srcObject = null; pipLocalVideo.style.display = "none"; }
+    renderOwnCamera();
     await unpublishCamera();
   }
 
@@ -1817,852 +2046,30 @@
     }
   }
 
-  // ── token fetch ────────────────────────────────────────────────────────────
-  async function fetchLkToken(roomName, identity) {
-    for (let attempt = 1; attempt <= 3; attempt++) {
-      try {
-        const res = await fetch(`${API_BASE}/api/livekit/token`, {
-          method : "POST",
-          headers: { "Content-Type": "application/json" },
-          body   : JSON.stringify({ roomName, identity, name: currentUserName, isHost: !!isHost }),
-        });
-        if (res.ok) {
-          const d = await res.json();
-          if (d.token) return { token: d.token, wsUrl: d.wsUrl || "" };
-        }
-      } catch {}
-      if (attempt < 3) await new Promise(r => setTimeout(r, attempt * 800));
-    }
-    return null;
-  }
-
-  // ── connect ────────────────────────────────────────────────────────────────
-  async function connectLiveKitCall() {
-    if (!activeRoomId || isLkConnecting) return;
-    if (livekitRoom?.state === "connected") return;
-
-    const attempt = ++callAttempt;
-    const cancelled = () => attempt !== callAttempt; // hung up (or started again) meanwhile
-    isLkConnecting = true;
-    userHungUp = false;
-    buildPip();
-    if (pipStatusText) pipStatusText.textContent = "Connecting…";
-
-    let room = null;
-    try {
-      await loadLiveKitSDK();
-      const LK = window.LivekitClient;
-      const td = await fetchLkToken(activeRoomId, getLkIdentity());
-      if (cancelled()) return;
-      if (!td) throw new Error("Could not get video call token");
-
-      room = new LK.Room({
-        adaptiveStream : false,
-        dynacast       : false,
-        publishDefaults: { simulcast: false, videoCodec: "vp8" },
-      });
-      livekitRoom = room;
-
-      // Remote video ── use srcObject, not track.attach() on our element
-      room.on(LK.RoomEvent.TrackSubscribed, (track) => {
-        if (livekitRoom !== room) return;
-        if (track.kind === LK.Track.Kind.Video && pipRemoteVideo) {
-          setVideoSrc(pipRemoteVideo, new MediaStream([track.mediaStreamTrack]));
-          if (pipWaitOverlay) pipWaitOverlay.style.display = "none";
-        }
-        if (track.kind === LK.Track.Kind.Audio) playRemoteAudio(track);
-      });
-
-      room.on(LK.RoomEvent.TrackUnsubscribed, (track) => {
-        if (track.kind === LK.Track.Kind.Video && livekitRoom === room) {
-          if (pipRemoteVideo) pipRemoteVideo.srcObject = null;
-          if (pipWaitOverlay) pipWaitOverlay.style.display = "flex";
-        }
-        if (track.kind === LK.Track.Kind.Audio) stopRemoteAudio(track);
-        try { track.detach(); } catch {}
-      });
-
-      room.on(LK.RoomEvent.ParticipantDisconnected, () => {
-        if (livekitRoom !== room) return;
-        if (pipRemoteVideo) pipRemoteVideo.srcObject = null;
-        if (pipWaitOverlay) { pipWaitOverlay.style.display = "flex"; }
-        if (pipStatusText) pipStatusText.textContent = "Friend left call";
-      });
-
-      // iOS: WebKit pauses videos when app backgrounds; resume them
-      room.on(LK.RoomEvent.VideoPlaybackStatusChanged, () => {
-        if (!room.canPlaybackVideo) room.startVideo().catch(() => {});
-      });
-
-      room.on(LK.RoomEvent.Disconnected, () => onLkDisconnected(room));
-
-      await room.connect(td.wsUrl, td.token);
-      if (cancelled()) { room.disconnect(true); return; }
-      isVideoCallActive = true;
-      updateVideoPillState();
-      if (pipStatusText) pipStatusText.textContent = "Waiting for friend…";
-
-      syncMic(); // sets the audio session, and restores the mic after a dropped connection
-      if (isCamEnabled) await startLocalCamera();
-    } catch (err) {
-      if (cancelled()) return;
-      console.error("[JustUS] LiveKit:", err);
-      if (livekitRoom === room) livekitRoom = null; // so the next tap tries again
-      if (pipStatusText) pipStatusText.textContent = "Could not connect. Close and tap Video Call to retry.";
-    } finally {
-      if (!cancelled()) isLkConnecting = false;
-    }
-  }
-
-  // ── disconnect ─────────────────────────────────────────────────────────────
-  function onLkDisconnected(room) {
-    if (livekitRoom !== room) return; // an earlier call finishing its shutdown
-    const wasActive = isVideoCallActive;
-    livekitRoom = null;
-    isVideoCallActive = false;
-    stopRemoteAudio();
-    syncMic();
-    updateVideoPillState();
-    if (wasActive && activeRoomId) {
-      clearTimeout(reconnectTimer);
-      reconnectTimer = setTimeout(() => {
-        if (!userHungUp && activeRoomId && !livekitRoom) connectLiveKitCall();
-      }, 2500);
-    }
-  }
-
-  // ── hang up ────────────────────────────────────────────────────────────────
-  function leaveLiveKitCall() {
-    userHungUp = true;
-    callAttempt++;
-    isLkConnecting = false;
-    autoCallScheduled = false;
-    clearTimeout(reconnectTimer);
-    clearLkIdentity();
-
-    const room = livekitRoom;
-    livekitRoom = null;
-    isVideoCallActive = false;
-    isMicEnabled = false;
-    cameraRequest++;
-    stopLocalCamera(); // safe to stop hardware on hang up, unlike toggling
-    stopRemoteAudio();
-    syncMic();
-    try { callAudioCtx?.suspend(); } catch {}
-    if (room) { try { room.disconnect(true); } catch {} }
-
-    if (pipRemoteVideo) pipRemoteVideo.srcObject = null;
-    if (pipWaitOverlay) { pipWaitOverlay.style.display = "flex"; }
-    if (pipStatusText)  { pipStatusText.textContent = "Call ended"; }
-    if (pipVolumeSheet) { pipVolumeSheet.style.display = "none"; }
-    if (pipContainer)   { pipContainer.style.display = "none"; }
-    updatePipCtrlButtons();
-    updateVideoPillState();
-  }
-
-  // ── camera toggle ──────────────────────────────────────────────────────────
   async function toggleCam() {
     isCamEnabled = !isCamEnabled;
-    updatePipCtrlButtons();
-
-    if (localCameraStream) {
-      localCameraStream.getVideoTracks().forEach((t) => { t.enabled = isCamEnabled; });
-    }
-    if (lkLocalVideoTrack?.mediaStreamTrack) {
-      lkLocalVideoTrack.mediaStreamTrack.enabled = isCamEnabled;
-    }
-
-    if (pipLocalVideo) pipLocalVideo.style.display = isCamEnabled ? "block" : "none";
+    localCameraStream?.getVideoTracks().forEach((t) => { t.enabled = isCamEnabled; });
+    if (lkLocalVideoTrack?.mediaStreamTrack) lkLocalVideoTrack.mediaStreamTrack.enabled = isCamEnabled;
+    saveParty();
+    announce();
+    renderPanel();
     // The call may have started with the camera off, or iOS may have ended the capture
     if (isCamEnabled && livekitRoom?.state === "connected") await startLocalCamera();
   }
 
-  // ── flip camera ────────────────────────────────────────────────────────────
   async function flipCamera() {
     currentFacingMode = currentFacingMode === "user" ? "environment" : "user";
     if (isCamEnabled) await startLocalCamera(true);
     else await stopLocalCamera(); // stay off; the new side is used when it is switched on
   }
-
-  // ── show / hide PIP ────────────────────────────────────────────────────────
-  function toggleVideoCallWindow() {
-    if (!activeRoomId) {
-      addEventLog("⚠️ Join or create a watch party first", "System");
-      toggleDrawer();
-      return;
-    }
-    unlockCallAudio();
-    buildPip();
-    const pip = pipContainer;
-    if (!pip) return;
-
-    if (pip.style.display === "none" || !pip.style.display) {
-      pip.style.display = "block";
-      if (!livekitRoom && !isLkConnecting) connectLiveKitCall();
-    } else {
-      pip.style.display = "none";
-    }
-  }
-
-  // ── pill / drawer state ────────────────────────────────────────────────────
-  function updateVideoPillState() {
-    const dot  = shadow.getElementById("ju-video-dot");
-    const text = shadow.getElementById("ju-video-pill-text");
-    const pill = shadow.getElementById("ju-video-pill");
-    if (!pill) return;
-
-    if (!activeRoomId) { pill.classList.add("hidden"); return; }
-    pill.classList.remove("hidden");
-
-    if (isVideoCallActive) {
-      if (dot) dot.className = "status-dot active";
-      pill.classList.add("active");
-      if (text) text.textContent = "📹 In Call";
-    } else {
-      if (dot) dot.className = "status-dot idle";
-      pill.classList.remove("active");
-      if (text) text.textContent = "📹 Video Call";
-    }
-
-    const drawerBtn = shadow.getElementById("ju-drawer-video-btn");
-    if (drawerBtn) {
-      drawerBtn.className = `action-btn ${isVideoCallActive ? "emerald" : "indigo"}`;
-      drawerBtn.textContent = isVideoCallActive ? "📹 Open Video PIP" : "📹 Start / Join Video Call";
-    }
-  }
-
-  // Video call is user-initiated only — no auto-connect on party join.
-  function scheduleAutoVideoCall() {}
   // ─────────────────────────────────────────────────────────────────
-  function addEventLog(text, sender = "System", type = "event") {
-    const time = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-    const entry = { text, sender, time, type };
-    eventLogs.push(entry);
-    appendFeedItem(entry); // Incremental append — avoids O(n^2) full-feed rebuild per message.
-  }
-
-  // Escape peer-supplied strings before they touch innerHTML (prevents chat XSS).
-  function escapeOverlayHtml(value) {
-    return String(value == null ? "" : value)
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;")
-      .replace(/'/g, "&#39;");
-  }
-
-  function feedItemNode(e) {
-    const item = document.createElement("div");
-    item.className = "feed-item" + (e.type === "chat" ? " chat" : "");
-    setHtml(item, `
-        <div class="feed-header">
-          <span class="feed-sender">${escapeOverlayHtml(e.sender)}</span>
-          <span>${escapeOverlayHtml(e.time)}</span>
-        </div>
-        <div>${escapeOverlayHtml(e.text)}</div>
-      `);
-    return item;
-  }
-
-  function appendFeedItem(e) {
-    const feedEl = shadow.getElementById("ju-event-feed");
-    if (!feedEl) return;
-    feedEl.appendChild(feedItemNode(e));
-    feedEl.scrollTop = feedEl.scrollHeight;
-  }
-
-  function renderFeed() {
-    const feedEl = shadow.getElementById("ju-event-feed");
-    if (!feedEl) return;
-    feedEl.textContent = "";
-    const frag = document.createDocumentFragment();
-    for (const e of eventLogs) frag.appendChild(feedItemNode(e));
-    feedEl.appendChild(frag);
-    feedEl.scrollTop = feedEl.scrollHeight;
-  }
-
+  // PLAYBACK SYNC
+  // Play, pause and jumps from anyone apply to everyone. The regular position corrections
+  // come from the leader only: with three or more devices, one that is buffering would
+  // otherwise keep pulling the rest back.
   // ─────────────────────────────────────────────────────────────────
-  // DRAWER RENDERING
-  // ─────────────────────────────────────────────────────────────────
-  let currentTab = "host"; // 'host' | 'join'
-
-  function renderDrawerContent() {
-    if (!activeRoomId) {
-      // Idle Screen (Host / Join)
-      setHtml(drawer, `
-        <div class="drawer-header">
-          <div class="brand-title">
-            <img src="${API_BASE}/logo.png" style="width: 22px; height: 22px; border-radius: 6px; object-fit: cover;" />
-            <span>JustUS Watch Party</span>
-          </div>
-          <button class="close-btn" id="ju-close-drawer">✕</button>
-        </div>
-
-        <div class="tabs-bar">
-          <button class="tab-btn ${currentTab === "host" ? "active" : ""}" id="ju-tab-host">🎉 Host Party</button>
-          <button class="tab-btn ${currentTab === "join" ? "active" : ""}" id="ju-tab-join">🍿 Join Party</button>
-        </div>
-
-        <div class="drawer-body">
-          <div style="display: flex; flex-direction: column; gap: 4px;">
-            <label style="font-size: 10px; font-weight: 700; color: #94A3B8;">YOUR NAME</label>
-            <input type="text" id="ju-username-input" class="input-field" value="${escapeOverlayHtml(currentUserName)}" placeholder="Enter your name" />
-          </div>
-
-          ${
-            currentTab === "host"
-              ? `
-            <div style="background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.06); border-radius: 12px; padding: 12px; font-size: 11px; color: #CBD5E1;">
-              <strong>Host Mode:</strong> Start a party for the currently playing video. A shareable invite link will be generated for your friends on iPad, iPhone, and Desktop.
-            </div>
-            <button class="action-btn" id="ju-create-party-btn">🎉 Create Watch Party</button>
-          `
-              : `
-            <div style="display: flex; flex-direction: column; gap: 4px;">
-              <label style="font-size: 10px; font-weight: 700; color: #94A3B8;">ROOM CODE / INVITE URL</label>
-              <input type="text" id="ju-room-code-input" class="input-field" placeholder="e.g. ju_abc123 or paste link" />
-            </div>
-            <button class="action-btn indigo" id="ju-join-party-btn">🍿 Join Watch Party</button>
-          `
-          }
-        </div>
-      `);
-
-      shadow.getElementById("ju-close-drawer")?.addEventListener("click", (e) => closeDrawer(e));
-      shadow.getElementById("ju-tab-host")?.addEventListener("click", () => {
-        currentTab = "host";
-        renderDrawerContent();
-      });
-      shadow.getElementById("ju-tab-join")?.addEventListener("click", () => {
-        currentTab = "join";
-        renderDrawerContent();
-      });
-
-      const nameInput = shadow.getElementById("ju-username-input");
-      if (nameInput) {
-        nameInput.addEventListener("change", (e) => {
-          currentUserName = e.target.value.trim() || currentUserName;
-          saveSetting("justus_username", currentUserName);
-        });
-      }
-
-      shadow.getElementById("ju-create-party-btn")?.addEventListener("click", () => {
-        const u = shadow.getElementById("ju-username-input")?.value.trim();
-        if (u) {
-          currentUserName = u;
-          saveSetting("justus_username", u);
-        }
-        createParty();
-      });
-
-      shadow.getElementById("ju-join-party-btn")?.addEventListener("click", () => {
-        const codeInput = shadow.getElementById("ju-room-code-input")?.value.trim();
-        const u = shadow.getElementById("ju-username-input")?.value.trim();
-        if (u) {
-          currentUserName = u;
-          saveSetting("justus_username", u);
-        }
-        if (codeInput) {
-          joinParty(codeInput);
-        }
-      });
-    } else {
-      // Active Party Screen (Event feed, Presence, Chat, Sync, Video Call)
-      const inviteUrl = `${API_BASE}/join/${activeRoomId}`;
-      setHtml(drawer, `
-        <div class="drawer-header">
-          <div class="brand-title">
-            <img src="${API_BASE}/logo.png" style="width: 20px; height: 20px; border-radius: 6px; object-fit: cover;" />
-            <span class="status-dot"></span>
-            <span>Party Active</span>
-          </div>
-          <div style="display: flex; align-items: center; gap: 8px;">
-            <button class="action-header-btn" id="ju-leave-party" title="Leave Party">Leave</button>
-            <button class="close-btn" id="ju-minimize-drawer" title="Minimize / Hide Sidebar">✕</button>
-          </div>
-        </div>
-
-        <div class="drawer-body">
-          <div class="party-active-card">
-            <div style="display: flex; justify-content: space-between; align-items: center; font-size: 11px;">
-              <span style="color: #94A3B8;">Room Code:</span>
-              <strong style="color: #fff; letter-spacing: 0.5px;">${escapeOverlayHtml(activeRoomId)}</strong>
-            </div>
-            <div class="room-badge">
-              <span style="color: #94A3B8; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${escapeOverlayHtml(inviteUrl)}</span>
-              <button class="copy-btn" id="ju-copy-invite">📋 Copy</button>
-            </div>
-          </div>
-
-          <!-- Video Call Section Inside Sidebar -->
-          <div class="party-active-card" style="background: ${isVideoCallActive ? 'rgba(16, 185, 129, 0.08)' : 'rgba(99, 102, 241, 0.08)'}; border-color: ${isVideoCallActive ? 'rgba(16, 185, 129, 0.3)' : 'rgba(99, 102, 241, 0.3)'};">
-            <div style="display: flex; justify-content: space-between; align-items: center;">
-              <div style="display: flex; align-items: center; gap: 6px;">
-                <span class="status-dot ${isVideoCallActive ? 'active' : 'idle'}"></span>
-                <span style="font-size: 11px; font-weight: 700; color: #F1F5F9;">FaceTime / Video Call</span>
-              </div>
-              <span style="font-size: 10px; font-weight: 600; color: ${isVideoCallActive ? '#10B981' : '#A5B4FC'};">
-                ${isVideoCallActive ? "🟢 Active" : "Ready"}
-              </span>
-            </div>
-            <button class="action-btn ${isVideoCallActive ? 'emerald' : 'indigo'}" id="ju-drawer-video-btn" style="padding: 10px; font-size: 12px; margin-top: 4px;">
-              ${isVideoCallActive ? "📹 Open Video PIP Window" : "📹 Start / Join Video Call"}
-            </button>
-          </div>
-
-          <div class="party-active-card" id="ju-drawer-volume">
-            <span style="font-size: 11px; font-weight: 700; color: #F1F5F9;">Volume</span>
-          </div>
-
-          <div style="display: flex; justify-content: space-between; align-items: center; font-size: 11px; font-weight: 700; color: #94A3B8; padding: 0 2px;">
-            <span>LIVE EVENT FEED</span>
-            <span id="ju-participant-count" style="color: #10B981;">🟢 1 Online</span>
-          </div>
-
-          <div class="event-feed" id="ju-event-feed"></div>
-
-          <div class="reactions-bar">
-            <button class="reaction-btn" data-emoji="❤️">❤️</button>
-            <button class="reaction-btn" data-emoji="😂">😂</button>
-            <button class="reaction-btn" data-emoji="🍿">🍿</button>
-            <button class="reaction-btn" data-emoji="🔥">🔥</button>
-            <button class="reaction-btn" data-emoji="😮">😮</button>
-            <button class="reaction-btn" data-emoji="👏">👏</button>
-          </div>
-
-          <form id="ju-chat-form" class="chat-input-bar">
-            <input type="text" id="ju-chat-input" class="input-field" placeholder="Send a message to room..." />
-            <button type="submit" class="action-btn indigo" style="width: auto; padding: 0 14px;">➔</button>
-          </form>
-        </div>
-      `);
-      shadow.getElementById("ju-drawer-volume")?.appendChild(createVolumePanel());
-
-      shadow.getElementById("ju-minimize-drawer")?.addEventListener("click", (e) => closeDrawer(e));
-      shadow.getElementById("ju-leave-party")?.addEventListener("click", leaveParty);
-      shadow.getElementById("ju-drawer-video-btn")?.addEventListener("click", () => {
-        toggleVideoCallWindow();
-      });
-      shadow.getElementById("ju-copy-invite")?.addEventListener("click", () => {
-        navigator.clipboard.writeText(inviteUrl);
-        const btn = shadow.getElementById("ju-copy-invite");
-        if (btn) {
-          btn.textContent = "✓ Copied";
-          setTimeout(() => (btn.textContent = "📋 Copy"), 2000);
-        }
-      });
-
-      // Quick Reactions
-      shadow.querySelectorAll(".reaction-btn").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          const emoji = btn.getAttribute("data-emoji");
-          if (emoji && activeChannel) {
-            sendChat(emoji);
-          }
-        });
-      });
-
-      // Chat Form
-      shadow.getElementById("ju-chat-form")?.addEventListener("submit", (e) => {
-        e.preventDefault();
-        const input = shadow.getElementById("ju-chat-input");
-        if (input && input.value.trim()) {
-          sendChat(input.value.trim());
-          input.value = "";
-        }
-      });
-
-      renderFeed();
-    }
-  }
-
-  function updatePillState() {
-    const dot = shadow.getElementById("ju-status-dot");
-    const text = shadow.getElementById("ju-pill-text");
-    const vPill = shadow.getElementById("ju-video-pill");
-    if (!dot || !text) return;
-    if (activeRoomId) {
-      dot.className = "status-dot";
-      text.textContent = `👥 Party: ${activeRoomId}`;
-      if (vPill) vPill.classList.remove("hidden");
-    } else {
-      dot.className = "status-dot idle";
-      text.textContent = "🎉 Watch Party";
-      if (vPill) vPill.classList.add("hidden");
-    }
-    updateVideoPillState();
-  }
-
-  // ─────────────────────────────────────────────────────────────────
-  // PARTY LIFECYCLE & SYNC LOGIC
-  // ─────────────────────────────────────────────────────────────────
-  function generateRoomCode() {
-    const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-    let result = "";
-    for (let i = 0; i < 6; i++) {
-      result += chars.charAt(Math.floor(Math.random() * chars.length));
-    }
-    return result;
-  }
-
-  function createParty() {
-    const newRoomId = generateRoomCode();
-    isHost = true;
-    activeRoomId = newRoomId;
-    isInitialSyncCompleted = true;
-    savePartyState();
-
-    loadSupabase(() => {
-      const nowIso = new Date().toISOString();
-      const roomPayload = {
-        id: newRoomId,
-        host_id: currentUserName,
-        // The rooms table only accepts netflix, prime and generic
-        service: /primevideo|amazon/.test(window.location.hostname)
-          ? "prime"
-          : window.location.hostname.includes("netflix")
-          ? "netflix"
-          : "generic",
-        video_url: window.location.href,
-        title: document.title || "JustUS Watch Party",
-        playback_time: 0,
-        is_playing: false,
-        created_at: nowIso,
-        updated_at: nowIso,
-      };
-
-      // 1. Direct Supabase insert
-      if (supabaseClient) {
-        supabaseClient
-          .from("rooms")
-          .upsert(roomPayload, { onConflict: "id" })
-          .then(({ error }) => {
-            if (error) {
-              console.warn("[JustUS] Direct room create warning:", error.message);
-            } else {
-              console.log("[JustUS] Room created in Supabase:", newRoomId);
-            }
-          })
-          .catch(() => {});
-      }
-
-      // 2. Post to Vercel Room API
-      fetch(`${API_BASE}/api/rooms`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          customId: newRoomId,
-          service: roomPayload.service,
-          videoUrl: roomPayload.video_url,
-          title: roomPayload.title,
-          hostId: currentUserName,
-        }),
-      }).catch(() => {});
-
-      // 3. Connect Realtime Sync
-      connectRealtimeChannel(newRoomId, true);
-      addEventLog(`🎉 ${currentUserName} created watch party [${newRoomId}]!`, currentUserName);
-      updatePillState();
-      renderDrawerContent();
-    });
-  }
-
-  function joinParty(codeOrUrl) {
-    let cleanCode = codeOrUrl.trim().toUpperCase();
-    if (cleanCode.includes("/JOIN/")) {
-      cleanCode = cleanCode.split("/JOIN/")[1].split(/[?#/]/)[0];
-    } else if (cleanCode.includes("/PARTY/")) {
-      cleanCode = cleanCode.split("/PARTY/")[1].split(/[?#/]/)[0];
-    } else if (cleanCode.includes("JUSTUS=")) {
-      cleanCode = cleanCode.split("JUSTUS=")[1].split("&")[0];
-    }
-    isHost = false;
-    activeRoomId = cleanCode;
-    isInitialSyncCompleted = false;
-    savePartyState();
-
-    loadSupabase(() => {
-      connectRealtimeChannel(cleanCode, false);
-      addEventLog(`🍿 You joined party [${cleanCode}]`, currentUserName);
-      updatePillState();
-      renderDrawerContent();
-    });
-  }
-
-  // Whether the URL is a page for one title, as opposed to a home or browse page.
-  function isVideoPageUrl(url) {
-    return ["/watch", "/title/", "/video/", "/detail/"].some((part) => url.includes(part));
-  }
-
-  // Tracking parameters differ between viewers, so comparing whole URLs would reload people
-  // who are already in the right place. Mirrors isSameVideo in extension/src/shared/room-utils.ts.
-  function isSameVideoUrl(url1, url2) {
-    if (!url1 || !url2) return false;
-    const key = (raw) => {
-      const url = new URL(raw, window.location.origin);
-      const youtubeId = url.searchParams.get("v");
-      if (youtubeId) return `v=${youtubeId}`;
-      const primeId = url.pathname.match(/\/detail\/([^/]+)/);
-      if (primeId) return `detail=${primeId[1]}`;
-      return url.pathname.replace(/\/ref=.*$/, "").replace(/\/$/, "");
-    };
-    try {
-      return key(url1) === key(url2);
-    } catch (e) {
-      return url1.split("#")[0] === url2.split("#")[0];
-    }
-  }
-
-  // Guests open the host's title if they are not on it yet. Returns true when navigating away.
-  function followHostTo(videoUrl) {
-    if (!videoUrl || isHost) return false;
-    const targetUrl = normalizeStreamingUrl(videoUrl);
-    if (!isVideoPageUrl(targetUrl) || isSameVideoUrl(window.location.href, targetUrl)) return false;
-
-    // Prime can answer one title's address with another's; don't reload forever over that
-    const FOLLOW_KEY = "justus_followed";
-    try {
-      const last = JSON.parse(sessionStorage.getItem(FOLLOW_KEY) || "null");
-      if (last && last.url === targetUrl && Date.now() - last.at < 60000) return false;
-      sessionStorage.setItem(FOLLOW_KEY, JSON.stringify({ url: targetUrl, at: Date.now() }));
-    } catch (e) {}
-
-    const url = new URL(targetUrl);
-    if (url.pathname.includes("/detail/")) url.searchParams.set("autoplay", "1"); // open Prime's player
-    url.hash = "justus=" + activeRoomId;
-    window.location.href = url.toString();
-    return true;
-  }
-
-  function requestPartyState() {
-    activeChannel?.send({
-      type: "broadcast",
-      event: "REQUEST_STATE",
-      payload: { sender: currentUserName, sentAt: Date.now() },
-    });
-  }
-
-  function normalizeStreamingUrl(rawUrl) {
-    if (!rawUrl) return rawUrl;
-    try {
-      const u = new URL(rawUrl, window.location.origin);
-      if (window.location.hostname.includes("youtube") && u.hostname.includes("youtube")) {
-        u.hostname = window.location.hostname;
-      }
-      return u.toString();
-    } catch (e) {
-      return rawUrl;
-    }
-  }
-
-  let historyLoadedFor = null; // room whose past messages are already in the feed
-
-  function connectRealtimeChannel(roomId, asHost) {
-    if (!supabaseClient) return;
-
-    if (activeChannel) {
-      supabaseClient.removeChannel(activeChannel);
-      activeChannel = null;
-    }
-
-    activeChannel = supabaseClient.channel(`party:${roomId}`, {
-      config: { broadcast: { self: false }, presence: { key: currentUserName } },
-    });
-
-    activeChannel
-      .on("broadcast", { event: "PLAY" }, ({ payload }) => handleRemotePlay(payload))
-      .on("broadcast", { event: "PAUSE" }, ({ payload }) => handleRemotePause(payload))
-      .on("broadcast", { event: "SEEK" }, ({ payload }) => handleRemoteSeek(payload))
-      .on("broadcast", { event: "SYNC_HEARTBEAT" }, ({ payload }) => handleRemoteHeartbeat(payload))
-      .on("broadcast", { event: "REQUEST_STATE" }, ({ payload }) => handleRequestState(payload))
-      .on("broadcast", { event: "STATE_RESPONSE" }, ({ payload }) => handleStateResponse(payload))
-      .on("broadcast", { event: "HOST_LEFT" }, () => {
-        addEventLog("👋 Host ended the watch party", "System");
-        leaveParty(false);
-      })
-      .on("broadcast", { event: "USER_JOINED" }, ({ payload }) => {
-        if (payload.userName && payload.userName !== currentUserName) {
-          addEventLog(`🍿 ${payload.userName} joined the watch party`, payload.userName);
-        }
-      })
-      .on("broadcast", { event: "CHAT" }, ({ payload }) => {
-        addEventLog(payload.text, payload.sender, "chat");
-      })
-      .on("broadcast", { event: "VIDEO_CHANGED" }, ({ payload }) => {
-        if (followHostTo(payload.videoUrl)) {
-          addEventLog(`🎬 Host opened: ${payload.title || "Selected Video"}`, payload.sender);
-        }
-      })
-      .on("presence", { event: "sync" }, () => {
-        const state = activeChannel.presenceState();
-        const count = Math.max(1, Object.keys(state).length);
-        const countEl = shadow.getElementById("ju-participant-count");
-        if (countEl) countEl.textContent = `🟢 ${count} Online`;
-      })
-      .subscribe((status) => {
-        if (status === "SUBSCRIBED") {
-          activeChannel.track({ userName: currentUserName, isHost: asHost, joinedAt: Date.now() });
-          activeChannel.send({
-            type: "broadcast",
-            event: "USER_JOINED",
-            payload: { userName: currentUserName, isHost: asHost, sentAt: Date.now() },
-          });
-
-          startHeartbeat();
-
-          if (!asHost) requestPartyState();
-
-          // Reconnects land here again; the feed already has the past messages then
-          if (historyLoadedFor === roomId) return;
-          historyLoadedFor = roomId;
-
-          // Fetch past chat messages from Supabase directly & API fallback
-          if (supabaseClient) {
-            supabaseClient
-              .from("chat_messages")
-              .select("sender, message, created_at")
-              .eq("room_id", roomId)
-              .order("created_at", { ascending: true })
-              .limit(100)
-              .then(({ data, error }) => {
-                if (data && !error && Array.isArray(data) && data.length > 0) {
-                  data.forEach((m) => {
-                    addEventLog(m.message, m.sender, "chat");
-                  });
-                } else {
-                  fetch(`${API_BASE}/api/chat?roomId=${encodeURIComponent(roomId)}`)
-                    .then((res) => res.json())
-                    .then((data) => {
-                      if (data && data.messages && Array.isArray(data.messages)) {
-                        data.messages.forEach((msg) => {
-                          addEventLog(msg.text, msg.sender, "chat");
-                        });
-                      }
-                    })
-                    .catch(() => {});
-                }
-              })
-              .catch(() => {});
-          } else {
-            fetch(`${API_BASE}/api/chat?roomId=${encodeURIComponent(roomId)}`)
-              .then((res) => res.json())
-              .then((data) => {
-                if (data && data.messages && Array.isArray(data.messages)) {
-                  data.messages.forEach((msg) => {
-                    addEventLog(msg.text, msg.sender, "chat");
-                  });
-                }
-              })
-              .catch(() => {});
-          }
-        }
-      });
-
-    attachLocalPlayerListeners();
-  }
-
-  function sendChat(text) {
-    if (!activeChannel) return;
-    const payload = { sender: currentUserName, text, time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) };
-    activeChannel.send({ type: "broadcast", event: "CHAT", payload });
-    addEventLog(text, currentUserName, "chat");
-
-    if (activeRoomId) saveChatMessage(activeRoomId, text.trim());
-  }
-
-  // Save each message once: the API is only a fallback for the direct insert.
-  async function saveChatMessage(roomId, message) {
-    try {
-      const { error } = await supabaseClient.from("chat_messages").insert({
-        room_id: roomId,
-        sender: currentUserName,
-        message,
-        created_at: new Date().toISOString(),
-      });
-      if (!error) return;
-    } catch {}
-    fetch(`${API_BASE}/api/chat`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ roomId, sender: currentUserName, text: message }),
-    }).catch(() => {});
-  }
-// Mirrors extension/src/shared/sync-core.ts — keep in lock-step with that file.
-const SYNC = {
-  HEARTBEAT_INTERVAL_MS: 2000,
-  USER_ACTION_GRACE_MS: 3500,
-  SYNC_ACTION_COOLDOWN_MS: 400,
-  RATE_DEADBAND_S: 0.15,
-  RATE_FAST: 1.04,
-  RATE_SLOW: 0.96,
-  HARD_SEEK_WHILE_PLAYING_S: 1.2,
-  HARD_SEEK_WHILE_PAUSED_S: 0.2,
-  HEARTBEAT_MAX_LATENCY_S: 0.4,
-  PLAY_MAX_LATENCY_S: 1.5,
-  EVENT_SEEK_THRESHOLD_S: 0.35,
-  MIN_MEANINGFUL_TIME_S: 0.5,
-};
-
-function clampLatencySeconds(sentAt, now, maxSeconds) {
-  return Math.max(0, Math.min(maxSeconds, (now - sentAt) / 1000));
-}
-
-function expectedRemoteTime(payloadTime, isPlaying, latencySeconds) {
-  return isPlaying ? payloadTime + latencySeconds : payloadTime;
-}
-
-function playTargetTime(payloadTime, sentAt, now) {
-  const latency = Math.max(0, (now - sentAt) / 1000);
-  return payloadTime + (latency > 0 && latency < SYNC.PLAY_MAX_LATENCY_S ? latency : 0);
-}
-
-function shouldSeek(currentTime, targetTime, threshold = SYNC.EVENT_SEEK_THRESHOLD_S) {
-  return targetTime > 1.0 && Math.abs(currentTime - targetTime) > threshold;
-}
-
-  function computeHeartbeatCorrection(input) {
-    const latency = clampLatencySeconds(input.sentAt, input.now, SYNC.HEARTBEAT_MAX_LATENCY_S);
-    const expected = expectedRemoteTime(input.payloadTime, input.isPlaying, latency);
-    const delta = expected - input.currentTime;
-    const drift = Math.abs(delta);
-    const correction = {};
-
-    if (input.isPlaying) {
-      correction.ensurePlaying = true;
-      if (drift > SYNC.HARD_SEEK_WHILE_PLAYING_S && expected > SYNC.MIN_MEANINGFUL_TIME_S) {
-        correction.seekTo = expected;
-        correction.playbackRate = 1.0;
-      } else if (delta > SYNC.RATE_DEADBAND_S) {
-        correction.playbackRate = SYNC.RATE_FAST;
-      } else if (delta < -SYNC.RATE_DEADBAND_S) {
-        correction.playbackRate = SYNC.RATE_SLOW;
-      } else {
-        correction.playbackRate = 1.0;
-      }
-    } else {
-      correction.playbackRate = 1.0;
-      correction.ensurePaused = true;
-      if (drift > SYNC.HARD_SEEK_WHILE_PAUSED_S && expected > SYNC.MIN_MEANINGFUL_TIME_S) {
-        correction.seekTo = expected;
-      }
-    }
-    return correction;
-  }
-
-  function computeHeartbeatPositionCorrection(input, localIsPlaying) {
-    if (localIsPlaying !== input.isPlaying) return {};
-    const full = computeHeartbeatCorrection(input);
-    const correction = {};
-    if (full.seekTo !== undefined) correction.seekTo = full.seekTo;
-    if (full.playbackRate !== undefined) correction.playbackRate = full.playbackRate;
-    return correction;
-  }
-
-  // Handlers do not filter on sender name: the channel never echoes our own events
-  // (self: false), and two people may have picked the same name.
   let lastUserActionTime = 0;
   let lastHeartbeatAt = 0;
-
   let syncLockId = 0;
 
   // Blocks outgoing events while a remote action runs, including one that takes a while (Prime).
@@ -2682,87 +2089,92 @@ function shouldSeek(currentTime, targetTime, threshold = SYNC.EVENT_SEEK_THRESHO
     }
   }
 
-  // Before a guest has opened the movie there is nothing to move; they sync once it plays.
-  function isWaitingForPlayer(sender) {
-    if (isPlayerReady()) return false;
-    addEventLog("🍿 Is watching. Press play on the movie to join in", sender);
-    return true;
+  // Someone still on another movie must not move this one.
+  function isAboutMyMovie(payload) {
+    return Number.isFinite(payload.time) && isSameVideo(payload.url, movieUrl());
+  }
+
+  function goToParty(payload, isPlaying) {
+    isSynced = true;
+    applySyncPlayerAction(() => {
+      const now = Date.now();
+      const target = isPlaying ? playTargetTime(payload.time, payload.sentAt || now, now) : payload.time;
+      return moveWithParty(target > SYNC.MIN_MEANINGFUL_TIME_S ? target : null, isPlaying);
+    });
+    if (isPlaying) checkItStarted();
+  }
+
+  // Browsers may refuse to start a video that nobody touched.
+  let startCheck = null;
+  function checkItStarted() {
+    clearTimeout(startCheck);
+    startCheck = setTimeout(() => {
+      if (isInParty() && isPartyPlaying && !isHeld && !isMyAd && isWatching() && !isVideoPlaying()) {
+        showNotice("Press play on the movie to catch up");
+      }
+    }, 6000);
   }
 
   function handleRemotePlay(payload) {
-    isInitialSyncCompleted = true;
-    const sender = payload.sender || "Friend";
-    const timeStr = formatTime(payload.time);
-    addEventLog(`▶️ Played video at ${timeStr}`, sender);
-    if (isWaitingForPlayer(sender)) return;
+    if (!isAboutMyMovie(payload)) return;
+    if (!isWatching()) {
+      showNotice(`${labelOf(payload.from)} is watching. Press play to join in`);
+      return;
+    }
+    showNotice(`Played by ${labelOf(payload.from)}`);
     lastUserActionTime = Date.now();
+    if (!isSynced) { goToParty(payload, true); return; }
     applySyncPlayerAction(() => {
       const now = Date.now();
       const target = playTargetTime(payload.time, payload.sentAt || now, now);
-      return syncPlayerTo(shouldSeek(getCurrentVideoTime(), target) ? target : null, true);
+      return moveWithParty(shouldSeek(getPartyPlace(), target) ? target : null, true);
     });
+    checkItStarted();
   }
 
   function handleRemotePause(payload) {
-    isInitialSyncCompleted = true;
-    const sender = payload.sender || "Friend";
-    const timeStr = formatTime(payload.time);
-    addEventLog(`⏸️ Paused video at ${timeStr}`, sender);
-    if (!isPlayerReady()) return;
+    if (!isAboutMyMovie(payload)) return;
+    if (!isWatching()) return;
+    showNotice(`Paused by ${labelOf(payload.from)}`);
+    isSynced = true;
     lastUserActionTime = Date.now();
     applySyncPlayerAction(() => {
       const isOff =
         payload.time > SYNC.MIN_MEANINGFUL_TIME_S &&
-        Math.abs(getCurrentVideoTime() - payload.time) > SYNC.HARD_SEEK_WHILE_PAUSED_S;
-      return syncPlayerTo(isOff ? payload.time : null, false);
+        Math.abs(getPartyPlace() - payload.time) > SYNC.HARD_SEEK_WHILE_PAUSED_S;
+      return moveWithParty(isOff ? payload.time : null, false);
     });
   }
 
   function handleRemoteSeek(payload) {
-    if (!payload || payload.time < SYNC.MIN_MEANINGFUL_TIME_S) return;
-    isInitialSyncCompleted = true;
-    const sender = payload.sender || "Friend";
-    const timeStr = formatTime(payload.time);
-    const current = getCurrentVideoTime();
-    if (Math.abs(current - payload.time) < SYNC.EVENT_SEEK_THRESHOLD_S) return;
-
-    addEventLog(`⏩ Jumped to ${timeStr}`, sender);
-    if (!isPlayerReady()) return;
+    if (!isAboutMyMovie(payload) || payload.time < SYNC.MIN_MEANINGFUL_TIME_S || !isWatching()) return;
+    if (Math.abs(getPartyPlace() - payload.time) < SYNC.EVENT_SEEK_THRESHOLD_S) return;
+    showNotice(`${labelOf(payload.from)} jumped to ${formatTime(payload.time)}`);
     lastUserActionTime = Date.now();
-    applySyncPlayerAction(() => syncPlayerTo(payload.time, isVideoPlaying()));
+    if (!isSynced) { goToParty(payload, !!payload.isPlaying); return; }
+    applySyncPlayerAction(() => moveWithParty(payload.time, isHeld || isMyAd ? isPartyPlaying : isVideoPlaying()));
   }
 
   function handleRemoteHeartbeat(payload) {
+    if (payload.from !== pickLeader(members)?.id || !isAboutMyMovie(payload)) return;
     lastHeartbeatAt = Date.now();
-    if (isSyncActionInProgress) return;
-
+    if (isSyncActionInProgress || isHeld || isMyAd || !isWatching()) return;
     if (Date.now() - lastUserActionTime < SYNC.USER_ACTION_GRACE_MS) return;
-
-    if (followHostTo(payload.videoUrl)) return;
-    if (!isPlayerReady()) return;
 
     const now = Date.now();
     const localPlaying = isVideoPlaying();
     const remotePlaying = !!payload.isPlaying;
-
-    if (!isInitialSyncCompleted) {
-      isInitialSyncCompleted = true;
-      applySyncPlayerAction(() => {
-        const target = playTargetTime(payload.time, payload.sentAt || now, now);
-        return syncPlayerTo(target > SYNC.MIN_MEANINGFUL_TIME_S ? target : null, remotePlaying);
-      });
-      return;
-    }
+    if (!isSynced) { goToParty(payload, remotePlaying); return; }
 
     // Reconcile play state when explicit PLAY/PAUSE was missed (safe: sync lock blocks echo).
     if (remotePlaying !== localPlaying) {
-      applySyncPlayerAction(() => syncPlayerTo(null, remotePlaying));
+      applySyncPlayerAction(() => moveWithParty(null, remotePlaying));
       return;
     }
 
     const correction = computeHeartbeatPositionCorrection(
       {
-        currentTime: getCurrentVideoTime(),
+        currentTime: getMovieTime(),
         payloadTime: payload.time,
         isPlaying: remotePlaying,
         sentAt: payload.sentAt || now,
@@ -2770,104 +2182,68 @@ function shouldSeek(currentTime, targetTime, threshold = SYNC.EVENT_SEEK_THRESHO
       },
       localPlaying
     );
-
-    applySyncPlayerAction(() => {
-      if (correction.playbackRate !== undefined) setPlaybackRate(correction.playbackRate);
-      if (correction.seekTo !== undefined) return syncPlayerTo(correction.seekTo, remotePlaying);
-    });
+    // Only a jump may block this person's own play and pause; this runs every two seconds
+    if (correction.playbackRate !== undefined) setPlaybackRate(correction.playbackRate);
+    if (correction.seekTo !== undefined) {
+      applySyncPlayerAction(() => moveWithParty(correction.seekTo, remotePlaying));
+    }
   }
 
   function handleRequestState(payload) {
-    // A peer that has not synced yet would answer with the wrong position
-    if (!activeChannel || !isInitialSyncCompleted) return;
-    if (!isHost && !isPlayerReady()) return;
-    activeChannel.send({
-      type: "broadcast",
-      event: "STATE_RESPONSE",
-      payload: {
-        time: getCurrentVideoTime(),
-        isPlaying: isVideoPlaying(),
-        videoUrl: window.location.href,
-        title: document.title,
-        sender: currentUserName,
-        isHost: isHost,
-        sentAt: Date.now(),
-      },
-    });
+    // Someone who has not caught up yet would answer with the wrong position
+    if (!isSynced || isMyAd || !isWatching() || !isSameVideo(payload.url, movieUrl())) return;
+    const isPlaying = isHeld || isSyncActionInProgress ? isPartyPlaying : isVideoPlaying();
+    sendToParty("STATE_RESPONSE", { to: payload.from, time: getMovieTime(), isPlaying });
   }
 
   function handleStateResponse(payload) {
-    if (isInitialSyncCompleted) return;
-    if (followHostTo(payload.videoUrl)) return;
-    if (!isPlayerReady()) return;
-    isInitialSyncCompleted = true;
-
-    const now = Date.now();
-    applySyncPlayerAction(() => {
-      const target = playTargetTime(payload.time, payload.sentAt || now, now);
-      return syncPlayerTo(target > SYNC.MIN_MEANINGFUL_TIME_S ? target : null, !!payload.isPlaying);
-    });
+    if (payload.to !== myId || isSynced || !isAboutMyMovie(payload) || !isWatching()) return;
+    goToParty(payload, !!payload.isPlaying);
   }
 
-  function startHeartbeat() {
-    if (heartbeatTimer) clearInterval(heartbeatTimer);
-    heartbeatTimer = setInterval(() => {
-      if (!activeChannel || isSyncActionInProgress || !isInitialSyncCompleted) return;
-      const current = getCurrentVideoTime();
-      if (current < SYNC.MIN_MEANINGFUL_TIME_S && !isVideoPlaying()) return;
-
-      activeChannel.send({
-        type: "broadcast",
-        event: "SYNC_HEARTBEAT",
-        payload: {
-          time: current,
-          isPlaying: isVideoPlaying(),
-          videoUrl: window.location.href,
-          title: document.title,
-          sender: currentUserName,
-          isHost: isHost,
-          sentAt: Date.now(),
-        },
-      });
-    }, SYNC.HEARTBEAT_INTERVAL_MS);
-  }
+  setInterval(() => {
+    if (!isSynced || isSyncActionInProgress || isHeld || isMyAd || !isWatching() || !isLeader()) return;
+    setPlaybackRate(1.0); // may have been catching up with an earlier leader
+    const time = getMovieTime();
+    const isPlaying = isVideoPlaying();
+    if (time < SYNC.MIN_MEANINGFUL_TIME_S && !isPlaying) return;
+    sendToParty("SYNC_HEARTBEAT", { time, isPlaying });
+  }, SYNC.HEARTBEAT_INTERVAL_MS);
 
   function attachLocalPlayerListeners() {
     const v = findVideoElement();
-    if (!v) {
-      setTimeout(attachLocalPlayerListeners, 1000);
-      return;
-    }
-
-    if (boundVideoEl === v) return;
+    if (!v || boundVideoEl === v) return;
     boundVideoEl = v;
     trackVideoVolume(v);
     // The site may replace its player; events from the old element must not reach the party
     const isStale = () => v !== boundVideoEl;
 
-    // Until a guest has synced, their player's own start-up must not move the whole party
-    const canSend = () => activeChannel && !isSyncActionInProgress && (isHost || isInitialSyncCompleted);
-    const report = (event, time, isPlaying, logText) => {
+    // Until this device has caught up, its player's own start-up must not move the whole party
+    const report = (event, isPlaying) => {
+      if (!isInParty() || isSyncActionInProgress || !isSynced) return;
+      if (isMyAd || isAdShowing()) return; // the ad's own starts and stops
+      const time = getMovieTime();
+      if (isHeld) { // jumping is fine meanwhile, but playing has to wait
+        if (event === "SEEK") sendToParty(event, { time, isPlaying: isPartyPlaying });
+        updateWait();
+        return;
+      }
+      if (event === "SEEK" && time < SYNC.MIN_MEANINGFUL_TIME_S) return;
       lastUserActionTime = Date.now();
-      activeChannel.send({
-        type: "broadcast",
-        event,
-        payload: { time, isPlaying, sender: currentUserName, isHost: isHost, sentAt: Date.now() },
-      });
-      addEventLog(`${logText} ${formatTime(time)}`, currentUserName);
+      isPartyPlaying = isPlaying;
+      sendToParty(event, { time, isPlaying });
     };
     const localActions = {
       play() {
         setWakeLock(true);
-        if (canSend()) report("PLAY", v.currentTime, true, "▶️ You played the video at");
+        report("PLAY", true);
       },
       pause() {
         setWakeLock(false);
-        if (canSend()) report("PAUSE", v.currentTime, false, "⏸️ You paused the video at");
+        report("PAUSE", false);
       },
       seeked() {
-        if (!canSend() || v.currentTime < SYNC.MIN_MEANINGFUL_TIME_S) return;
-        report("SEEK", v.currentTime, !v.paused, "⏩ You jumped to");
+        report("SEEK", !v.paused);
       },
     };
 
@@ -2890,199 +2266,584 @@ function shouldSeek(currentTime, targetTime, threshold = SYNC.EVENT_SEEK_THRESHO
       })
     );
   }
-  // Track URL changes when host opens a movie or switches episodes
-  let lastRecordedUrl = window.location.href;
-  function checkUrlChange() {
-    if (!activeRoomId || !isHost) return;
-    const currentUrl = window.location.href;
-    if (isSameVideoUrl(currentUrl, lastRecordedUrl)) return;
-    if (isVideoPageUrl(currentUrl)) {
-      lastRecordedUrl = currentUrl;
-      fetch(`${API_BASE}/api/rooms`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          id: activeRoomId,
-          videoUrl: currentUrl,
-          title: document.title || "Watch Party",
-        }),
-      }).catch(() => {});
+  // ─────────────────────────────────────────────────────────────────
+  // WAITING FOR ADS: when one device gets an ad, the others pause until it is over
+  //
+  // The ad itself is never paused or skipped. Whoever's ad ends last says where the movie is,
+  // and everyone goes on from there. "ad" is also part of each device's presence, so the wait
+  // ends by itself when that person leaves, and someone who joins meanwhile waits too.
+  // ─────────────────────────────────────────────────────────────────
+  const AD_CHECK_MS = 200;
+  const AD_GAP_MS = 400;                 // between two ads of the same break
+  const MOVIE_BACK_WITHIN_MS = 8000;
+  const MAX_AD_WAIT_MS = 5 * 60 * 1000;  // never stay stuck behind a device that went quiet
+  const WAIT_AHEAD_S = 0.4;              // the movie runs on this long before everyone knows the ad is over
 
-      if (activeChannel) {
-        activeChannel.send({
-          type: "broadcast",
-          event: "VIDEO_CHANGED",
-          payload: {
-            videoUrl: currentUrl,
-            title: document.title || "Watch Party",
-            sender: currentUserName,
-          },
-        });
-      }
-    }
+  let isMyAd = false;
+  let isHeld = false;            // paused here because of someone else's ad
+  let isPartyPlaying = false;    // what the party wants, also while ads are in the way
+  let myAdStartedAt = 0;
+  let myAdGoneAt = 0;
+  let clockAfterAd = 0;
+  let placeAtAd = 0;             // movie time when this device's ad began
+  let placeAfterAd = null;       // where the party went meanwhile
+  let lastPartyMove = { time: null, at: 0 };
+  const adReports = new Map();   // id → { on, sentAt, heardAt }
+
+  function noteAd(id, on, sentAt) {
+    const last = adReports.get(id);
+    if (last && last.sentAt >= sentAt) return; // both times are from that device's own clock
+    adReports.set(id, { on, sentAt, heardAt: last?.on === on ? last.heardAt : Date.now() });
   }
 
-  window.addEventListener("yt-navigate-finish", checkUrlChange);
-  window.addEventListener("yt-page-data-updated", checkUrlChange);
-  window.addEventListener("popstate", checkUrlChange);
-
-  // Netflix/Prime SPA navigation — re-attach overlay after in-page route changes
-  let lastOverlayPath = location.pathname + location.search;
-  setInterval(() => {
-    const currentPath = location.pathname + location.search;
-    if (currentPath !== lastOverlayPath) {
-      lastOverlayPath = currentPath;
-      if (typeof window.__JUSTUS_ENSURE_MOUNTED__ === "function") {
-        window.__JUSTUS_ENSURE_MOUNTED__();
-      }
-    }
-  }, 800);
-
-  // Periodic video, URL, and wake lock watcher — lighter on touch devices
-  let watcherBusy = false;
-  setInterval(() => {
-    if (watcherBusy) return;
-    watcherBusy = true;
-    try {
-      const v = findVideoElement();
-      if (v && v !== boundVideoEl) {
-        attachLocalPlayerListeners();
-      }
-      checkUrlChange();
-      const playing = isVideoPlaying();
-      if (playing !== isWakeLockRequested) {
-        setWakeLock(playing);
-      }
-      // Nobody left to sync with: don't stay on the slightly fast or slow catch-up speed
-      if (Date.now() - lastHeartbeatAt > SYNC.HEARTBEAT_INTERVAL_MS * 4) setPlaybackRate(1.0);
-    } finally {
-      watcherBusy = false;
-    }
-  }, IS_TOUCH_DEVICE ? 4000 : 2000);
-  // Check URL hash for auto-join (#justus=ju_xxx)
-  function checkUrlHash() {
-    const hash = window.location.hash;
-    if (hash.includes("justus=")) {
-      const code = hash.split("justus=")[1].split("&")[0];
-      // Drop the code from the address, or every reload would rejoin a party the user has left
-      try { history.replaceState(history.state, "", location.pathname + location.search); } catch {}
-      if (code) {
-        joinParty(code);
-        return true;
-      }
-    }
-    return false;
-  }
-  const joinedFromHash = checkUrlHash();
-
-  function leaveParty(isLocalInitiated = true) {
-    setWakeLock(false);
-    setPlaybackRate(1.0); // sync may have left it slightly fast or slow
-    leaveLiveKitCall();
-    if (heartbeatTimer) clearInterval(heartbeatTimer);
-
-    if (isLocalInitiated && isHost && activeRoomId) {
-      const roomIdToPurge = activeRoomId;
-      // 1. Broadcast to peers that host has ended the party
-      if (activeChannel) {
-        try {
-          activeChannel.send({
-            type: "broadcast",
-            event: "HOST_LEFT",
-            payload: { sender: currentUserName },
-          });
-        } catch (e) {}
-      }
-
-      // 2. Direct Supabase purge
-      if (supabaseClient) {
-        supabaseClient.from("chat_messages").delete().eq("room_id", roomIdToPurge).then(() => {}).catch(() => {});
-        supabaseClient.from("room_participants").delete().eq("room_id", roomIdToPurge).then(() => {}).catch(() => {});
-        supabaseClient.from("rooms").delete().eq("id", roomIdToPurge).then(() => {}).catch(() => {});
-      }
-
-      // 3. API endpoint purge
-      fetch(`${API_BASE}/api/rooms?id=${encodeURIComponent(roomIdToPurge)}`, {
-        method: "DELETE",
-        keepalive: true,
-      }).catch(() => {});
-    }
-
-    if (activeChannel && supabaseClient) {
-      supabaseClient.removeChannel(activeChannel);
-      activeChannel = null;
-    }
-    activeRoomId = null;
-    isHost = false;
-    isInitialSyncCompleted = false;
-    savePartyState();
-    updatePillState();
-    renderDrawerContent();
-  }
-  // Purge room only when host CLOSES the tab/browser — not on same-site navigation.
-  // We use the visibilitychange + pagehide pattern because beforeunload fires on both
-  // tab close AND same-site navigation, which was destroying the room when the host
-  // clicked a video on YouTube.
-  let isTabClosing = false;
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden") {
-      // Could be tab close or navigation. We set a flag and let pagehide confirm.
-      isTabClosing = true;
-    } else {
-      isTabClosing = false;
-    }
-  });
-  window.addEventListener("pagehide", (e) => {
-    // e.persisted === true means the page is being put in bfcache (navigation, not close)
-    // For actual tab close, persisted is typically false
-    if (isHost && activeRoomId && !e.persisted) {
-      // Check if navigating within same streaming site (don't delete room)
-      const savedRoom = sessionStorage.getItem("justus_active_room");
-      if (savedRoom) {
-        // Party state is saved — this is a same-site navigation, don't delete
-        return;
-      }
-      fetch(`${API_BASE}/api/rooms?id=${encodeURIComponent(activeRoomId)}`, {
-        method: "DELETE",
-        keepalive: true,
-      }).catch(() => {});
-    }
-  });
-
-  // Auto-rejoin: If the script re-initializes (YouTube full page nav) and we have
-  // a saved party in sessionStorage, reconnect to the realtime channel automatically.
-  // (joinedFromHash: this page load has already joined through its #justus= link.)
-  if (!joinedFromHash && restorePartyState() && activeRoomId) {
-    // The host is the reference. Otherwise it sends no heartbeats after a page load,
-    // and jumps to whatever position a viewer reports first.
-    if (isHost) isInitialSyncCompleted = true;
-    loadSupabase(() => {
-      connectRealtimeChannel(activeRoomId, isHost);
-      updatePillState();
-      if (isHost) {
-        // Broadcast the new URL to viewers once the channel is connected.
-        // Retry because channel subscription is async.
-        const currentUrl = window.location.href;
-        let broadcastAttempts = 0;
-        const broadcastInterval = setInterval(() => {
-          broadcastAttempts++;
-          if (activeChannel) {
-            try {
-              activeChannel.send({
-                type: "broadcast",
-                event: "VIDEO_CHANGED",
-                payload: {
-                  videoUrl: currentUrl,
-                  title: document.title || "Watch Party",
-                  sender: currentUserName,
-                },
-              });
-              clearInterval(broadcastInterval);
-            } catch (e) {}
-          }
-          if (broadcastAttempts > 12) clearInterval(broadcastInterval);
-        }, 500);
-      }
+  function membersInAd() {
+    const mine = movieUrl();
+    return otherMembers().filter((m) => {
+      const report = adReports.get(m.id);
+      return report?.on && Date.now() - report.heardAt < MAX_AD_WAIT_MS && isSameVideo(m.url, mine);
     });
   }
+
+  /**
+   * Every move that comes from the party goes through here. During this device's own ad the
+   * player is left alone and the place kept for later; while waiting, the movie stays paused.
+   */
+  function moveWithParty(time, playing) {
+    isPartyPlaying = playing;
+    if (!isMyAd && isAdShowing()) startMyAd();
+    if (time !== null) lastPartyMove = { time, at: Date.now() };
+    if (isMyAd) {
+      if (time !== null) placeAfterAd = time;
+      return;
+    }
+    return syncPlayerTo(time, playing && !isHeld);
+  }
+
+  function getPartyPlace() {
+    return isMyAd ? placeAfterAd ?? placeAtAd : getMovieTime();
+  }
+
+  // ── this device's own ads ─────────────────────────────────────────────────
+  function checkAds() {
+    if (!isInParty()) return;
+    const v = findVideoElement();
+    const isShowing = isWatching() && isAdShowing();
+    if (isMyAd) {
+      if (isShowing) myAdGoneAt = 0;
+      else if (!myAdGoneAt) { myAdGoneAt = Date.now(); clockAfterAd = getCurrentVideoTime(); }
+      const goneFor = myAdGoneAt ? Date.now() - myAdGoneAt : 0;
+      const isMovieBack = isWatching() && v.readyState >= 3 && !v.seeking;
+      if ((goneFor >= AD_GAP_MS && isMovieBack) || goneFor > MOVIE_BACK_WITHIN_MS) endMyAd();
+    } else if (isShowing && (isHeld || !v.paused)) {
+      startMyAd();
+    } else if (!isShowing && isWatching()) {
+      followClock(v);
+      placeAtAd = getMovieTime();
+    }
+    updateWait();
+  }
+
+  function startMyAd() {
+    const wasHeld = isHeld;
+    isMyAd = true;
+    myAdStartedAt = Date.now();
+    myAdGoneAt = 0;
+    // An ad that starts right after a jump gets in its way: finish the jump afterwards
+    placeAfterAd = Date.now() - lastPartyMove.at < 3000 ? lastPartyMove.time : null;
+    if (IS_PRIME_SITE && readPrimeTimeline()) placeAtAd = readPrimeTimeline().time;
+    setPlaybackRate(1.0);
+    // An ad only plays when the movie was playing. Some players pause it a moment before.
+    if (isSynced && !isHeld) isPartyPlaying = true;
+    isHeld = false;
+    setSteadyNotice("");
+    sendToParty("AD_START", isSynced ? { time: placeAtAd, isPlaying: isPartyPlaying } : {});
+    announce();
+    // Two ads at the same moment: don't hold this one up because of the other
+    if (wasHeld && !isVideoPlaying()) applySyncPlayerAction(() => syncPlayerTo(null, true));
+    if (isSomeoneElseWatching()) showNotice("The others wait until your ad is over");
+  }
+
+  function endMyAd() {
+    measureAd(clockAfterAd, myAdGoneAt - myAdStartedAt);
+    isMyAd = false;
+    const isThere = placeAfterAd === null || Math.abs(getMovieTime() - placeAfterAd) < 1; // Prime also finishes jumps itself
+    const time = isThere ? null : placeAfterAd;
+    placeAfterAd = null;
+    const isLastAd = !membersInAd().length;
+    if (!isLastAd) isHeld = true;
+    // Someone who hasn't caught up yet doesn't know the place; the others tell it (partyTick)
+    if (isSynced && isWatching() && (time !== null || isVideoPlaying() !== (isPartyPlaying && !isHeld))) {
+      applySyncPlayerAction(() => moveWithParty(time, isPartyPlaying));
+    }
+    sendToParty("AD_END", isSynced && isLastAd ? { time: time ?? getMovieTime(), isPlaying: isPartyPlaying } : {});
+    announce();
+    if (!isSynced && isWatching() && isSomeoneElseWatching()) requestPartyState();
+  }
+
+  // ── someone else's ads ────────────────────────────────────────────────────
+  function handleAdStart(payload) {
+    noteAd(payload.from, true, payload.sentAt);
+    updateWait(isAboutMyMovie(payload) ? payload : null);
+  }
+
+  function handleAdEnd(payload) {
+    noteAd(payload.from, false, payload.sentAt);
+    updateWait(isAboutMyMovie(payload) ? payload : null);
+  }
+
+  /** Starts, keeps or ends the wait. `payload` is what the device with the ad said, if anything. */
+  function updateWait(payload = null) {
+    const inAd = isInParty() && !isMyAd && isWatching() ? membersInAd() : [];
+    if (!inAd.length) {
+      if (isHeld) stopWaiting(payload);
+      return;
+    }
+    const names = inAd.map((m) => labelOf(m.id));
+    if (!isHeld && isAdShowing()) { startMyAd(); return; }
+    setSteadyNotice(names.length > 1 ? "Waiting for ads on other devices to finish" : `Waiting for ${names[0]}'s ad to finish`);
+    if (!isHeld) {
+      isHeld = true;
+      if (isSynced) isPartyPlaying = payload ? !!payload.isPlaying : isVideoPlaying();
+      setPlaybackRate(1.0);
+      // There is plenty of time to load, so get in place now rather than when the ad ends
+      const place = payload ? payload.time + WAIT_AHEAD_S : null;
+      const isOff = isSynced && place > 1 && Math.abs(getMovieTime() - place) > 0.7;
+      applySyncPlayerAction(() => syncPlayerTo(isOff ? place : null, false));
+    } else if (isVideoPlaying() && !isSyncActionInProgress) {
+      applySyncPlayerAction(() => syncPlayerTo(null, false)); // someone pressed play
+    }
+  }
+
+  function stopWaiting(payload) {
+    isHeld = false;
+    setSteadyNotice("");
+    if (!isWatching()) return;
+    if (payload && !isSynced) { goToParty(payload, !!payload.isPlaying); return; }
+    if (!isSynced) { requestPartyState(); return; }
+    const playing = payload ? !!payload.isPlaying : isPartyPlaying;
+    applySyncPlayerAction(() => {
+      const now = Date.now();
+      const target = payload ? (playing ? playTargetTime(payload.time, payload.sentAt || now, now) : payload.time) : null;
+      // Jumping makes the player load again; small differences are quicker to even out by speed
+      return moveWithParty(target !== null && shouldSeek(getMovieTime(), target, 1) ? target : null, playing);
+    });
+    if (playing) checkItStarted();
+  }
+
+  function resetAds() {
+    isMyAd = false;
+    isHeld = false;
+    placeAfterAd = null;
+    lastPartyMove = { time: null, at: 0 };
+    adReports.clear();
+    setSteadyNotice("");
+  }
+
+  setInterval(() => {
+    try { checkAds(); } catch (err) { console.warn("[JustUS]", err); }
+  }, AD_CHECK_MS);
+  // ─────────────────────────────────────────────────────────────────
+  // THE PARTY: who is here, starting, joining, following and leaving
+  //
+  // A device that is set up listens to the party's channel while the page is open, so its
+  // button can say "Join". Only those who tapped the button announce themselves (Realtime
+  // presence), and only they send or obey playback events. There is no host: see party-core.js
+  // for who picks the movie and who sets the time.
+  // ─────────────────────────────────────────────────────────────────
+  const HOME_URL = `${API_BASE}/mobile`;
+  const REJOIN_WITHIN_MS = 2 * 60 * 1000;  // a page load counts as the same visit for this long
+  const FOLLOW_AGAIN_AFTER_MS = 60 * 1000;
+  const LEFT_NOTICE_AFTER_MS = 10 * 1000;  // people disappear for a moment when they change pages
+
+  const myKind = IS_ANDROID
+    ? "Android"
+    : IS_IOS
+    ? Math.min(screen.width, screen.height) < 500 ? "iPhone" : "iPad"
+    : "Computer";
+  // One ID per tab: it has to survive page loads, and two tabs are two members.
+  const myId = readSession("justus_tab") || makePartyId().slice(0, 10);
+  saveSession("justus_tab", myId);
+
+  let partyId = readPartyId(readSetting("justus_room"));
+  // Earlier versions made up names such as "iPad_User_123"
+  let myName = (readSetting("justus_username") || "").replace(/^(iPad_)?(User|Viewer)_\d+$/, "");
+
+  let partyChannel = null;
+  let isConnected = false;
+  let connectedAt = 0;
+  let isPresenceKnown = false; // whether the list of members has arrived
+  let connectStartedAt = 0;
+  let announced = "";       // what the others last heard about this device
+  let hiddenSince = 0;
+
+  let partySince = 0;       // when this device entered the party; 0 = only listening
+  let isPlaceSettled = false; // false when it entered before knowing who was already there
+  let suggestedSince = 0;   // place in the party brought along from another site
+  let isSynced = false;     // whether this player is where the party is
+  let stateAskedAt = 0;
+  let stateAsks = 0;        // unanswered so far
+  let members = [];
+  let memberLabels = new Map();
+  const knownMembers = new Map(); // id → label, for "joined" and "left" messages
+
+  const isInParty = () => partySince > 0;
+  const labelOf = (id) => memberLabels.get(id) || "Someone";
+  const otherMembers = () => members.filter((m) => m.id !== myId);
+  const isLeader = () => isInParty() && pickLeader(members)?.id === myId;
+
+  // ── this device's movie ───────────────────────────────────────────────────
+
+  // Prime answers some titles at another address than the one that was opened. The page then
+  // counts as the title this device was sent to.
+  function movieUrl() {
+    const here = videoKey(location.href);
+    if (!here) return "";
+    const sent = readSession("justus_followed");
+    if (sent && sent.landed === here) return sent.url;
+    const url = new URL(location.href);
+    const youtubeId = url.searchParams.get("v");
+    return url.origin + url.pathname.replace(/\/ref=.*$/, "") + (youtubeId ? `?v=${youtubeId}` : "");
+  }
+
+  function isWatching() {
+    if (IS_PRIME_SITE) return isPlayerReady();
+    return Boolean(videoKey(location.href)) && (findVideoElement()?.readyState || 0) >= 1;
+  }
+
+  function isSomeoneElseWatching() {
+    const mine = movieUrl();
+    return otherMembers().some((m) => m.ready && isSameVideo(m.url, mine));
+  }
+
+  // The apps open other sites through native code; elsewhere this is an ordinary link.
+  function openPage(url) {
+    const streamAuth = window.webkit?.messageHandlers?.streamAuth;
+    if (new URL(url).host === location.host) location.href = url;
+    else if (streamAuth) streamAuth.postMessage({ url });
+    else if (window.AndroidStreamAuth?.loadUrl) window.AndroidStreamAuth.loadUrl(url);
+    else location.href = url;
+  }
+
+  /** Opens the party's movie if this device should be on it. True when leaving the page. */
+  function followMovie() {
+    const url = isInParty() ? movieToFollow(members, myId, movieUrl()) : null;
+    if (!url) return false;
+    const target = videoKey(url);
+    const here = videoKey(location.href);
+    const last = readSession("justus_followed");
+    if (last && videoKey(last.url) === target) {
+      if (Date.now() - last.at < FOLLOW_AGAIN_AFTER_MS) {
+        if (here && last.landed !== here) saveSession("justus_followed", { ...last, landed: here });
+        return false; // still arriving, or on a sign-in page
+      }
+    }
+    saveSession("justus_followed", { url, landed: null, at: Date.now() });
+    showNotice(`Opening ${labelOf(pickMovieChooser(members).id)}'s movie`);
+
+    const next = new URL(url);
+    if (IS_YOUTUBE_SITE && /(^|\.)youtube\./.test(next.hostname)) next.hostname = location.hostname;
+    if (target.startsWith("prime:")) next.searchParams.set("autoplay", "1"); // open Prime's player
+    next.hash = partyHash();
+    saveParty();
+    openPage(next.toString());
+    return true;
+  }
+
+  // ── keeping the party across page loads ───────────────────────────────────
+  function saveParty() {
+    saveSession("justus_party", isInParty()
+      ? { id: partyId, since: partySince, at: Date.now(), call: !isCallOff, cam: isCamEnabled, mic: isMicEnabled, open: isPanelOpen }
+      : null);
+  }
+
+  /** For pages on another site, which can't read this site's storage. */
+  function partyHash() {
+    const hash = new URLSearchParams({ justus: partyId, name: myName, join: "1", since: String(partySince) });
+    if (isCallOff) hash.set("call", "0");
+    if (!isCamEnabled) hash.set("cam", "0");
+    return hash.toString();
+  }
+
+  function takePartyHash() {
+    // The extension keeps a copy from before the site could change its address
+    const raw = location.hash.includes("justus=") ? location.hash : readSession("justus_hash") || "";
+    saveSession("justus_hash", null);
+    const hash = new URLSearchParams(raw.replace(/^#/, ""));
+    const id = readPartyId(hash.get("justus"));
+    if (!id) return null;
+    // Drop it from the address, or a reload would rejoin a party the user has left
+    if (location.hash.includes("justus=")) {
+      try { history.replaceState(history.state, "", location.pathname + location.search); } catch {}
+    }
+    return {
+      id,
+      name: hash.get("name"),
+      join: hash.get("join") === "1",
+      since: Number(hash.get("since")) || 0,
+      call: hash.get("call") !== "0",
+      cam: hash.get("cam") !== "0",
+      mic: false,
+    };
+  }
+
+  function restoreParty() {
+    const link = takePartyHash();
+    if (link) {
+      // A link must never put someone on camera with strangers. In Chrome, where any page can
+      // link here, only the party chosen in the extension counts. In the apps a new ID comes
+      // from the app's own home page, and joining it still takes a tap.
+      const isNewParty = link.id !== partyId;
+      if (isNewParty && readSetting("justus_extension")) return;
+      if (link.name !== null) { myName = link.name; saveSetting("justus_username", myName); }
+      suggestedSince = link.since;
+      if (isNewParty) {
+        partyId = link.id;
+        saveSetting("justus_room", partyId);
+        return;
+      }
+      if (link.join) { enterParty(link); return; }
+    }
+    const saved = readSession("justus_party");
+    if (saved && saved.id === partyId && Date.now() - saved.at < REJOIN_WITHIN_MS) enterParty(saved);
+  }
+
+  // ── entering and leaving ──────────────────────────────────────────────────
+  function enterParty(saved) {
+    if (!partyId || isInParty()) return;
+    const keptSince = saved?.since || suggestedSince;
+    partySince = keptSince || arrivalTime(members, Date.now());
+    isPlaceSettled = Boolean(keptSince) || isPresenceKnown;
+    suggestedSince = 0;
+    isCallOff = saved?.call === false;
+    isCamEnabled = saved?.cam !== false;
+    isMicEnabled = saved?.mic === true;
+    isSynced = false; // partyTick decides whether there is anything to catch up with
+    stateAsks = 0;
+    otherMembers().forEach((m) => knownMembers.set(m.id, labelOf(m.id)));
+    showPanel(saved?.open !== false);
+    saveParty();
+    connectParty();
+    announce();
+    partyTick();
+  }
+
+  function leaveParty() {
+    if (!isInParty()) return;
+    partySince = 0;
+    isSynced = false;
+    resetAds();
+    knownMembers.clear();
+    saveParty();
+    stopCall();
+    clearChat();
+    setPlaybackRate(1.0); // sync may have left it slightly fast or slow
+    announced = "";
+    if (isConnected) partyChannel.untrack().catch(() => {});
+    members = members.filter((m) => m.id !== myId);
+    showPanel(false);
+    renderPanel();
+  }
+
+  /** Home keeps this device's place, so opening another service there brings everyone along. */
+  function goHome() {
+    const place = isInParty() ? `#since=${partySince}` : "";
+    if (isInParty()) leaveParty();
+    openPage(HOME_URL + place);
+  }
+
+  // ── connection ────────────────────────────────────────────────────────────
+  async function connectParty() {
+    if (!partyId || partyChannel || Date.now() - connectStartedAt < 5000) return;
+    connectStartedAt = Date.now();
+    const id = partyId;
+    try {
+      await loadSupabase();
+    } catch (err) {
+      console.warn("[JustUS] Sync service unavailable:", err);
+      if (isInParty()) showNotice("Can't reach JustUS. Trying again…");
+      return;
+    }
+    if (partyChannel || id !== partyId) return;
+
+    const channel = supabaseClient.channel(`party:${id}`, {
+      config: { broadcast: { self: false }, presence: { key: myId } },
+    });
+    partyChannel = channel;
+    const on = (event, handler) =>
+      channel.on("broadcast", { event }, ({ payload }) => {
+        if (channel === partyChannel && isInParty() && payload) handler(payload);
+      });
+    on("PLAY", handleRemotePlay);
+    on("PAUSE", handleRemotePause);
+    on("SEEK", handleRemoteSeek);
+    on("SYNC_HEARTBEAT", handleRemoteHeartbeat);
+    on("REQUEST_STATE", handleRequestState);
+    on("STATE_RESPONSE", handleStateResponse);
+    on("AD_START", handleAdStart);
+    on("AD_END", handleAdEnd);
+    on("CHAT", receiveChat);
+    channel.on("presence", { event: "sync" }, () => {
+      if (channel === partyChannel) updateMembers();
+    });
+    // Runs again after every reconnect
+    channel.subscribe((status) => {
+      if (channel !== partyChannel) return;
+      isConnected = status === "SUBSCRIBED";
+      if (isConnected) connectedAt = Date.now();
+      announced = "";
+      if (isConnected) announce();
+      renderPanel();
+    });
+  }
+
+  function disconnectParty() {
+    const channel = partyChannel;
+    partyChannel = null;
+    isConnected = false;
+    isPresenceKnown = false;
+    announced = "";
+    members = [];
+    connectStartedAt = 0;
+    if (channel) supabaseClient.removeChannel(channel).catch(() => {});
+  }
+
+  function sendToParty(event, payload = {}) {
+    if (!isConnected || !isInParty()) return;
+    partyChannel
+      .send({ type: "broadcast", event, payload: { ...payload, from: myId, url: movieUrl(), sentAt: Date.now() } })
+      .catch(() => {});
+  }
+
+  /** Tells the others who and where this device is, whenever that has changed. */
+  function announce() {
+    if (!isConnected || !isInParty()) return;
+    if (!isPresenceKnown && Date.now() - connectedAt < 3000) return; // first learn who is here
+    const me = { name: myName, kind: myKind, since: partySince, url: movieUrl(), ready: isWatching(), cam: isCamEnabled, ad: isMyAd };
+    const text = JSON.stringify(me);
+    if (text === announced) return;
+    announced = text;
+    partyChannel.track({ ...me, at: Date.now() }).catch(() => { announced = ""; });
+  }
+
+  function updateMembers() {
+    // After a page load, the old connection can linger next to the new one: use the newest
+    members = Object.entries(partyChannel.presenceState())
+      .map(([id, entries]) => ({ id, ...entries.reduce((a, b) => ((b.at || 0) > (a.at || 0) ? b : a)) }))
+      .filter((m) => m.since > 0);
+    memberLabels = labelMembers(members);
+    members.forEach((m) => noteAd(m.id, Boolean(m.ad), m.at || 0));
+    const isFirstList = !isPresenceKnown;
+    isPresenceKnown = true;
+
+    if (isInParty()) {
+      if (!isPlaceSettled) {
+        isPlaceSettled = true;
+        partySince = arrivalTime(otherMembers(), partySince);
+      }
+      if (isFirstList) otherMembers().forEach((m) => knownMembers.set(m.id, labelOf(m.id)));
+      for (const m of otherMembers()) {
+        const label = labelOf(m.id);
+        if (!knownMembers.has(m.id) && ![...knownMembers.values()].includes(label)) showNotice(`${label} joined`);
+        knownMembers.set(m.id, label);
+      }
+      for (const [id, label] of knownMembers) {
+        if (members.some((m) => m.id === id)) continue;
+        setTimeout(() => {
+          if (!isInParty() || !knownMembers.has(id) || members.some((m) => m.id === id)) return;
+          knownMembers.delete(id);
+          if (!otherMembers().some((m) => labelOf(m.id) === label)) showNotice(`${label} left`);
+        }, LEFT_NOTICE_AFTER_MS);
+      }
+      partyTick();
+    }
+    renderPanel();
+  }
+
+  // ── regular check ─────────────────────────────────────────────────────────
+  function partyTick() {
+    if (!partyId) return;
+    if (!isInParty()) {
+      // Don't keep a connection open for every tab in the background
+      if (document.visibilityState === "visible") { hiddenSince = 0; connectParty(); }
+      else if (!hiddenSince) hiddenSince = Date.now();
+      else if (partyChannel && Date.now() - hiddenSince > 30000) disconnectParty();
+      return;
+    }
+    if (partyChannel && partyChannel.state === "closed") disconnectParty();
+    connectParty();
+    saveParty();
+    announce();
+    if (!isConnected || !members.some((m) => m.id === myId)) return; // not sure who is here yet
+    if (followMovie()) return;
+    updateCall();
+    if (!isSynced && isWatching()) {
+      // Nobody to catch up with, or nobody who knows: all of them may just have opened the movie
+      if (!isMyAd && (!isSomeoneElseWatching() || (stateAsks >= 3 && isLeader()))) isSynced = true;
+      else if (Date.now() - stateAskedAt > 3000) requestPartyState();
+    }
+    if (isSynced) stateAsks = 0;
+  }
+
+  function requestPartyState() {
+    stateAskedAt = Date.now();
+    stateAsks++;
+    sendToParty("REQUEST_STATE");
+  }
+
+  // The extension reports a new name or party ID from its popup
+  window.addEventListener("justus-settings", () => {
+    const id = readPartyId(readSetting("justus_room"));
+    const name = readSetting("justus_username") || "";
+    if (id !== partyId) {
+      leaveParty();
+      disconnectParty();
+      partyId = id;
+    }
+    myName = name;
+    partyTick();
+    renderPanel();
+  });
+  // ─────────────────────────────────────────────────────────────────
+  // REGULAR CHECKS: the player, the address and the party
+  // Streaming sites change page and swap their player without a page load.
+  // ─────────────────────────────────────────────────────────────────
+  function checkPage() {
+    try {
+      ensureMounted();
+      attachLocalPlayerListeners();
+      partyTick();
+      const playing = isVideoPlaying();
+      if (playing !== isWakeLockRequested) setWakeLock(playing);
+      // Nobody to follow: don't stay on the slightly fast or slow catch-up speed
+      if (Date.now() - lastHeartbeatAt > SYNC.HEARTBEAT_INTERVAL_MS * 4) setPlaybackRate(1.0);
+      renderPanel();
+    } catch (err) {
+      console.warn("[JustUS]", err);
+    }
+  }
+
+  setInterval(checkPage, 2000);
+  window.addEventListener("yt-navigate-finish", checkPage);
+  window.addEventListener("popstate", checkPage);
+
+  function reconnectIfDropped() {
+    if (partyChannel && ["closed", "errored"].includes(partyChannel.state)) disconnectParty();
+    checkPage();
+  }
+  window.addEventListener("online", reconnectIfDropped);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState !== "visible") return;
+    playTiles();
+    reconnectIfDropped();
+  });
+  window.addEventListener("pagehide", saveParty);
+
+  // ── start ─────────────────────────────────────────────────────────────────
+  window.__JUSTUS_ENSURE_MOUNTED__ = ensureMounted;
+  ensureMounted();
+  restoreParty();
+  checkPage();
+
+  // The apps only show their own way home when this is missing
+  window.__JUSTUS_HAS_HOME__ = true;
 })();

@@ -47,8 +47,10 @@ jobs:
           cp -r App.xcarchive/Products/Applications/App.app Payload/
           zip -r JustUS.ipa Payload/
 
+      # The downloads page serves this file, so only for merged code. The run and the GitHub
+      # release have it too, so an unreachable Supabase must not block them.
       - name: Upload IPA to Supabase Storage
-        # The IPA is also attached to the run and the release, so an unreachable Supabase must not block it
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
         continue-on-error: true
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL || secrets.NEXT_PUBLIC_SUPABASE_URL }}

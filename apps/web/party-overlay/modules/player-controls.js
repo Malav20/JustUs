@@ -40,33 +40,13 @@
     } catch (e) {}
   }
 
-  // Resilient visibility and network reconnect handlers
-  if (typeof document !== "undefined") {
-    document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "visible") {
-        if (isWakeLockRequested || isVideoPlaying()) {
-          setWakeLock(true);
-        }
-        // Re-verify and restore channel connectivity on tab resume
-        if (activeRoomId && supabaseClient) {
-          if (!activeChannel || activeChannel.state === "errored" || activeChannel.state === "closed") {
-            console.log("[JustUS] Tab resumed, reconnecting Realtime channel...");
-            connectRealtimeChannel(activeRoomId, isHost);
-          }
-        }
-      }
-    });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && (isWakeLockRequested || isVideoPlaying())) setWakeLock(true);
+  });
 
-    window.addEventListener("online", () => {
-      console.log("[JustUS] Network back online, restoring party state...");
-      if (activeRoomId && supabaseClient) {
-        connectRealtimeChannel(activeRoomId, isHost);
-      }
-    });
-  }
-
-  // Move the player to a position (null to stay where it is) and leave it playing or paused.
-  function syncPlayerTo(time, playing) {
+  // Move the player to a time in the movie (null to stay where it is) and leave it playing or paused.
+  function syncPlayerTo(movieTime, playing) {
+    const time = movieTime === null ? null : toPlayerClock(movieTime);
     if (IS_PRIME_SITE) {
       setWakeLock(playing);
       return primeGoTo(time, playing);
@@ -241,6 +221,7 @@
     if (v && volume > 0 && v.muted) v.muted = false;
   }
 
+  /** The player's own clock, which may include ads: see getMovieTime() in ads.js. */
   function getCurrentVideoTime() {
     const netflixPlayer = getNetflixPlayer();
     if (netflixPlayer && typeof netflixPlayer.getCurrentTime === "function") {
@@ -280,5 +261,3 @@
     const formattedSecs = secs < 10 ? `0${secs}` : `${secs}`;
     return `${formattedMins}:${formattedSecs}`;
   }
-
-  // ─────────────────────────────────────────────────────────────────

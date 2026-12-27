@@ -1,13 +1,17 @@
-// JustUS iOS / iPadOS Injected Watch Party Overlay
-// Provides Floating Party HUD, Cross-Platform Supabase Playback Sync, Event Logging & Chat
+// JustUS party controls: the button, the call window, chat and playback sync.
+// The iPad and Android apps load this from the website; the Chrome extension ships a copy.
 //
-// NOTE: This is a standalone vanilla script injected into arbitrary streaming pages,
-// so it cannot import from the app bundle. Its playback-sync thresholds/timings are
-// intentionally kept in lock-step with the canonical extension/src/shared/sync-core.ts
-// (the SYNC object). Change both together.
+// A standalone vanilla script that runs inside streaming pages, so it can't import anything.
 
 (function () {
-  window.__JUSTUS_OVERLAY_VERSION__ = "ios-audio-v10";
+  // The iPad app loads this on every page it opens, including JustUS itself and sign-in pages.
+  // amazon.com also hosts the shop and Prime's sign-in.
+  const isStreamingPage =
+    /(^|\.)(primevideo|netflix|youtube)\./.test(location.hostname) ||
+    (/(^|\.)amazon\./.test(location.hostname) && location.pathname.includes("/gp/video"));
+  if (!isStreamingPage) return;
+
+  window.__JUSTUS_OVERLAY_VERSION__ = "together-v1";
   if (window.__JUSTUS_PARTY_OVERLAY_LOADED__) {
     if (typeof window.__JUSTUS_ENSURE_MOUNTED__ === "function") {
       window.__JUSTUS_ENSURE_MOUNTED__();
@@ -19,15 +23,6 @@
   let SUPABASE_URL = window.__JUSTUS_CONFIG__?.supabaseUrl || "";
   let SUPABASE_ANON_KEY = window.__JUSTUS_CONFIG__?.supabaseAnonKey || "";
   const API_BASE = window.__JUSTUS_CONFIG__?.appUrl || "https://just-us-web.vercel.app";
-
-  // Keep a generated name: peers identify each other by it, so it must survive page loads.
-  function loadUserName() {
-    const saved = readSetting("justus_username");
-    if (saved) return saved;
-    const generated = "iPad_User_" + Math.floor(Math.random() * 100000);
-    saveSetting("justus_username", generated);
-    return generated;
-  }
 
   function readSetting(key) {
     try { return localStorage.getItem(key); } catch { return null; }
@@ -85,64 +80,36 @@
     }
   }
 
+  // Kept for this tab only, so a party survives page loads but not a closed tab.
+  function readSession(key) {
+    try { return JSON.parse(sessionStorage.getItem(key)); } catch { return null; }
+  }
+  function saveSession(key, value) {
+    try {
+      if (value === null) sessionStorage.removeItem(key);
+      else sessionStorage.setItem(key, JSON.stringify(value));
+    } catch {}
+  }
+
   let supabaseClient = null;
-  let activeChannel = null;
-  let activeRoomId = null;
-  let currentUserName = loadUserName();
-  let isHost = false;
-  let isSyncActionInProgress = false;
-  let isInitialSyncCompleted = false;
-  let heartbeatTimer = null;
+  let isSyncActionInProgress = false; // the player is moving because of someone else
   let boundVideoEl = null;
 
-  // Persist party state across page navigations (YouTube SPA full-reloads)
-  function savePartyState() {
-    try {
-      if (activeRoomId) {
-        sessionStorage.setItem("justus_active_room", activeRoomId);
-        sessionStorage.setItem("justus_is_host", isHost ? "1" : "0");
-      } else {
-        sessionStorage.removeItem("justus_active_room");
-        sessionStorage.removeItem("justus_is_host");
-      }
-    } catch (e) {}
-  }
-  function restorePartyState() {
-    try {
-      const savedRoom = sessionStorage.getItem("justus_active_room");
-      const savedHost = sessionStorage.getItem("justus_is_host");
-      if (savedRoom) {
-        activeRoomId = savedRoom;
-        isHost = savedHost === "1";
-        return true;
-      }
-    } catch (e) {}
-    return false;
-  }
-
-  // Storage of events & chat
-  const eventLogs = [];
-
-  // Load the Supabase SDK and create one shared client. The callback always runs,
-  // so the drawer still updates when sync is unavailable.
+  // Load the Supabase SDK and create one shared client. Rejects when sync is unavailable.
   let supabaseLoading = null;
-  function loadSupabase(callback) {
+  function loadSupabase() {
     supabaseLoading = supabaseLoading || (async () => {
       await ensureConfigLoaded();
       if (!window.supabase?.createClient) {
-        await loadScript("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js");
+        await loadScript("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.121.0/dist/umd/supabase.min.js");
       }
       if (!SUPABASE_URL || !SUPABASE_ANON_KEY) throw new Error("Supabase is not configured");
       supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
         auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
       });
     })();
-    supabaseLoading.then(callback, (err) => {
-      supabaseLoading = null; // allow another try
-      console.warn("[JustUS] Sync service unavailable:", err);
-      callback();
-      addEventLog("⚠️ Could not reach the sync service. Check your connection, then rejoin.", "System");
-    });
+    supabaseLoading.catch(() => { supabaseLoading = null; }); // allow another try
+    return supabaseLoading;
   }
 
   // ── Touch / mobile helpers (iPad WKWebView + YouTube gesture competition) ──
@@ -152,15 +119,8 @@
     /iPad|iPhone|iPod/.test(navigator.userAgent) ||
     (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   const IS_TOUCH_DEVICE = IS_IOS || IS_ANDROID || navigator.maxTouchPoints > 0;
-  const DRAG_THRESHOLD_PX = IS_TOUCH_DEVICE ? 14 : 6;
 
-  function getEventPoint(e) {
-    if (e.touches && e.touches.length) return e.touches[0];
-    if (e.changedTouches && e.changedTouches.length) return e.changedTouches[0];
-    return e;
-  }
-
-  /** One handler per tap — touchstart on iOS avoids double-fire with synthetic click. */
+  /** One handler per tap: touchstart for fingers, click for a mouse (some laptops have both). */
   function bindOverlayTap(el, handler) {
     if (!el || !handler) return;
     let lastTap = 0;
@@ -177,10 +137,7 @@
       lastTap = now;
       handler(e);
     };
-    if (IS_TOUCH_DEVICE) {
-      el.addEventListener("touchstart", run, { passive: false, capture: true });
-    } else {
-      el.addEventListener("click", run);
-    }
+    if (IS_TOUCH_DEVICE) el.addEventListener("touchstart", run, { passive: false, capture: true });
+    el.addEventListener("click", run);
   }
 
