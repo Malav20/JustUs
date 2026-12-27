@@ -175,7 +175,10 @@ export class Call extends Store<CallState> implements Wire {
   private welcome(participant: RemoteParticipant) {
     const { people } = this.read();
     if (!people.some((person) => person.id === participant.identity)) {
-      this.show({ people: [...people, { id: participant.identity, name: participant.name || "", video: null, isSpeaking: false }] });
+      // Joining second, their picture arrives before this: TrackSubscribed had nobody to give it to
+      const picture = [...participant.trackPublications.values()].find(({ kind, track }) => kind === "video" && track)?.track;
+      const video = picture ? new MediaStream([picture.mediaStreamTrack]) : null;
+      this.show({ people: [...people, { id: participant.identity, name: participant.name || "", video, isSpeaking: false }] });
     }
     this.onJoin(participant.identity);
   }
