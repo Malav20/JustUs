@@ -40,22 +40,6 @@
     return null;
   }
 
-  function isTrailer(stores) {
-    return stores?.uiConfigurations?.currentContentConfig?.trailer === true;
-  }
-
-  /** Prime's ID of the movie or episode in the player. "" without one, and for a trailer. */
-  function getPrimeTitle() {
-    if (!IS_PRIME_SITE) return "";
-    try {
-      const stores = getPrimeStores();
-      const id = String(stores?.timeline?.playhead?.item?.period?.chapter?.title?.id || "");
-      return !isTrailer(stores) && /^amzn1\.dv\.gti\.[\w-]+$/.test(id) ? id : "";
-    } catch {
-      return "";
-    }
-  }
-
   /** Prime's timeline as { ads: [{ at, length }], part, time, adsBefore } in seconds, or null. */
   function readPrimeTimeline() {
     try {

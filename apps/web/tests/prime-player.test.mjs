@@ -17,8 +17,8 @@ beforeEach(() => {
   player = new FakePrimeVideo();
   prime = load(["prime-player.js"], `{ isPlayerReady, primeGoTo, watchPrimePlayer, isPlaying: () => primeSeekWasPlaying ?? !findVideoElement().paused,
     get isSynced() { return isSynced; }, set isSomeoneToAsk(v) { isSomeoneToAsk = v; } }`, {
-    globals: { window: { location: { hostname: "www.primevideo.com" } }, findVideoElement: () => player, player },
-    setup: "let isSyncActionInProgress = false, lastUserActionTime = 0, isSynced = true, isMyAd = false, isSomeoneToAsk = false; const isInParty = () => true, isNobodyToAsk = () => !isSomeoneToAsk, requestPartyState = () => {}, getPrimeStores = () => player.stores, isTrailer = (stores) => stores?.isTrailer === true;",
+    globals: { window: { location: { hostname: "www.primevideo.com" } }, findVideoElement: () => player },
+    setup: "let isSyncActionInProgress = false, lastUserActionTime = 0, isSynced = true, isMyAd = false, isSomeoneToAsk = false; const isInParty = () => true, isNobodyToAsk = () => !isSomeoneToAsk, requestPartyState = () => {};",
   });
   events = [];
   prime.watchPrimePlayer(player, () => false, {

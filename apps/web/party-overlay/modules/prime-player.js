@@ -12,12 +12,11 @@
   let primeTask = 0;
   const pauseFor = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-  // False on Prime until a movie is open: title pages keep an empty player around, and trailers
-  // play in the same player.
+  // False on Prime until a movie is open: title pages keep an empty player around.
   function isPlayerReady() {
     if (!IS_PRIME_SITE) return true;
     const v = findVideoElement();
-    return Boolean(v && v.readyState >= 1 && !isTrailer(getPrimeStores()));
+    return Boolean(v && v.readyState >= 1);
   }
 
   // Resolves once the player has settled, so the caller can keep its sync lock until then.

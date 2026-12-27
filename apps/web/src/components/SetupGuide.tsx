@@ -46,12 +46,8 @@ const DeviceSteps = ({ rows }: { rows: DeviceRow[] }) => (
 
 const GOOD_TO_KNOW: { emoji: string; text: ReactNode }[] = [
   {
-    emoji: "🍿",
-    text: "Once you're both in, whoever opens a movie or the next episode takes the other along, even from the home page.",
-  },
-  {
     emoji: "🐆",
-    text: "When Cheetah pauses for chai, the movie pauses for Mango too. Playing, jumping and changing the speed work the same way.",
+    text: "When Cheetah pauses for chai, the movie pauses for Mango too. Playing and jumping work the same way.",
   },
   {
     emoji: "🦁",

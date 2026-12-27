@@ -8,6 +8,7 @@
   // ─────────────────────────────────────────────────────────────────
   const HOME_URL = `${API_BASE}/mobile`;
   const REJOIN_WITHIN_MS = 2 * 60 * 1000;  // a page load counts as the same visit for this long
+  const FOLLOW_AGAIN_AFTER_MS = 60 * 1000;
   const ANSWER_WITHIN_MS = 1500;           // how long to wait for "where are you in the movie?"
   const LEFT_NOTICE_AFTER_MS = 10 * 1000;  // people disappear for a moment when they change pages
 
@@ -42,7 +43,6 @@
   let members = [];
   let memberLabels = new Map();
   const knownMembers = new Map(); // id → label, for "joined" and "left" messages
-  const memberNews = new Map();   // id → what that device last said about itself
 
   const isInParty = () => partySince > 0;
   const labelOf = (id) => memberLabels.get(id) || "Someone";
@@ -50,6 +50,18 @@
   const isLeader = () => isInParty() && pickLeader(members)?.id === myId;
 
   // ── this device's movie ───────────────────────────────────────────────────
+
+  // Prime answers some titles at another address than the one that was opened. The page then
+  // counts as the title this device was sent to.
+  function movieUrl() {
+    const here = videoKey(location.href);
+    if (!here) return "";
+    const sent = readSession("justus_followed");
+    if (sent && sent.landed === here) return sent.url;
+    const url = new URL(location.href);
+    const youtubeId = url.searchParams.get("v");
+    return url.origin + url.pathname.replace(/\/ref=.*$/, "") + (youtubeId ? `?v=${youtubeId}` : "");
+  }
 
   function isWatching() {
     if (IS_PRIME_SITE) return isPlayerReady();
@@ -75,16 +87,41 @@
     else location.href = url;
   }
 
+  /** Opens the party's movie if this device should be on it. True when leaving the page. */
+  function followMovie() {
+    const url = isInParty() ? movieToFollow(members, myId, movieUrl()) : null;
+    if (!url) return false;
+    const target = videoKey(url);
+    const here = videoKey(location.href);
+    const last = readSession("justus_followed");
+    if (last && videoKey(last.url) === target) {
+      if (Date.now() - last.at < FOLLOW_AGAIN_AFTER_MS) {
+        if (here && last.landed !== here) saveSession("justus_followed", { ...last, landed: here });
+        return false; // still arriving, or on a sign-in page
+      }
+    }
+    saveSession("justus_followed", { url, landed: null, at: Date.now() });
+    showNotice(`Opening ${labelOf(pickMovieChooser(members).id)}'s movie`);
+
+    const next = new URL(url);
+    if (IS_YOUTUBE_SITE && /(^|\.)youtube\./.test(next.hostname)) next.hostname = location.hostname;
+    if (target.startsWith("prime:")) next.searchParams.set("autoplay", "1"); // open Prime's player
+    next.hash = partyHash();
+    saveParty();
+    openPage(next.toString());
+    return true;
+  }
+
   // ── keeping the party across page loads ───────────────────────────────────
   function saveParty() {
     saveSession("justus_party", isInParty()
-      ? { id: partyId, since: partySince, at: Date.now(), seen: seenChoice, choice: myChoice, choiceUrl: myChoiceUrl, call: !isCallOff, cam: isCamEnabled, mic: isMicEnabled, open: isPanelOpen }
+      ? { id: partyId, since: partySince, at: Date.now(), call: !isCallOff, cam: isCamEnabled, mic: isMicEnabled, open: isPanelOpen }
       : null);
   }
 
   /** For pages on another site, which can't read this site's storage. */
-  function partyHash(movie) {
-    const hash = new URLSearchParams({ justus: partyId, name: myName, join: "1", since: String(partySince), seen: String(seenChoice), movie });
+  function partyHash() {
+    const hash = new URLSearchParams({ justus: partyId, name: myName, join: "1", since: String(partySince) });
     if (isCallOff) hash.set("call", "0");
     if (!isCamEnabled) hash.set("cam", "0");
     return hash.toString();
@@ -106,9 +143,6 @@
       name: hash.get("name"),
       join: hash.get("join") === "1",
       since: Number(hash.get("since")) || 0,
-      // Someone who comes from the home page to open the next movie has seen what is on now
-      seen: hash.has("seen") ? Number(hash.get("seen")) || 0 : null,
-      movie: hash.get("movie") || "",
       call: hash.get("call") !== "0",
       cam: hash.get("cam") !== "0",
       mic: false,
@@ -130,9 +164,6 @@
         saveSetting("justus_room", partyId);
         return;
       }
-      if (link.movie && readSession("justus_followed")?.url !== link.movie) {
-        saveSession("justus_followed", { url: link.movie, landed: null, at: Date.now() });
-      }
       if (link.join) { enterParty(link); return; }
     }
     const saved = readSession("justus_party");
@@ -151,11 +182,6 @@
     isMicEnabled = saved?.mic === true;
     isSynced = false; // partyTick decides whether there is anything to catch up with
     stateAsks = 0;
-    seenChoice = saved ? saved.seen ?? null : 0;
-    myChoice = saved?.choice || 0;
-    myChoiceUrl = saved?.choiceUrl || "";
-    isStartingHere = !saved && !partyMovie() && Boolean(movieUrl());
-    partyRate = chosenSpeed(findVideoElement()?.playbackRate || 1) || 1;
     otherMembers().forEach((m) => knownMembers.set(m.id, labelOf(m.id)));
     showPanel(saved?.open !== false);
     saveParty();
@@ -173,10 +199,9 @@
     saveParty();
     stopCall();
     clearChat();
-    restorePlaybackRate(); // sync may have left it slightly fast or slow
+    setPlaybackRate(1.0); // sync may have left it slightly fast or slow
     announced = "";
     if (isConnected) partyChannel.untrack().catch(() => {});
-    memberNews.delete(myId);
     members = members.filter((m) => m.id !== myId);
     showPanel(false);
     renderPanel();
@@ -219,10 +244,6 @@
     on("SYNC_HEARTBEAT", handleRemoteHeartbeat);
     on("REQUEST_STATE", handleRequestState);
     on("STATE_RESPONSE", handleStateResponse);
-    on("RATE", handleRemoteRate);
-    on("CLOCK_ASK", handleClockAsk);
-    on("CLOCK_ANSWER", handleClockAnswer);
-    on("MEMBER", handleMemberNews);
     on("AD_START", handleAdStart);
     on("AD_END", handleAdEnd);
     on("CHAT", receiveChat);
@@ -263,37 +284,19 @@
   function announce() {
     if (!isConnected || !isInParty()) return;
     if (!isPresenceKnown && Date.now() - connectedAt < 3000) return; // first learn who is here
-    const me = { name: myName, kind: myKind, since: partySince, url: movieUrl(), ready: isWatching(), chose: myChoice, seen: seenChoice || 0, cam: isCamEnabled, ad: isMyAd };
+    const me = { name: myName, kind: myKind, since: partySince, url: movieUrl(), ready: isWatching(), cam: isCamEnabled, ad: isMyAd };
     const text = JSON.stringify(me);
     if (text === announced) return;
     announced = text;
-    const news = { ...me, at: Date.now() };
-    memberNews.set(myId, news);
-    listMembers();
-    partyChannel.track(news).catch(() => { announced = ""; });
-    sendToParty("MEMBER", { news }); // the list of members can take seconds to pass this on
-  }
-
-  function handleMemberNews(payload) {
-    if (!payload.news || !(payload.news.since > 0)) return;
-    memberNews.set(payload.from, payload.news);
-    if (isPresenceKnown) updateMembers();
-  }
-
-  function listMembers() {
-    // After a page load, the old connection can linger next to the new one: use the newest
-    members = Object.entries(partyChannel.presenceState())
-      .map(([id, entries]) => ({ id, ...[...entries, memberNews.get(id) || {}].reduce((a, b) => ((b.at || 0) > (a.at || 0) ? b : a)) }))
-      .filter((m) => m.since > 0);
-    // This device doesn't have to wait until the list has it as well
-    if (isInParty() && memberNews.has(myId) && !members.some((m) => m.id === myId)) {
-      members.push({ id: myId, ...memberNews.get(myId) });
-    }
-    memberLabels = labelMembers(members);
+    partyChannel.track({ ...me, at: Date.now() }).catch(() => { announced = ""; });
   }
 
   function updateMembers() {
-    listMembers();
+    // After a page load, the old connection can linger next to the new one: use the newest
+    members = Object.entries(partyChannel.presenceState())
+      .map(([id, entries]) => ({ id, ...entries.reduce((a, b) => ((b.at || 0) > (a.at || 0) ? b : a)) }))
+      .filter((m) => m.since > 0);
+    memberLabels = labelMembers(members);
     members.forEach((m) => noteAd(m.id, Boolean(m.ad), m.at || 0));
     const isFirstList = !isPresenceKnown;
     isPresenceKnown = true;
@@ -336,9 +339,8 @@
     connectParty();
     saveParty();
     announce();
-    if (!isConnected || !isPresenceKnown || !members.some((m) => m.id === myId)) return; // not sure who is here yet
-    if (checkMovie()) return;
-    announce();
+    if (!isConnected || !members.some((m) => m.id === myId)) return; // not sure who is here yet
+    if (followMovie()) return;
     updateCall();
     if (!isSynced && isWatching()) {
       // Nobody to catch up with, or nobody who knows: all of them may just have opened the movie

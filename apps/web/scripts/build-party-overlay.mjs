@@ -24,10 +24,8 @@ const MODULE_ORDER = [
   "panel.js",
   "call-audio.js",
   "livekit.js",
-  "clock.js",
   "sync-handlers.js",
   "ad-wait.js",
-  "movie-choice.js",
   "together.js",
   "watchers.js",
 ];

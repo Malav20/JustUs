@@ -6,10 +6,8 @@
   //
   // A member is { id, name, kind, since, url, ready }:
   //   since  when that device entered the party (ms)
-  //   url    the movie page it is on, or ""; see withTitle() for episodes
+  //   url    the page it is on
   //   ready  whether a movie is open in its player
-  //   chose  which choice its movie belongs to, see movie-choice.js
-  //   seen   the last choice it went along with
   // ─────────────────────────────────────────────────────────────────
 
   // The ID is all it takes to join the camera call, so it is long and random.
@@ -75,33 +73,11 @@
     return null;
   }
 
-  // Prime has one address for a whole season. The episode that is playing goes behind it.
-  function withTitle(url, title) {
-    return url.split("#")[0] + (title ? `#title=${title}` : "");
-  }
-
-  function titleOf(url) {
-    return String(url || "").match(/#title=([\w.-]+)/)?.[1] || "";
-  }
-
-  /** The address that opens exactly this movie or episode, as a URL. */
-  function addressOf(url) {
-    const address = new URL(url);
-    const title = titleOf(url);
-    address.hash = "";
-    if (title) address.pathname = address.pathname.replace(/\/detail\/.*/, `/detail/${title}`);
-    return address;
-  }
-
   // Tracking parameters differ between viewers, so whole addresses are only compared
   // where there is no movie ID.
   function isSameVideo(url1, url2) {
-    const title1 = titleOf(url1);
-    const title2 = titleOf(url2);
-    if (title1 && title2) return title1 === title2;
     const key1 = videoKey(url1);
     const key2 = videoKey(url2);
-    if ((title1 && key2 === `prime:${title1}`) || (title2 && key1 === `prime:${title2}`)) return true;
     if (key1 || key2) return key1 === key2;
     const page = (url) => String(url || "").split(/[?#]/)[0];
     return page(url1) === page(url2);
@@ -111,15 +87,9 @@
     return a.since - b.since || (a.id < b.id ? -1 : 1);
   }
 
-  /** Devices with an earlier version don't number their choices. */
-  function choiceOf(member) {
-    return member.chose ?? (videoKey(member.url) ? 1 : 0);
-  }
-
-  /** Whoever has the movie that was opened last. Of several, the first to arrive. */
+  /** The first to arrive picks the movie, among those who have a movie page open. */
   function pickMovieChooser(members) {
-    const onMovie = members.filter((m) => videoKey(m.url) && choiceOf(m) > 0);
-    return onMovie.sort((a, b) => choiceOf(b) - choiceOf(a) || byArrival(a, b))[0] || null;
+    return members.filter((m) => videoKey(m.url)).sort(byArrival)[0] || null;
   }
 
   /** Sets the time for everyone: the first to arrive who has the party's movie in the player. */
@@ -130,16 +100,14 @@
   }
 
   /**
-   * The movie this device should open, or null. `me` is { id, since, url, chose, seen }, where
-   * `seen` is the last choice it went along with.
+   * The movie this device should open, or null. Nobody follows someone who came later, so
+   * the first to arrive can browse for the next movie while the others are still on the last.
    */
-  function movieToFollow(others, me) {
-    const chooser = pickMovieChooser(others);
-    if (!chooser || isSameVideo(chooser.url, me.url)) return null;
-    if (choiceOf(chooser) > me.seen) return chooser.url;
-    // Two people opened a movie at the same moment: the one who was here first wins
-    const isTie = me.chose > 0 && me.chose === choiceOf(chooser);
-    return isTie && byArrival(chooser, me) < 0 ? chooser.url : null;
+  function movieToFollow(members, myId, myUrl) {
+    const me = members.find((m) => m.id === myId);
+    const chooser = pickMovieChooser(members);
+    if (!me || !chooser || byArrival(chooser, me) >= 0) return null;
+    return isSameVideo(chooser.url, myUrl) ? null : chooser.url;
   }
 
   /** Whether someone who came earlier has this movie's page open, so the time is theirs to set. */
