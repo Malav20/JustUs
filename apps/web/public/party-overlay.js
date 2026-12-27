@@ -25,7 +25,7 @@
 
   let SUPABASE_URL = window.__JUSTUS_CONFIG__?.supabaseUrl || "";
   let SUPABASE_ANON_KEY = window.__JUSTUS_CONFIG__?.supabaseAnonKey || "";
-  const API_BASE = window.__JUSTUS_CONFIG__?.appUrl || "https://just-us-web.vercel.app";
+  const API_BASE = window.__JUSTUS_CONFIG__?.appUrl || "https://justus.vedoralabs.com";
 
   function readSetting(key) {
     try { return localStorage.getItem(key); } catch { return null; }
@@ -1238,7 +1238,7 @@ function shouldSeek(currentTime, targetTime, threshold = SYNC.EVENT_SEEK_THRESHO
 
   function stageMessage() {
     if (isCallOff) return "You left the call";
-    if (!isConnected) return "Connecting…";
+    if (!isConnected) return isUnreachable ? "Can't reach JustUS. Trying again…" : "Connecting…";
     if (!otherMembers().length) return `Waiting for ${partnerOf(myName) || "others"} to join`;
     if (callFailures) return "The call didn't connect. Trying again…";
     return isVideoCallActive ? "Waiting for others in the call" : "Connecting the call…";
@@ -2505,6 +2505,7 @@ function shouldSeek(currentTime, targetTime, threshold = SYNC.EVENT_SEEK_THRESHO
   let connectedAt = 0;
   let isPresenceKnown = false; // whether the list of members has arrived
   let connectStartedAt = 0;
+  let isUnreachable = false; // the last try to connect failed
   let announced = "";       // what the others last heard about this device
   let hiddenSince = 0;
 
@@ -2697,7 +2698,9 @@ function shouldSeek(currentTime, targetTime, threshold = SYNC.EVENT_SEEK_THRESHO
       await loadSupabase();
     } catch (err) {
       console.warn("[JustUS] Sync service unavailable:", err);
-      if (isInParty()) showNotice("Can't reach JustUS. Trying again…");
+      if (isInParty() && !isUnreachable) showNotice("Can't reach JustUS. Trying again…"); // once; the window keeps saying it
+      isUnreachable = true;
+      renderPanel();
       return;
     }
     if (partyChannel || id !== partyId) return;
@@ -2726,6 +2729,7 @@ function shouldSeek(currentTime, targetTime, threshold = SYNC.EVENT_SEEK_THRESHO
     channel.subscribe((status) => {
       if (channel !== partyChannel) return;
       isConnected = status === "SUBSCRIBED";
+      if (isConnected) isUnreachable = false;
       if (isConnected) connectedAt = Date.now();
       announced = "";
       if (isConnected) announce();

@@ -6,7 +6,7 @@ const config: CapacitorConfig = {
   webDir: 'out',
   overrideUserAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15',
   server: {
-    url: 'https://just-us-web.vercel.app/mobile',
+    url: 'https://justus.vedoralabs.com/mobile',
     cleartext: true,
     allowNavigation: [
       'netflix.com',
@@ -26,7 +26,7 @@ const config: CapacitorConfig = {
       '*.livekit.cloud',
       'supabase.co',
       '*.supabase.co',
-      'just-us-web.vercel.app',
+      'justus.vedoralabs.com',
       '*'
     ],
   },

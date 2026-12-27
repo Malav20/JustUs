@@ -72,8 +72,9 @@ async function askForCode(body: object) {
   } catch {
     throw new Error("Can't reach JustUS. Check your connection and try again.");
   }
-  if (res.ok) return res.json();
-  if (res.status === 404) throw new Error("That code is wrong or has expired. Check it, or get a new one on the other device.");
+  const answer = await res.json().catch(() => null);
+  if (res.ok && answer) return answer;
+  if (res.status === 404 && answer) throw new Error("That code is wrong or has expired. Check it, or get a new one on the other device.");
   if (res.status === 429) throw new Error("That was too many tries. Wait ten minutes and try again.");
   throw new Error("Codes don't work right now. Try again in a moment.");
 }

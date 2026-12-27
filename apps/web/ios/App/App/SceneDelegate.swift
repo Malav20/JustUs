@@ -30,7 +30,7 @@ class MainViewController: CAPBridgeViewController, WKScriptMessageHandler {
         window.__JUSTUS_OVERLAY_LOADING__ = true;
         window.__JUSTUS_NATIVE_IOS__ = true;
 
-        var url = 'https://just-us-web.vercel.app/party-overlay.js?t=' + Date.now();
+        var url = 'https://justus.vedoralabs.com/party-overlay.js?t=' + Date.now();
         var policy = null;
         try {
             policy = window.trustedTypes ? window.trustedTypes.createPolicy('justus-loader', {
@@ -278,7 +278,7 @@ class MainViewController: CAPBridgeViewController, WKScriptMessageHandler {
     }
 
     @objc private func didTapHubButton() {
-        if let targetUrl = URL(string: "https://just-us-web.vercel.app/mobile") {
+        if let targetUrl = URL(string: "https://justus.vedoralabs.com/mobile") {
             webView?.load(URLRequest(url: targetUrl))
         }
     }
@@ -287,7 +287,7 @@ class MainViewController: CAPBridgeViewController, WKScriptMessageHandler {
         if keyPath == #keyPath(WKWebView.url), let webView = self.webView, let currentUrl = webView.url {
             let host = currentUrl.host ?? ""
             let isStreamingSite = Self.streamingSites.contains { host == $0 || host.hasSuffix("." + $0) }
-            let isOwnPage = host.isEmpty || host == "just-us-web.vercel.app"
+            let isOwnPage = host.isEmpty || host == "justus.vedoralabs.com"
             
             DispatchQueue.main.async {
                 if isStreamingSite {

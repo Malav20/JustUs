@@ -22,7 +22,7 @@
 
   let SUPABASE_URL = window.__JUSTUS_CONFIG__?.supabaseUrl || "";
   let SUPABASE_ANON_KEY = window.__JUSTUS_CONFIG__?.supabaseAnonKey || "";
-  const API_BASE = window.__JUSTUS_CONFIG__?.appUrl || "https://just-us-web.vercel.app";
+  const API_BASE = window.__JUSTUS_CONFIG__?.appUrl || "https://justus.vedoralabs.com";
 
   function readSetting(key) {
     try { return localStorage.getItem(key); } catch { return null; }

@@ -30,6 +30,7 @@
   let connectedAt = 0;
   let isPresenceKnown = false; // whether the list of members has arrived
   let connectStartedAt = 0;
+  let isUnreachable = false; // the last try to connect failed
   let announced = "";       // what the others last heard about this device
   let hiddenSince = 0;
 
@@ -222,7 +223,9 @@
       await loadSupabase();
     } catch (err) {
       console.warn("[JustUS] Sync service unavailable:", err);
-      if (isInParty()) showNotice("Can't reach JustUS. Trying again…");
+      if (isInParty() && !isUnreachable) showNotice("Can't reach JustUS. Trying again…"); // once; the window keeps saying it
+      isUnreachable = true;
+      renderPanel();
       return;
     }
     if (partyChannel || id !== partyId) return;
@@ -251,6 +254,7 @@
     channel.subscribe((status) => {
       if (channel !== partyChannel) return;
       isConnected = status === "SUBSCRIBED";
+      if (isConnected) isUnreachable = false;
       if (isConnected) connectedAt = Date.now();
       announced = "";
       if (isConnected) announce();

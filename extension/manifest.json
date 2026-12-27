@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "JustUS",
-  "version": "2.2.0",
+  "version": "2.2.2",
   "description": "Watch Prime Video, Netflix and YouTube together, with a video call.",
   "minimum_chrome_version": "111",
   "permissions": ["storage"],
@@ -38,7 +38,7 @@
       "world": "MAIN"
     },
     {
-      "matches": ["https://just-us-web.vercel.app/*"],
+      "matches": ["https://justus.vedoralabs.com/*"],
       "js": ["setup-page.js"],
       "run_at": "document_start"
     }

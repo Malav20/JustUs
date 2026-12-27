@@ -201,7 +201,7 @@
 
   function stageMessage() {
     if (isCallOff) return "You left the call";
-    if (!isConnected) return "Connecting…";
+    if (!isConnected) return isUnreachable ? "Can't reach JustUS. Trying again…" : "Connecting…";
     if (!otherMembers().length) return `Waiting for ${partnerOf(myName) || "others"} to join`;
     if (callFailures) return "The call didn't connect. Trying again…";
     return isVideoCallActive ? "Waiting for others in the call" : "Connecting the call…";

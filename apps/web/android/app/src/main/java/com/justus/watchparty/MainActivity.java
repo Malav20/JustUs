@@ -34,7 +34,7 @@ public class MainActivity extends BridgeActivity {
     private float dX, dY;
     private float startX, startY;
     private static final int CLICK_ACTION_THRESHOLD = 10;
-    private static final String HUB_URL = "https://just-us-web.vercel.app/mobile";
+    private static final String HUB_URL = "https://justus.vedoralabs.com/mobile";
     // ChromeOS desktop UA — Netflix allows browser playback on ChromeOS (Widevine in WebView).
     private static final String CHROMEOS_USER_AGENT =
         "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
@@ -100,7 +100,7 @@ public class MainActivity extends BridgeActivity {
         "  if (window.__JUSTUS_OVERLAY_LOADING__) return;" +
         "  window.__JUSTUS_OVERLAY_LOADING__ = true;" +
         "  window.__JUSTUS_NATIVE_ANDROID__ = true;" +
-        "  var url = 'https://just-us-web.vercel.app/party-overlay.js?t=' + Date.now();" +
+        "  var url = 'https://justus.vedoralabs.com/party-overlay.js?t=' + Date.now();" +
         "  var policy = null;" +
         "  try {" +
         "    policy = window.trustedTypes ? window.trustedTypes.createPolicy('justus-loader', {" +

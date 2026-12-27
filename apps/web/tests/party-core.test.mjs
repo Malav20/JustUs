@@ -15,11 +15,11 @@ for (const [where, { makePartyId, readPartyId }] of [["overlay", core], ["websit
     assert.match(made, /^[a-z2-9]{20}$/);
     assert.notEqual(made, makePartyId());
     assert.equal(readPartyId(made), made);
-    assert.equal(readPartyId(` https://just-us-web.vercel.app/join/${ID}?x=1 `), ID);
-    assert.equal(readPartyId(`Join me: https://just-us-web.vercel.app/join/${ID}`), ID);
+    assert.equal(readPartyId(` https://justus.vedoralabs.com/join/${ID}?x=1 `), ID);
+    assert.equal(readPartyId(`Join me: https://justus.vedoralabs.com/join/${ID}`), ID);
     assert.equal(readPartyId(`https://www.primevideo.com/#justus=${ID}&name=A`), ID);
     assert.equal(readPartyId(ID.toUpperCase()), ID);
-    for (const bad of ["", null, "ABC123", "https://just-us-web.vercel.app/join/ABC123", `${ID}x`, "hello there"]) {
+    for (const bad of ["", null, "ABC123", "https://justus.vedoralabs.com/join/ABC123", `${ID}x`, "hello there"]) {
       assert.equal(readPartyId(bad), null, String(bad));
     }
   });
