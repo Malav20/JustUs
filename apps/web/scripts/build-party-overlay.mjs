@@ -26,6 +26,7 @@ const MODULE_ORDER = [
   "livekit.js",
   "sync-handlers.js",
   "ad-wait.js",
+  "movie-choice.js",
   "together.js",
   "watchers.js",
 ];

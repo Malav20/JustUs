@@ -125,9 +125,22 @@
     }
   }
 
+  const earlyQuestions = new Map(); // id → what it asked before this device knew the answer
+
+  function answerEarlyQuestions() {
+    for (const payload of earlyQuestions.values()) {
+      earlyQuestions.delete(payload.from);
+      if (Date.now() - payload.heardAt < 5000) handleRequestState(payload);
+    }
+  }
+
   function handleRequestState(payload) {
+    if (!isSameVideo(payload.url, movieUrl())) return;
     // Someone who has not caught up yet would answer with the wrong position
-    if (!isSynced || isMyAd || !isWatching() || !isSameVideo(payload.url, movieUrl())) return;
+    if (!isSynced || isMyAd || !isWatching()) {
+      earlyQuestions.set(payload.from, { ...payload, heardAt: Date.now() });
+      return;
+    }
     const isPlaying = isHeld || isSyncActionInProgress ? isPartyPlaying : isVideoPlaying();
     sendToParty("STATE_RESPONSE", { to: payload.from, time: getMovieTime(), isPlaying });
   }
@@ -158,6 +171,8 @@
     const report = (event, isPlaying) => {
       if (!isInParty() || isSyncActionInProgress || !isSynced) return;
       if (isMyAd || isAdShowing()) return; // the ad's own starts and stops
+      // The end isn't a pause. It would stop the others just before theirs, and the next episode with it
+      if (event === "PAUSE" && v.ended) return;
       const time = getMovieTime();
       if (isHeld) { // jumping is fine meanwhile, but playing has to wait
         if (event === "SEEK") sendToParty(event, { time, isPlaying: isPartyPlaying });

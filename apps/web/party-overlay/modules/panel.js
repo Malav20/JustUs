@@ -84,6 +84,7 @@
     <div id="main">
       <button class="wide" id="hear" hidden>Tap to hear the call</button>
       <button class="wide" id="start-call" hidden>Start call</button>
+      <button class="wide" id="to-movie" hidden></button>
       <div class="bar">
         <button class="round" id="mic"></button>
         <button class="round" id="cam"></button>
@@ -168,6 +169,10 @@
     const hasOthers = otherMembers().length > 0;
     control("hear").hidden = !isSoundBlocked;
     control("start-call").hidden = canCall || !isCallOff || !hasOthers;
+    const party = partyMovie();
+    const isElsewhere = Boolean(party) && !isSameVideo(party.url, movieUrl());
+    control("to-movie").hidden = !isElsewhere;
+    if (isElsewhere) setText(control("to-movie"), `Go to ${labelOf(party.id)}'s movie`);
     setIcon(control("mic"), isMicEnabled ? "mic" : "micOff");
     control("mic").setAttribute("aria-label", isMicEnabled ? "Turn mic off" : "Turn mic on");
     control("mic").classList.toggle("off", !isMicEnabled);
@@ -386,6 +391,7 @@
     bindOverlayTap(control(id), () => { lastTouchedAt = Date.now(); unlockCallAudio(); handler(); });
   onTap("hear", allowSound);
   onTap("start-call", restartCall);
+  onTap("to-movie", goToPartyMovie);
   onTap("mic", toggleMic);
   onTap("cam", toggleCam);
   onTap("flip", flipCamera);

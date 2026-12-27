@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "JustUS",
-  "version": "2.2.2",
+  "version": "2.2.3",
   "description": "Watch Prime Video, Netflix and YouTube together, with a video call.",
   "minimum_chrome_version": "111",
   "permissions": ["storage"],

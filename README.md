@@ -24,7 +24,9 @@ apps/web/public/party-overlay.js ──► iPad and Android apps load it from th
 ```
 
 - **`party-core.js`** has the rules: who picks the movie, who sets the time, who takes over.
-- **`together.js`** is the party itself: who is here, joining, following and leaving.
+- **`together.js`** is the party itself: who is here, joining and leaving.
+- **`movie-choice.js`** makes everyone go along when somebody opens a movie or an episode. Prime has one
+  address for a whole season, so the episode is read from its player.
 - **`ad-wait.js`** makes everyone wait while one device has an ad. **`ads.js`** notices the ad and
   works out the time in the movie without it, because Prime counts ads in its clock.
 - **Supabase Realtime** carries presence, playback events and chat. No tables are used.
