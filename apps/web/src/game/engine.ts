@@ -105,7 +105,7 @@ export function startGame(canvas: HTMLCanvasElement, options: GameOptions): Game
   const view = new FollowCamera(island.solids);
   let look = options.look;
 
-  // Partners who arrive at the same time don't start inside each other
+  // A row of five spots, so that two rarely get the same one (see startApart)
   const beside = (parseInt(options.id.slice(0, 4), 36) % 5) - 2;
   const me = new Walker(scene, island.solids, look, START.x + beside * 0.9, START.z);
   me.heading = Math.PI;
@@ -146,6 +146,17 @@ export function startGame(canvas: HTMLCanvasElement, options: GameOptions): Game
     onOldVersion: () => quests.toast("🔄", "One of you has an older version of the island. Reload the page on both devices"),
   });
   partners.on("away", listPartners);
+
+  // Where you are until your first step. If two of you start on one spot, the later ID moves over
+  let start: THREE.Vector3 | null = me.position.clone();
+  const startApart = () => {
+    if (!start) return;
+    if (Math.hypot(me.position.x - start.x, me.position.z - start.z) > 0.05) start = null;
+    else if ([...partners.all.values()].some((p) => p.hasArrived && p.id < options.id && p.position.distanceTo(me.position) < 0.8)) {
+      me.placeAt(start.x + 0.9, start.z);
+      start.copy(me.position);
+    }
+  };
 
   const base = { scene, island, me, partners, quests, sound, shared, screen, name, person };
   const stage: Stage = { ...base, grant: makeGrant(base) };
@@ -251,6 +262,7 @@ export function startGame(canvas: HTMLCanvasElement, options: GameOptions): Game
     }
     me.update(dt, steering);
     partners.update(dt, me, view.camera.position, FUR_DETAIL);
+    startApart();
     if (friend && follow) {
       friend.update(dt, follow(dt, me));
       friend.animal.setDistance(view.camera.position.distanceTo(friend.position), FUR_DETAIL);
