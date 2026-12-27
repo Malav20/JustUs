@@ -7,6 +7,7 @@ import { dayOf, pairWishMark, pairWishOf } from "../rules/daily";
 import type { PairKind } from "../rules/messages";
 import { PLACES } from "../rules/terrain";
 import { STAY, type Steering } from "../walker";
+import { Dance } from "./dance";
 import type { Offer } from "./quests";
 import { stayClose, walkAlong, type Frame, type Part, type Stage } from "./stage";
 
@@ -15,6 +16,7 @@ export const PAIR_NAMES: Record<PairKind, { ask: string; doing: string; icon: st
   wash: { ask: "wash your ears", doing: "Wash each other", icon: "🛁" },
   tails: { ask: "hold tails", doing: "Hold tails", icon: "🐾" },
   hide: { ask: "play hide and seek", doing: "Hide and seek", icon: "🙈" },
+  dance: { ask: "dance with you", doing: "Dance", icon: "💃" },
 };
 
 const ANSWER_S = 14;
@@ -42,8 +44,12 @@ export class Together implements Part {
   private asked: { partner: Partner; kind: PairKind; left: number } | null = null;
   private walked = 0;
   private untilHeart = 0;
+  readonly dance: Dance;
+  /** Seconds left to ask for another dance with one key. */
+  private again = 0;
 
   constructor(private readonly stage: Stage) {
+    this.dance = new Dance(stage);
     const { partners, quests, sound } = stage;
     partners.on("ask", (partner, { kind }) => {
       if (this.pair) return partners.send({ type: "answer", kind, isYes: false });
@@ -81,6 +87,7 @@ export class Together implements Part {
     if (this.pair) return;
     if (!nearest) return quests.toast("🐾", "You need two for this. Ask your partner to come over!");
     if (nearest.distance > ASK_REACH) return quests.toast("🐾", `Go to ${nearest.partner.name} first`);
+    if (kind === "dance" && !this.dance.canDance) return quests.toast("💃", "You need firm ground under your paws to dance. Get up first!");
     if (this.invite?.partner === nearest.partner && this.invite.kind === kind) return this.answer(true);
     this.asked = { partner: nearest.partner, kind, left: ANSWER_S };
     partners.send({ type: "ask", kind });
@@ -90,6 +97,7 @@ export class Together implements Part {
   answer(isYes: boolean) {
     const { invite } = this;
     if (!invite) return;
+    if (isYes && invite.kind === "dance" && !this.dance.canDance) return this.stage.quests.toast("💃", "Get up first, and then dance!");
     this.invite = null;
     this.showAsking();
     this.stage.partners.send({ type: "answer", kind: invite.kind, isYes });
@@ -121,7 +129,7 @@ export class Together implements Part {
   private begin(kind: PairKind, partner: Partner, isAsker: boolean) {
     const { me, quests, sound, screen } = this.stage;
     this.invite = this.asked = null;
-    this.walked = 0;
+    this.walked = this.again = 0;
     this.pair = { kind, partner, age: 0, spot: null, heading: 0, close: 0, isHider: kind === "hide" && isAsker };
     screen.show({ pair: kind });
     this.showAsking();
@@ -138,6 +146,7 @@ export class Together implements Part {
       if (kind === "nuzzle") this.pair.spot.add(new THREE.Vector3(-toOther.z, 0, toOther.x).multiplyScalar(0.11 * me.size));
       this.pair.heading = Math.atan2(toOther.x, toOther.z);
     }
+    if (kind === "dance") this.dance.start(partner, isAsker);
     if (kind === "tails") quests.toast("🐾", "You're holding tails. Go for a walk!");
     if (kind === "hide") {
       partner.isShy = true;
@@ -150,6 +159,7 @@ export class Together implements Part {
     if (!pair) return;
     const { me, screen } = this.stage;
     this.pair = null;
+    if (pair.kind === "dance") this.dance.end();
     me.motion.tailTo = null;
     pair.partner.motion.tailTo = null;
     pair.partner.isShy = false;
@@ -161,11 +171,14 @@ export class Together implements Part {
     const { invite, pair } = this;
     if (invite) return [{ distance: -2, action: `${PAIR_NAMES[invite.kind].doing} with ${invite.partner.name}`, use: () => this.answer(true) }];
     if (pair?.kind === "tails") return [{ distance: 50, action: "Let go", use: () => this.stop() }];
+    if (!pair && !this.asked && this.again > 0 && this.canAsk) return [{ distance: 3, action: "Dance once more", use: () => this.ask("dance") }];
     return [];
   }
 
   update(frame: Frame): Steering | void {
     const { dt } = frame;
+    this.dance.shine(frame);
+    this.again = Math.max(0, this.again - dt);
     for (const waiting of [this.invite, this.asked]) {
       if (waiting && (waiting.left -= dt) < 0) {
         if (waiting === this.asked) this.stage.quests.toast("🙃", `${waiting.partner.name} didn't notice. Try again!`);
@@ -181,6 +194,13 @@ export class Together implements Part {
     this.pair.age += dt;
     if (this.pair.kind === "tails") return this.walkTogether(this.pair, frame);
     if (this.pair.kind === "hide") return this.playHiding(this.pair, frame);
+    if (this.pair.kind === "dance") {
+      const steering = this.dance.update(this.pair.partner, frame);
+      if (typeof steering === "object") return steering;
+      if (steering === "left") return this.stop();
+      this.again = 14;
+      return this.end();
+    }
     return this.cuddle(this.pair, frame);
   }
 
@@ -278,7 +298,9 @@ export class Together implements Part {
     if (screen.read().isHome && gap < 12 && Math.abs(me.position.y - partner.position.y) < 3) grant("home");
   }
 
-  dispose() {}
+  dispose() {
+    this.dance.dispose();
+  }
 }
 
 const clockOf = (old: { icon: string; text: string; seconds: number } | null, icon: string, text: string, seconds: number) =>

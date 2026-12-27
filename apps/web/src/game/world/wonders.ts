@@ -38,7 +38,7 @@ export function makeWonders(scene: THREE.Scene): Wonders {
   const runes = spotsOf("stone").map(({ x, z }, i) => add(new THREE.Mesh(runeShape, glowing(GLASS_COLORS[i], 1.1)), x, groundHeight(x, z) + 2.25, z));
 
   // Water that leaps from the fountain
-  const water = new THREE.InstancedMesh(keep(new THREE.IcosahedronGeometry(0.055, 0)), keep(new THREE.MeshStandardMaterial({ color: "#c8f1f7", emissive: "#7fd3e0", emissiveIntensity: 0.25, roughness: 0.1 })), DROPS);
+  const water = new THREE.InstancedMesh(keep(new THREE.IcosahedronGeometry(0.055, 0)), keep(new THREE.MeshStandardMaterial({ color: "#d8f1f6", emissive: "#7fd3e0", emissiveIntensity: 0.04, roughness: 0.08 })), DROPS);
   water.frustumCulled = false;
   add(water, PLACES.village.x, VILLAGE_HEIGHT, PLACES.village.z);
   const drop = new THREE.Object3D();

@@ -4,7 +4,7 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { SHORE_PLACES } from "../../rules/shore";
 import { TILES, type Nature } from "../../rules/terrain";
-import { branch, broadleaf, leaves, pine, rock, smallMushroom, trunk, tuft, type Flora } from "../plants";
+import { branch, broadleaf, fern, leaves, paint, pine, rock, smallMushroom, trunk, tuft, type Flora } from "../plants";
 
 type Kind = "maple" | "gold" | "birch" | "fir" | "bush" | "boulder" | "heather" | "fern" | "mushroom" | "sedge";
 
@@ -12,26 +12,21 @@ const at = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 const from = (place: { x: number; z: number }, x: number, z: number) => Math.hypot(x - place.x, z - place.z);
 const isOpen = (n: Nature) => n.sand < 0.2 && n.forest < 0.35;
 
-/** Tall and slim, with a white trunk. */
+/** Tall and slim, with a white trunk and dark scars on it. */
 function birch(): THREE.BufferGeometry {
   const [low, high] = ["#7d9a3a", "#dfe07c"];
-  const bark = [0.7, 1.35, 2.2, 2.9].map((y, i) => trunkRing(y, 0.215 - i * 0.022));
+  const scars = [0.7, 1.05, 1.35, 1.9, 2.2, 2.65, 2.9, 3.3].map((y, i) => {
+    const radius = 0.232 - y * 0.0195;
+    return paint(new THREE.CylinderGeometry(radius, radius, 0.05 + 0.04 * (i % 2), 9, 1, true, i * 2.1, 1.5 + (i % 3)).translate(0.0144 * Math.sin(y * 1.9), y, 0.0144 * Math.cos(y * 1.6)), "#2a2622", "#3a3530", undefined, "bark");
+  });
   return mergeGeometries([
-    trunk(0.24, 4.4, "#efeadd"), ...bark,
-    branch(at(0, 2.5, 0), at(0.75, 3.7, 0.2), 0.08, "#efeadd", "#efeadd"),
-    branch(at(0, 2.9, 0), at(-0.65, 4.1, -0.3), 0.08, "#efeadd", "#efeadd"),
-    leaves(0, 5.5, 0, 1.15, low, high), leaves(0.65, 4.35, 0.25, 0.95, low, high),
-    leaves(-0.6, 4.6, -0.35, 1, low, high), leaves(0.05, 3.75, -0.5, 0.75, low, high),
+    trunk(0.24, 4.9, "#efeadd", "plaster"), ...scars,
+    branch(at(0, 2.5, 0), at(0.75, 3.9, 0.2), 0.08, "#cfc8b8", "#b8b09c"),
+    branch(at(0, 2.9, 0), at(-0.65, 4.3, -0.3), 0.08, "#cfc8b8", "#b8b09c"),
+    leaves(0, 5.5, 0, 1.15, low, high, 2, "round"), leaves(0.65, 4.35, 0.25, 0.95, low, high, 2, "round"),
+    leaves(-0.6, 4.6, -0.35, 1, low, high, 2, "round"), leaves(0.05, 3.75, -0.5, 0.75, low, high, 2, "round"),
   ]);
 }
-
-const trunkRing = (y: number, radius: number) => {
-  const ring = new THREE.CylinderGeometry(radius, radius, 0.09, 8, 1, false, 0, 4).translate(0, y, 0);
-  const part = ring.toNonIndexed();
-  part.deleteAttribute("uv");
-  part.setAttribute("color", new THREE.Float32BufferAttribute(Array(part.getAttribute("position").count).fill([0.05, 0.045, 0.04]).flat(), 3));
-  return part;
-};
 
 /** Trees stay out of these circles, and so do rocks and bushes. */
 const CLEARED: [place: { x: number; z: number }, radius: number][] = [
@@ -50,7 +45,7 @@ export const SHORE_FLORA: Flora<Kind> = {
     bush: { shape: () => mergeGeometries([leaves(0, 0.42, 0, 0.72, "#33604a", "#8fb56a", 1), leaves(0.6, 0.3, 0.2, 0.5, "#33604a", "#9cbf6a", 1), leaves(-0.5, 0.3, -0.3, 0.52, "#33604a", "#8fb56a", 1)]) },
     boulder: { shape: () => rock("#666c78", "#a9aeb6"), isRock: true },
     heather: { shape: () => tuft(9, 0.5, 0.055, 0.62, "#5d6b35", "#c487d2"), isSmall: true },
-    fern: { shape: () => tuft(9, 0.72, 0.075, 0.85, "#6b7a2c", "#d0b94e"), isSmall: true },
+    fern: { shape: () => fern(9, 0.95, "#5a6424", "#d0b94e"), isSmall: true },
     mushroom: { shape: smallMushroom, isSmall: true },
     sedge: { shape: () => tuft(8, 1.1, 0.032, 0.3, "#6d8a42", "#cfc27a"), isSmall: true },
   },

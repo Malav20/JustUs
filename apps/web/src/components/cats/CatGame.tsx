@@ -12,7 +12,9 @@ import { askExtension, loadSettings, saveSettings, withEmoji, type PartySettings
 import { AnimalPicker } from "./AnimalPicker";
 import { CallWindow } from "./CallWindow";
 import { CookPanel } from "./CookPanel";
+import { DanceBar } from "./DanceBar";
 import { Dock, type Tool } from "./Dock";
+import { StarMap } from "./StarMap";
 import { EnterScreen } from "./EnterScreen";
 import { Dream, EffectBadge, Fireside } from "./Fireside";
 import { HomePanel } from "./HomePanel";
@@ -84,7 +86,7 @@ export default function CatGame() {
       // Frames of one page share their session, so for tests each gets an ID of its own
       const id = options.has("as") ? Math.random().toString(36).slice(2, 12) : tabId();
       try {
-        const game = startGame(canvas.current, {
+        const game = await startGame(canvas.current, {
           look, id, today, marks,
           name: withEmoji(name) || "Your friend",
           person: whoAmI(),
@@ -97,6 +99,7 @@ export default function CatGame() {
           onSaveRecords: (all) => { if (!isFresh) saveRecords(partyId, all); },
           volume: loadVolume(),
         });
+        if (isGone) return game.dispose();
         stop = () => { setRunning(null); game.dispose(); };
         setRunning({ game, look, settings, id, today });
       } catch (error) {
@@ -190,7 +193,7 @@ function Screens({ running, isTouch, options }: { running: Running; isTouch: boo
   useEffect(() => { if (hasEntered) input.isPaused = menu !== null && menu !== "moves"; }, [input, menu, hasEntered]);
   // Whatever there is to click on gets the pointer
   const cook = useCallback(() => game.screen.show({ isCooking: true }), [game]);
-  const needsPointer = menu !== null || state.popup !== null || screen.isCooking;
+  const needsPointer = menu !== null || state.popup !== null || screen.isCooking || screen.gazing !== null;
   useEffect(() => game.mouse.setMenu(needsPointer), [game, needsPointer]);
   const isDressing = menu === "journal" && page === "wardrobe";
   // Your animal stays in view beside or above whatever is open
@@ -302,7 +305,10 @@ function Screens({ running, isTouch, options }: { running: Running; isTouch: boo
   }
   return (
     <>
+      {/* Nothing in front of the stars: the goal is the first thing in there */}
+      <div className={`contents ${screen.gazing ? "[&>*:first-child]:hidden" : ""}`}>
       <Hud state={state} screen={screen} compass={quests.compass} friendCompass={game.friendCompass} isTouch={isTouch} onJournal={() => openJournal("story")} onAnswer={(isYes) => game.together.answer(isYes)} />
+      </div>
       <div className="absolute right-[max(1rem,env(safe-area-inset-right))] top-[max(1rem,env(safe-area-inset-top))] flex gap-2">
         {isTouch && <button type="button" aria-label="Take a photo" onClick={(e) => { e.currentTarget.blur(); game.takePhoto(); }} className={round}>📸</button>}
         {isTouch && <button type="button" aria-label="Choose your animal" onClick={(e) => { e.currentTarget.blur(); setMenu(menu === "animal" ? null : "animal"); }} className={`${round} hidden sm:grid`}>🐾</button>}
@@ -320,13 +326,13 @@ function Screens({ running, isTouch, options }: { running: Running; isTouch: boo
       {screen.isHome && !state.popup && <HomePanel home={game.home} screen={screen} marks={state.marks} isTouch={isTouch} isOpen={menu === "furniture"} onOpen={(isOpen) => setMenu(isOpen ? "furniture" : null)} />}
 
       {isTouch && !needsPointer && !screen.cover && <TouchControls input={input} action={state.action} onMoves={() => setMenu("moves")} />}
-      {!isTouch && !state.popup && !screen.cover && <Dock tools={tools} />}
-      {!isTouch && hasHelp && !screen.fireside && screen.dream === null && !needsPointer && !screen.cover && !screen.isHome && (
+      {!isTouch && !state.popup && !screen.cover && (!screen.gazing || menu) && <Dock tools={tools} />}
+      {!isTouch && hasHelp && !screen.fireside && !screen.dance && screen.dream === null && !needsPointer && !screen.cover && !screen.isHome && (
         <p className="pointer-events-none absolute inset-x-0 bottom-[5.6rem] text-center text-sm font-semibold text-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.8)]">
           WASD to walk · Shift to run · Space to jump · E to use · F to speak · 1 to 6 for poses · mouse wheel to zoom{(!mouse.isWanted || mouse.isRefused) && " · drag to look"}
         </p>
       )}
-      {mouse.canLook && mouse.isWanted && !mouse.isLooking && !mouse.isRefused && !needsPointer && !screen.fireside && screen.dream === null && !screen.cover && !screen.invite && !screen.asked && (
+      {mouse.canLook && mouse.isWanted && !mouse.isLooking && !mouse.isRefused && !needsPointer && !screen.fireside && !screen.dance && screen.dream === null && !screen.cover && !screen.invite && !screen.asked && (
         <p className="pointer-events-none absolute bottom-[27%] left-1/2 -translate-x-1/2 whitespace-nowrap rounded-2xl bg-slate-900/60 px-5 py-2.5 text-base font-semibold text-white shadow-lg backdrop-blur-md">
           🖱️ Click the island to look around with the mouse
         </p>
@@ -360,6 +366,8 @@ function Screens({ running, isTouch, options }: { running: Running; isTouch: boo
       <Dream words={screen.dream} isTouch={isTouch} />
       {screen.effect && !needsPointer && !screen.cover && screen.dream === null && <EffectBadge effect={screen.effect} isTouch={isTouch} />}
       {screen.fireside && !screen.isCooking && !needsPointer && !screen.cover && <Fireside fireside={screen.fireside} isTouch={isTouch} onCook={cook} onNext={() => game.fire.askAnother()} />}
+      {screen.gazing && !menu && !state.popup && <StarMap stars={game.stars} screen={screen} isTouch={isTouch} />}
+      {screen.dance && !menu && !state.popup && <DanceBar together={game.together} screen={screen} isTouch={isTouch} />}
       {state.popup && (
         <Popups
           key={popupKey(state.popup)} popup={state.popup} onClose={() => quests.closePopup()} onTakeDown={(note) => game.notes.takeDown(note)}

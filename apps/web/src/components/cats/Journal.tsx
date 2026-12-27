@@ -5,6 +5,7 @@ import { COATS } from "@/game/animal/coats";
 import type { PlayState } from "@/game/play/quests";
 import type { ScreenState, Shared } from "@/game/play/stage";
 import { pairWishMark, pairWishOf, presentOf, wishMark, wishesOf } from "@/game/rules/daily";
+import { DATE_PARTS, countDates, dateMark, wholeDateMark } from "@/game/rules/date";
 import { FISH_KINDS } from "@/game/rules/pastimes";
 import { readRecord } from "@/game/rules/records";
 import { OUTFITS, findOutfit, howToGet, ownedOutfits } from "@/game/rules/outfits";
@@ -169,6 +170,24 @@ function Today({ state, screen }: { state: PlayState; screen: ScreenState }) {
         </p>
       </section>
       <section>
+        <h2 className={heading}>A date night {countDates(marks) > 0 && <span className="font-semibold text-slate-500">{countDates(marks)} so far</span>}</h2>
+        <div className="mt-2 rounded-2xl bg-gradient-to-br from-indigo-900 to-rose-900 p-4 text-white">
+          <ul className="space-y-3">
+            {DATE_PARTS.map(({ id, icon, text, hint }) => {
+              const isDone = marks.has(dateMark(day, id));
+              return (
+                <li key={id} className="flex items-center gap-3 text-base">
+                  <span aria-hidden="true" className="text-2xl">{icon}</span>
+                  <span className="flex-1"><strong className="block font-bold">{text}</strong>{!isDone && <span className="block text-sm text-indigo-100/85">{hint}</span>}</span>
+                  <Tick isDone={isDone} />
+                </li>
+              );
+            })}
+          </ul>
+          <p className="mt-3 border-t border-white/20 pt-3 text-sm font-semibold text-amber-200">{marks.has(wholeDateMark(day)) ? "What an evening. This one belongs to the two of you." : "All three on one day make a date night, with a surprise at the end."}</p>
+        </div>
+      </section>
+      <section>
         <h2 className={heading}>Today&apos;s present</h2>
         <p className="mt-2 flex items-center gap-3 rounded-2xl bg-[#f8ecd2] px-4 py-3 text-base">
           <span aria-hidden="true" className="text-2xl">🎁</span>
@@ -182,7 +201,7 @@ function Today({ state, screen }: { state: PlayState; screen: ScreenState }) {
 
 function Finds({ state: { marks, land }, screen }: { state: PlayState; screen: ScreenState }) {
   const best = (id: string) => readRecord(screen.records, "best", id);
-  const [race, rally] = [best("race"), best("rally")];
+  const [race, rally, dance] = [best("race"), best("rally"), best("dance")];
   const row = (icon: string, name: string, start: string, total: number) => (
     <li className="flex items-center gap-3 rounded-2xl bg-[#f8ecd2] px-4 py-3">
       <span aria-hidden="true" className="text-2xl">{icon}</span>
@@ -212,9 +231,10 @@ function Finds({ state: { marks, land }, screen }: { state: PlayState; screen: S
             );
           })}
         </ul>
-        {(race || rally) && (
+        {(race || rally || dance) && (
           <p className="mt-3 rounded-2xl bg-[#f8ecd2] px-4 py-3 text-base">
             {race && <span className="block">🏁 Fastest race: <strong>{race.score.toFixed(1)} s</strong>, {race.who}</span>}
+            {dance && <span className="block">💃 Best dance: <strong>{dance.score}</strong> times in step</span>}
             {rally && <span className="block">🧶 Longest rally: <strong>{rally.score}</strong> times back and forth</span>}
           </p>
         )}

@@ -1,6 +1,7 @@
 // What your animal can wear, and how you get it.
 
-import { countHearts, friendshipOf, type Marks } from "./progress.ts";
+import { countDates } from "./date.ts";
+import { countHearts, countMarks, friendshipOf, type Marks } from "./progress.ts";
 import { ALL_CHAPTERS, BOOKS, BOTH_LIGHTS, BOTH_MARK } from "./story.ts";
 import { VILLAGERS } from "./villagers.ts";
 
@@ -46,6 +47,10 @@ export const OUTFITS: Outfit[] = [
   { id: "towel", name: "Perfectly folded towel", icon: "🧖", slot: "head" },
   { id: "goggles", name: "Explorer's goggles", icon: "🥽", slot: "face" },
   { id: "locket", name: "Two-light locket", icon: "💛", slot: "neck" },
+  { id: "rose", name: "Rose behind the ear", icon: "🌹", slot: "head" },
+  { id: "moonpin", name: "Moon and star hairpin", icon: "🌙", slot: "head" },
+  { id: "pilot", name: "Pilot's scarf", icon: "🎈", slot: "neck" },
+  { id: "tophat", name: "Top hat", icon: "🎩", slot: "head" },
 ];
 
 export const findOutfit = (id: string | null): Outfit | undefined => OUTFITS.find((outfit) => outfit.id === id);
@@ -53,9 +58,19 @@ export const findOutfit = (id: string | null): Outfit | undefined => OUTFITS.fin
 /** Friendship levels that bring something to wear. */
 export const LEVEL_OUTFITS: Record<number, string> = { 3: "berry", 5: "mango", 7: "hearts", 9: "wizard", 12: "halo" };
 
+/** From evenings for two: how to get them, and whether you have. */
+const DATES: Record<string, { how: string; isOwned: (marks: Marks) => boolean }> = {
+  rose: { how: "Dance a whole song together", isOwned: (marks) => countMarks(marks, "date-dance-") > 0 },
+  moonpin: { how: "Look at the stars together", isOwned: (marks) => countMarks(marks, "date-stars-") > 0 },
+  pilot: { how: "Fly in the balloon", isOwned: (marks) => countMarks(marks, "date-balloon-") > 0 || marks.has("date-flown") },
+  tophat: { how: "Balloon, stars and a dance on one day", isOwned: (marks) => countDates(marks) > 0 },
+};
+export const DATE_OUTFITS = Object.keys(DATES);
+
 /** How to get each one, in words. */
 export function howToGet(id: string): string {
   if (id === BOTH_LIGHTS.outfit) return "Finish both stories";
+  if (DATES[id]) return DATES[id].how;
   for (const { land, chapters } of Object.values(BOOKS)) {
     const chapter = chapters.findIndex((c) => c.outfit === id);
     if (chapter >= 0) return `Finish chapter ${chapter + 1}${land === "shore" ? " on Bramble's island" : ""}`;
@@ -71,6 +86,7 @@ export function ownedOutfits(marks: Marks): Set<string> {
   for (const chapter of ALL_CHAPTERS) if (marks.has(`chapter-${chapter.id}`)) owned.add(chapter.outfit);
   if (marks.has(BOTH_MARK)) owned.add(BOTH_LIGHTS.outfit);
   for (const villager of VILLAGERS) if (marks.has(`favour-done-${villager.id}`)) owned.add(villager.favour.outfit);
+  for (const [id, { isOwned }] of Object.entries(DATES)) if (isOwned(marks)) owned.add(id);
   const { level } = friendshipOf(countHearts(marks));
   for (const [needed, id] of Object.entries(LEVEL_OUTFITS)) if (level >= Number(needed)) owned.add(id);
   return owned;

@@ -104,19 +104,19 @@ float landNoise(vec2 p) {
 /** The green of the grass, from the soil (0) to the tips (1). */
 vec3 grassColor(vec2 at, float forest, float up) {
   float patches = landNoise(at * 0.09) * 0.65 + landNoise(at * 0.31 + 9.0) * 0.35;
-  vec3 soil = mix(vec3(0.115, 0.32, 0.05), vec3(0.2, 0.42, 0.07), patches);
-  vec3 tips = mix(vec3(0.27, 0.53, 0.09), vec3(0.45, 0.66, 0.15), patches);
-  soil = mix(soil, vec3(0.07, 0.2, 0.06), forest);
-  tips = mix(tips, vec3(0.13, 0.34, 0.08), forest * 0.85);
+  vec3 soil = mix(vec3(0.055, 0.115, 0.026), vec3(0.095, 0.165, 0.036), patches);
+  vec3 tips = mix(vec3(0.215, 0.4, 0.085), vec3(0.4, 0.53, 0.15), patches);
+  soil = mix(soil, vec3(0.045, 0.085, 0.028), forest);
+  tips = mix(tips, vec3(0.13, 0.28, 0.07), forest * 0.85);
   // The far shore is drier and more golden, with heather in the hollows
   float isFar = step(330.0, at.y);
   float heather = isFar * (1.0 - forest) * smoothstep(0.56, 0.72, landNoise(at * 0.055 + 31.0) * 0.8 + landNoise(at * 0.4) * 0.2);
-  soil = mix(soil, vec3(0.27, 0.34, 0.07), isFar * 0.6);
+  soil = mix(soil, vec3(0.14, 0.15, 0.04), isFar * 0.6);
   tips = mix(tips, mix(vec3(0.52, 0.55, 0.13), vec3(0.72, 0.68, 0.24), patches), isFar * 0.72);
   tips = mix(tips, vec3(0.62, 0.28, 0.6), heather * 0.72);
-  soil = mix(soil, vec3(0.27, 0.27, 0.1), heather * 0.6);
+  soil = mix(soil, vec3(0.15, 0.13, 0.06), heather * 0.6);
   tips = mix(tips, mix(vec3(0.5, 0.42, 0.12), vec3(0.62, 0.5, 0.16), patches), uAutumn * 0.62);
-  soil = mix(soil, vec3(0.24, 0.24, 0.07), uAutumn * 0.45);
+  soil = mix(soil, vec3(0.13, 0.12, 0.04), uAutumn * 0.45);
   return mix(soil, tips, up);
 }
 `;

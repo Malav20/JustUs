@@ -9,9 +9,11 @@ export function softDot(isPuff = false): THREE.CanvasTexture {
   canvas.width = canvas.height = 64;
   const g = canvas.getContext("2d")!;
   const glow = g.createRadialGradient(32, 32, 0, 32, 32, 32);
-  glow.addColorStop(0, "rgba(255,255,255,1)");
-  glow.addColorStop(isPuff ? 0.5 : 0.25, `rgba(255,255,255,${isPuff ? 0.52 : 0.45})`);
-  glow.addColorStop(1, "rgba(255,255,255,0)");
+  // Fades out ever more slowly, or one would see the edge of the disc
+  for (let i = 0; i <= 16; i++) {
+    const r = i / 16;
+    glow.addColorStop(r, `rgba(255,255,255,${(isPuff ? 0.95 * (1 - r * r) ** 2.2 : (1 - r) ** 2.8).toFixed(4)})`);
+  }
   g.fillStyle = glow;
   g.fillRect(0, 0, 64, 64);
   return new THREE.CanvasTexture(canvas);
@@ -65,7 +67,10 @@ export function makePuffs(scene: THREE.Scene, { count, x, y, z, radius, rise, se
       uniform vec3 uColor;
       uniform float uOpacity;
       varying float vFade;
-      void main() { gl_FragColor = vec4(uColor, texture2D(uMap, gl_PointCoord).a * uOpacity * vFade); }`,
+      void main() {
+        gl_FragColor = vec4(uColor, texture2D(uMap, gl_PointCoord).a * uOpacity * vFade);
+        #include <colorspace_fragment>
+      }`,
   });
   const points = new THREE.Points(geometry, material);
   points.frustumCulled = false;

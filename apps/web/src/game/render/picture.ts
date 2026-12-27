@@ -1,0 +1,75 @@
+// Draws the picture: the world, and whatever is done to the picture afterwards. On computers the
+// world is first drawn with all its light, much of it brighter than a screen can show, and then
+// gets contact shadows, glow and sunbeams. Tablets draw it straight onto the screen.
+
+import * as THREE from "three";
+import { AIR } from "./air";
+import { Contact } from "./contact";
+import { Finish } from "./finish";
+import { Glow } from "./glow";
+import { makeSkyMap } from "./sky-map";
+
+export interface Picture {
+  /** Both in points of the screen; ratio is the pixels for each. */
+  setSize(width: number, height: number, ratio: number): void;
+  /** Whether what costs most is drawn as well, see sharpness.ts. */
+  setExtras(hasExtras: boolean): void;
+  render(): void;
+  dispose(): void;
+}
+
+export function makePicture(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera, isRich: boolean): Picture {
+  const skyMap = makeSkyMap(isRich);
+  const canFloat = renderer.extensions.has("EXT_color_buffer_float");
+  const setSize = (width: number, height: number, ratio: number) => {
+    renderer.setPixelRatio(ratio);
+    renderer.setSize(width, height, false);
+  };
+  if (!isRich || !canFloat) {
+    return {
+      setSize,
+      setExtras() {},
+      render() {
+        skyMap.update(renderer);
+        renderer.render(scene, camera);
+      },
+      dispose() { skyMap.dispose(); },
+    };
+  }
+
+  const world = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
+  world.depthTexture = new THREE.DepthTexture(1, 1, THREE.UnsignedIntType);
+  const contact = new Contact(), glow = new Glow(), finish = new Finish();
+  let hasContact = true, contactShare = 1;
+  const size = new THREE.Vector2();
+  renderer.info.autoReset = false; // counts all steps of a frame together
+  return {
+    setSize(width, height, ratio) {
+      setSize(width, height, ratio);
+      renderer.getDrawingBufferSize(size);
+      if (size.x === world.width && size.y === world.height) return;
+      world.setSize(size.x, size.y);
+      contact.setSize(size.x, size.y);
+      glow.setSize(size.x, size.y);
+    },
+    setExtras(hasExtras) { hasContact = hasExtras; },
+    render() {
+      renderer.info.reset();
+      skyMap.update(renderer);
+      renderer.setRenderTarget(world);
+      renderer.render(scene, camera);
+      const depth = world.depthTexture!;
+      // Comes and goes softly
+      contactShare += ((hasContact ? 1 : 0) - contactShare) * 0.06;
+      if (contactShare > 0.02) contact.draw(renderer, depth, camera);
+      glow.draw(renderer, world.texture, 1.15 - 0.35 * AIR.uAirMood.value.z);
+      finish.draw(renderer, camera, { picture: world.texture, depth, glow: glow.texture, contact: contact.texture, contactShare: contactShare > 0.02 ? contactShare : 0 });
+      renderer.setRenderTarget(null);
+    },
+    dispose() {
+      skyMap.dispose();
+      world.depthTexture?.dispose();
+      [world, contact, glow, finish].forEach((thing) => thing.dispose());
+    },
+  };
+}

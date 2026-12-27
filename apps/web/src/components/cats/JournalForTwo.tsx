@@ -5,18 +5,20 @@ import { listPhotos, throwAway, type Photo } from "@/game/album";
 import { whereIs } from "@/game/rules/places";
 import { listRecords } from "@/game/rules/records";
 import { nextOwnDay } from "@/game/rules/seasons";
+import { MOST_SKIES, STARS, colorOf, readLines, type Line } from "@/game/rules/stars";
 import { heading, type JournalProps } from "./Journal";
 
 const NOTE_ICONS = { letter: "💌", rose: "🌹", tulip: "🌷", heart: "❤️" };
 const DAY_ICONS = ["🎂", "💍", "💕", "✈️", "🎓", "🏡"];
 const MONTHS = Array.from({ length: 12 }, (_, i) => new Date(2028, i, 1).toLocaleDateString(undefined, { month: "long" }));
 
-/** Notes for each other, and days that belong to you. */
+/** Notes for each other, days that belong to you, and your own constellations. */
 export function Us({ screen, shared, myName, today }: JournalProps) {
   const notes = listRecords(screen.records, "note").sort((a, b) => b[1].written - a[1].written);
   const waiting = notes.filter(([, note]) => note.from !== myName && !note.isRead);
   const days = listRecords(screen.records, "day").sort((a, b) => a[1].month - b[1].month || a[1].date - b[1].date);
   const next = nextOwnDay(today, days);
+  const skies = listRecords(screen.records, "sky").sort((a, b) => (a[0] < b[0] ? -1 : 1));
   return (
     <div className="space-y-7">
       <section>
@@ -50,7 +52,38 @@ export function Us({ screen, shared, myName, today }: JournalProps) {
         </ul>
         <AddDay onAdd={(day) => shared.change("day", `${Date.now().toString(36)}`, day)} />
       </section>
+      <section>
+        <h2 className={heading}>Your constellations{skies.length > 0 && <span className="font-semibold text-slate-500"> {skies.length} of {MOST_SKIES}</span>}</h2>
+        <p className="mt-1 text-base">{skies.length ? "They shine every night in the south, over both islands." : "Sit down on the blanket on the hill, or on Bramble's headland, and join up the stars. What you draw and name together shines every night."}</p>
+        <ul className="mt-2 grid grid-cols-2 gap-2">
+          {skies.map(([id, { name, lines }]) => (
+            <li key={id} className="overflow-hidden rounded-2xl bg-[#f8ecd2] text-center">
+              <Constellation lines={readLines(lines)} color={colorOf(id)} name={name} />
+              <span className="block break-words px-3 pt-2 text-base font-bold leading-tight">{name}</span>
+              <button type="button" onClick={() => shared.change("sky", id, null)} className="min-h-[44px] px-3 text-sm font-semibold text-[#8a4f1d] underline">Remove</button>
+            </li>
+          ))}
+        </ul>
+      </section>
     </div>
+  );
+}
+
+/** A small picture of some stars and the lines between them. */
+function Constellation({ lines, color, name }: { lines: Line[]; color: string; name: string }) {
+  const used = [...new Set(lines.flat())];
+  // East is on the left when you look south
+  const at = (n: number) => ({ x: -STARS[n].side * Math.cos((STARS[n].up * Math.PI) / 180), y: -STARS[n].up });
+  const points = used.map(at);
+  const [left, right] = [Math.min(...points.map(({ x }) => x)), Math.max(...points.map(({ x }) => x))];
+  const [top, bottom] = [Math.min(...points.map(({ y }) => y)), Math.max(...points.map(({ y }) => y))];
+  const size = Math.max(right - left, (bottom - top) * 1.6, 8) * 1.3;
+  const box = [(left + right - size) / 2, (top + bottom - size / 1.6) / 2, size, size / 1.6];
+  return (
+    <svg role="img" aria-label={`The constellation ${name}`} viewBox={box.join(" ")} className="block aspect-[8/5] w-full bg-gradient-to-b from-[#131b45] to-[#2a3a70]">
+      {lines.map(([a, b]) => <line key={`${a} ${b}`} x1={at(a).x} y1={at(a).y} x2={at(b).x} y2={at(b).y} stroke={color} strokeOpacity={0.75} strokeWidth={size * 0.009} />)}
+      {used.map((n) => <circle key={n} cx={at(n).x} cy={at(n).y} r={size * (0.012 + 0.012 * STARS[n].bright)} fill={STARS[n].color} />)}
+    </svg>
   );
 }
 

@@ -4,7 +4,9 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { Sky } from "../sky";
-import { clearView } from "../snow";
+import { FADES, clearView } from "../snow";
+import { SURFACES } from "../textures/dress";
+import { layerOf, surfaceUniforms } from "../textures/surfaces";
 
 /** A net of bright lines, as sunlight makes it on the bottom of a pool. */
 export const CAUSTICS = /* glsl */ `
@@ -30,11 +32,11 @@ interface Options {
 
 /** Geometries for it need the attributes color and sway, see tint(). */
 export function reefMaterial({ uniforms }: Sky, { glow = 0, wags = false }: Options = {}): THREE.MeshStandardMaterial {
-  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, side: THREE.DoubleSide });
+  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, side: THREE.DoubleSide, ...FADES });
   material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, { uTime: uniforms.uTime, uDark: uniforms.uDark });
+    Object.assign(shader.uniforms, surfaceUniforms, { uTime: uniforms.uTime, uDark: uniforms.uDark });
     shader.vertexShader = shader.vertexShader
-      .replace("#include <common>", "#include <common>\nattribute float sway;\nuniform float uTime;\nvarying vec3 vWet;")
+      .replace("#include <common>", "#include <common>\nattribute float sway;\nattribute vec3 grain;\nuniform float uTime;\nvarying vec3 vWet;\nvarying vec3 vGrain;\nvarying vec3 vOwn;\nvarying vec3 vOwnNormal;")
       .replace("#include <begin_vertex>", /* glsl */ `#include <begin_vertex>
         #ifdef USE_INSTANCING
           vec3 root = instanceMatrix[3].xyz;
@@ -48,9 +50,23 @@ export function reefMaterial({ uniforms }: Sky, { glow = 0, wags = false }: Opti
         #ifdef USE_INSTANCING
           wet = instanceMatrix * wet;
         #endif
-        vWet = (modelMatrix * wet).xyz;`);
+        vWet = (modelMatrix * wet).xyz;
+        vGrain = grain;
+        vOwn = position;
+        vOwnNormal = normal;`);
     shader.fragmentShader = clearView(shader.fragmentShader)
-      .replace("#include <common>", `#include <common>\nuniform float uTime;\nuniform float uDark;\nvarying vec3 vWet;\n${CAUSTICS}`)
+      .replace("#include <common>", `#include <common>\nuniform float uTime;\nuniform float uDark;\nvarying vec3 vWet;\nvarying vec3 vGrain;\nvarying vec3 vOwn;\nvarying vec3 vOwnNormal;\n${CAUSTICS}\n${SURFACES}`)
+      .replace("#include <color_fragment>", `#include <color_fragment>${wags ? "" : /* glsl */ `
+        // What Builder made knows its wood and stone. Everything that grew here is rough like coral
+        bool isBuilt = vGrain.z > 0.5;
+        int stuff = isBuilt ? int(vGrain.z + 0.001) : ${layerOf("rock")};
+        vec3 side = abs(vOwnNormal);
+        vec2 spot = side.y > max(side.x, side.z) ? vOwn.xz : side.x > side.z ? vOwn.zy : vOwn.xy;
+        vec2 spotOn = isBuilt ? vGrain.xy : spot * 3.4;
+        vec4 skin = surfaceAt(stuff, spotOn);
+        diffuseColor.rgb *= 1.0 + (skin.r - 0.5) * ${glow ? "0.5" : "1.3"};`}`)
+      .replace("#include <normal_fragment_maps>", wags ? "" : /* glsl */ `
+        normal = normalize(normal + alongSurface(-vViewPosition, normal, spotOn) * ((skin.ba * 2.0 - 1.0) * ${glow ? "0.3" : "0.9"}));`)
       .replace("#include <emissivemap_fragment>", /* glsl */ `#include <emissivemap_fragment>
         float reach = exp(vWet.y * 0.085) * (1.0 - 0.88 * uDark);
         totalEmissiveRadiance += diffuseColor.rgb * (0.1 + caustics(vWet.xz + vWet.y * 0.35, uTime) * 0.85) * reach;

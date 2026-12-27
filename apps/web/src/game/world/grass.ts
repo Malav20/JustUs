@@ -31,6 +31,24 @@ function plant(geometry: THREE.InstancedBufferGeometry, count: number, patch: nu
   geometry.instanceCount = count;
 }
 
+/** A blade: rows that narrow to a point. */
+function bladeShape(rows: number): THREE.InstancedBufferGeometry {
+  const points: number[] = [], index: number[] = [];
+  for (let i = 0; i < rows; i++) {
+    const up = (i / rows) ** 0.9;
+    const wide = 1 - up ** 2.2;
+    points.push(-wide, up, 0, wide, up, 0);
+    if (i) index.push(2 * i - 2, 2 * i - 1, 2 * i, 2 * i, 2 * i - 1, 2 * i + 1);
+  }
+  points.push(0, 1, 0);
+  index.push(2 * rows - 2, 2 * rows - 1, 2 * rows);
+  const blade = new THREE.InstancedBufferGeometry();
+  blade.setAttribute("position", new THREE.Float32BufferAttribute(points, 3));
+  blade.setAttribute("normal", new THREE.Float32BufferAttribute(Array(points.length / 3).fill([0, 1, 0]).flat(), 3));
+  blade.setIndex(index);
+  return blade;
+}
+
 export interface Grass {
   update(time: number, center: THREE.Vector3): void;
   dispose(): void;
@@ -39,34 +57,65 @@ export interface Grass {
 export function growGrass(scene: THREE.Scene, maps: LandMaps, sky: Sky, density = 1): Grass {
   const shared = { ...maps.uniforms, uSnow: sky.uniforms.uSnow, uAutumn: sky.uniforms.uAutumn, uCenter: { value: new THREE.Vector3() }, uTime: { value: 0 } };
 
-  // A blade: three rows, narrowing to a point
-  const blade = new THREE.InstancedBufferGeometry();
-  blade.setAttribute("position", new THREE.Float32BufferAttribute([-1, 0, 0, 1, 0, 0, -0.7, 0.55, 0, 0.7, 0.55, 0, 0, 1, 0], 3));
-  blade.setAttribute("normal", new THREE.Float32BufferAttribute(Array(5).fill([0, 1, 0]).flat(), 3));
-  blade.setIndex([0, 1, 2, 2, 1, 3, 2, 3, 4]);
-  const patch = 34;
-  plant(blade, Math.round(85000 * density), patch);
-  const bladeMaterial = new THREE.MeshStandardMaterial({ roughness: 1, side: THREE.DoubleSide });
-  bladeMaterial.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, shared, { uPatch: { value: patch } });
-    shader.vertexShader = shader.vertexShader
-      .replace("#include <common>", `#include <common>\n${PLACE}\nvarying float vUp;\nvarying float vTint;\nvarying vec3 vSpot;`)
-      .replace("#include <begin_vertex>", /* glsl */ `
-        vec4 spot = plantAt();
-        float angle = seed.z * 6.2832;
-        vec4 nature = landNature(spot.xz);
-        float grows = smoothstep(0.55, 0.3, max(nature.r, nature.g)) * smoothstep(0.5, 0.9, spot.y);
-        float tall = (0.13 + 0.15 * seed.w) * spot.w * grows * mix(1.0, 0.7 * step(0.45, seed.z), nature.b) * mix(1.0, 0.72 * step(0.35, fract(seed.z * 17.0)), uSnow);
-        vec2 bend = (vec2(cos(angle * 7.0), sin(angle * 7.0)) * 0.35 + windAt(spot.xz) * 0.3) * tall * position.y * position.y;
-        vec3 transformed = spot.xyz + vec3(cos(angle) * position.x * 0.0085 + bend.x, position.y * tall, sin(angle) * position.x * 0.0085 + bend.y);
-        vUp = position.y;
-        vTint = seed.w;
-        vSpot = vec3(spot.xz, nature.b);`);
-    shader.fragmentShader = shader.fragmentShader
-      .replace("#include <common>", `#include <common>\nvarying float vUp;\nvarying float vTint;\nvarying vec3 vSpot;\n${LAND_SHADER}`)
-      .replace("#include <color_fragment>", "diffuseColor.rgb = grassColor(vSpot.xy, vSpot.z, vUp) * mix(0.9, 0.85 + 0.35 * vTint, vUp);\ndiffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.91, 0.98), uSnow * smoothstep(0.1, 0.75, vUp) * 0.85);")
-      .replace("#include <normal_fragment_begin>", "vec3 normal = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);\nvec3 nonPerturbedNormal = normal;");
-  };
+  // Between many blades it is dark at the roots. Where only a few are drawn, that would look like dashes
+  const root = 0.1 + 0.45 * Math.max(0, 1 - density);
+  // Two layers: dense and fine round your paws, and a wider one that thins out into the distance
+  const layers = [
+    { rows: 4, count: 72000, patch: 15, wide: 0.0068, tall: [0.1, 0.17] },
+    { rows: 2, count: 66000, patch: 38, wide: 0.0105, tall: [0.14, 0.16] },
+  ].map(({ rows, count, patch, wide, tall }) => {
+    const blade = bladeShape(rows);
+    plant(blade, Math.round(count * density), patch);
+    const material = new THREE.MeshStandardMaterial({ roughness: 0.62, side: THREE.DoubleSide });
+    material.onBeforeCompile = (shader) => {
+      Object.assign(shader.uniforms, shared, { uPatch: { value: patch } });
+      shader.vertexShader = shader.vertexShader
+        .replace("#include <common>", `#include <common>\n${PLACE}\nvarying vec2 vOn;\nvarying float vTint;\nvarying vec3 vSpot;\nvarying vec3 vAcross;\nvarying vec3 vFront;\nvarying float vGust;`)
+        .replace("#include <begin_vertex>", /* glsl */ `
+          vec4 spot = plantAt();
+          vec4 nature = landNature(spot.xz);
+          // It grows in clumps: some lush, some short, each leaning its own way
+          float clump = landNoise(spot.xz * 1.35 + 3.0), lush = 0.55 + 0.75 * clump + 0.25 * landNoise(spot.xz * 0.21);
+          float angle = seed.z * 6.2832 + 2.0 * clump;
+          float grows = smoothstep(0.62 - 0.3 * seed.w, 0.28, nature.r) * smoothstep(0.55, 0.3, nature.g) * smoothstep(0.5, 0.9, spot.y);
+          float tall = (${tall[0].toFixed(3)} + ${tall[1].toFixed(3)} * seed.w * seed.w) * lush * spot.w * grows * mix(1.0, 0.7 * step(0.45, seed.z), nature.b) * mix(1.0, 0.72 * step(0.35, fract(seed.z * 17.0)), uSnow);
+          vec2 wind = windAt(spot.xz);
+          float curve = position.y * position.y;
+          vec2 bend = (vec2(cos(angle * 1.7), sin(angle * 1.7)) * (0.3 + 0.35 * seed.w) + wind * 0.32) * tall * curve;
+          // Whoever walks here pushes it aside
+          vec2 away = spot.xz - uCenter.xz;
+          float pressed = smoothstep(0.5, 0.12, length(away)) * smoothstep(0.7, 0.2, abs(uCenter.y - spot.y));
+          bend += normalize(away + 0.001) * pressed * 0.16 * position.y;
+          tall *= 1.0 - 0.6 * pressed;
+          vec3 across = vec3(cos(angle), 0.0, sin(angle));
+          vec3 transformed = spot.xyz + across * position.x * ${wide.toFixed(4)} * (0.75 + 0.5 * seed.z) + vec3(bend.x, position.y * tall * (1.0 - 0.18 * curve), bend.y);
+          vOn = vec2(sign(position.x) * step(0.001, abs(position.x)), position.y);
+          vTint = seed.w;
+          vSpot = vec3(spot.xz, nature.b);
+          vAcross = across;
+          vFront = normalize(vec3(-across.z, 0.35, across.x));
+          vGust = wind.x;`);
+      shader.fragmentShader = shader.fragmentShader
+        .replace("#include <common>", `#include <common>\nvarying vec2 vOn;\nvarying float vTint;\nvarying vec3 vSpot;\nvarying vec3 vAcross;\nvarying vec3 vFront;\nvarying float vGust;\n${LAND_SHADER}`)
+        .replace("#include <color_fragment>", /* glsl */ `
+          float up = vOn.y;
+          vec3 blade = grassColor(vSpot.xy, vSpot.z, mix(${root.toFixed(2)}, 1.0, up));
+          // Some blades are fresh, some already yellow, and a rib runs up the middle
+          blade *= mix(vec3(0.8, 0.88, 0.8), mix(vec3(0.95, 1.12, 0.85), vec3(1.32, 1.12, 0.78), step(0.86, vTint)), up * (0.5 + 0.5 * vTint));
+          blade *= mix(${(0.36 + root).toFixed(2)}, 1.0, smoothstep(0.0, 0.65, up)) * (0.93 + 0.12 * abs(vOn.x)) * (1.0 + 0.1 * vGust * up);
+          // Light shines through the blades when you look towards the sun
+          vec3 look = normalize(vViewPosition) * mat3(viewMatrix);
+          float through = pow(max(0.0, dot(-look, uAirSun)), 4.0);
+          blade *= 1.0 + vec3(1.5, 1.35, 0.5) * through * up;
+          blade = mix(blade, vec3(0.86, 0.91, 0.98), uSnow * smoothstep(0.1, 0.75, up) * 0.85);
+          diffuseColor.rgb = blade;`)
+        .replace("#include <normal_fragment_begin>", /* glsl */ `
+          vec3 front = vFront * (dot(vFront, normalize(vViewPosition) * mat3(viewMatrix)) < 0.0 ? -1.0 : 1.0);
+          vec3 normal = normalize((viewMatrix * vec4(normalize(vec3(0.0, 1.0, 0.0) + front * 0.42 * up + vAcross * vOn.x * 0.3), 0.0)).xyz);
+          vec3 nonPerturbedNormal = normal;`);
+    };
+    return new THREE.Mesh(blade, material);
+  });
 
   // A flower: a stem, and a flat head of five petals that leans towards whoever looks at it
   const flower = new THREE.InstancedBufferGeometry();
@@ -115,7 +164,7 @@ export function growGrass(scene: THREE.Scene, maps: LandMaps, sky: Sky, density 
       .replace("#include <normal_fragment_begin>", "vec3 normal = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);\nvec3 nonPerturbedNormal = normal;");
   };
 
-  const meshes = [new THREE.Mesh(blade, bladeMaterial), new THREE.Mesh(flower, flowerMaterial)];
+  const meshes = [...layers, new THREE.Mesh(flower, flowerMaterial)];
   for (const mesh of meshes) {
     mesh.frustumCulled = false;
     mesh.receiveShadow = true;

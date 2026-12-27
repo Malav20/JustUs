@@ -1,6 +1,9 @@
 // All sounds are made here, without recordings: voices, chimes, sea, wind and crickets.
 
-export type Tune = "find" | "heart" | "letter" | "talk" | "level" | "wake" | "jump" | "splash" | "finale" | "bell" | "fireside" | "birds" | "yum" | "buoy";
+import { Music } from "./music";
+import type { Song } from "./rules/songs";
+
+export type Tune = "find" | "heart" | "letter" | "talk" | "level" | "wake" | "jump" | "splash" | "finale" | "bell" | "fireside" | "birds" | "yum" | "buoy" | "night" | "twinkle";
 
 const NOTES: Record<Exclude<Tune, "splash">, { notes: number[]; gap: number; long: number; loud: number; wave: OscillatorType }> = {
   find: { notes: [659, 880, 1319], gap: 0.07, long: 0.35, loud: 0.16, wave: "triangle" },
@@ -11,6 +14,8 @@ const NOTES: Record<Exclude<Tune, "splash">, { notes: number[]; gap: number; lon
   level: { notes: [523, 659, 784, 1047, 1319], gap: 0.1, long: 0.7, loud: 0.17, wave: "triangle" },
   wake: { notes: [262, 392, 523, 659, 784, 1047], gap: 0.13, long: 1.1, loud: 0.14, wave: "sine" },
   jump: { notes: [330, 440], gap: 0.04, long: 0.1, loud: 0.035, wave: "sine" },
+  night: { notes: [196, 0, 0, 294, 0, 392, 0, 0, 0, 494, 0, 440, 0, 0, 0, 294, 0, 370, 0, 0, 392], gap: 0.55, long: 3.4, loud: 0.04, wave: "sine" },
+  twinkle: { notes: [1319, 1976], gap: 0.07, long: 1.1, loud: 0.035, wave: "sine" },
   fireside: { notes: [262, 330, 392, 494, 392, 330, 294, 349, 440, 523, 440, 392], gap: 0.42, long: 1.9, loud: 0.05, wave: "sine" },
   birds: { notes: [2093, 2637, 2349, 0, 2637, 3136, 2794, 0, 2093, 2349, 2637, 3136], gap: 0.13, long: 0.14, loud: 0.045, wave: "sine" },
   yum: { notes: [392, 523, 494, 659], gap: 0.12, long: 0.4, loud: 0.12, wave: "triangle" },
@@ -30,6 +35,8 @@ export class Sound {
   private wind: GainNode | null = null;
   private crickets: GainNode | null = null;
   private fire: GainNode | null = null;
+  private band: Music | null = null;
+  private hasSong = false;
   private volume: number;
   private readonly listeners = new AbortController();
 
@@ -135,6 +142,7 @@ export class Sound {
   setSurroundings(sea: number, wind: number, night: number) {
     if (!this.context) return;
     const now = this.context.currentTime;
+    if (this.hasSong) [sea, wind, night] = [sea * 0.4, wind * 0.4, night * 0.5]; // so that you hear the band
     this.sea?.gain.setTargetAtTime(sea * 0.3, now, 0.6);
     this.wind?.gain.setTargetAtTime(wind * 0.045, now, 0.8);
     this.crickets?.gain.setTargetAtTime(night * 0.006, now, 1);
@@ -190,9 +198,33 @@ export class Sound {
     this.hiss(tone, 0.018 + Math.random() * 0.03, loud);
   }
 
+  /** The burner of a hot-air balloon. */
+  roar(seconds: number) {
+    this.hiss(330, seconds, 0.34);
+  }
+
   /** Something wet in a hot pan. */
   sizzle(seconds: number) {
     this.hiss(3800, seconds, 0.05);
+  }
+
+  /**
+   * Plays a song from this second on. Call it in every frame while there is music: it goes on by
+   * itself, and starts later if the browser doesn't allow sound yet.
+   */
+  playSong(song: Song, since: number) {
+    if (!this.context || !this.out || this.context.state !== "running") return;
+    if (!this.hasSong) {
+      this.band ??= new Music(this.context, this.out);
+      this.band.start(song, since);
+      this.hasSong = true;
+    }
+    this.band?.update();
+  }
+
+  stopSong() {
+    if (this.hasSong) this.band?.stop();
+    this.hasSong = false;
   }
 
   /** loud is from 0 to 1, for someone further away. */
@@ -254,6 +286,7 @@ export class Sound {
 
   dispose() {
     this.listeners.abort();
+    this.band?.dispose();
     this.context?.close().catch(() => {});
     this.context = null;
   }

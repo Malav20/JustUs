@@ -41,6 +41,14 @@ export interface ScreenState {
   effect: { id: string; until: number } | null;
   /** You sleep: the screen gets dark, with a few words. */
   dream: string | null;
+  /**
+   * You look at the stars. The lines of the drawing you are both working on, the star you go on from
+   * and that of your partner, who is with you, something to read, and whether a star is falling.
+   */
+  gazing: { draft: [number, number][]; last: number | null; theirs: number | null; with: string | null; words: string | null; canWish: boolean } | null;
+  /** You dance. Steps are numbers from DANCE_STEPS in rules/dancing.ts; share is how far the song is,
+   * call is the step that the band calls for, and streak how often in a row you were in step. */
+  dance: { song: string; mine: number; theirs: number | null; inStep: number; share: number; call: number | null; streak: number } | null;
   celebrations: Celebration[];
   /** Counts up when the album has changed, and when you have just taken a photo. */
   photos: number;
@@ -48,7 +56,7 @@ export interface ScreenState {
 }
 
 export const emptyScreen = (records: Records): ScreenState => ({
-  partners: [], records, invite: null, asked: null, pair: null, clock: null, cover: null, fishing: null, isHome: false, placing: null, gauge: null, isCooking: false, cooking: null, fireside: null, effect: null, dream: null, celebrations: [], photos: 0, flashes: 0,
+  partners: [], records, invite: null, asked: null, pair: null, clock: null, cover: null, fishing: null, isHome: false, placing: null, gauge: null, isCooking: false, cooking: null, fireside: null, effect: null, dream: null, gazing: null, dance: null, celebrations: [], photos: 0, flashes: 0,
 });
 
 /** Changes that both of you can make, see rules/records.ts. */
@@ -109,8 +117,9 @@ export interface Stage {
   person: string;
   view: FollowCamera;
   input: Input;
-  /** Milliseconds that the island's clock is ahead of the real one, after sleeping through the night. */
-  clock: { ahead: number };
+  /** Milliseconds that the island's clock is ahead of the real one, after sleeping through the night.
+   * mood is a time of day (0 to 1) that only you see for a while, such as a sunset; the sky glides there and back. */
+  clock: { ahead: number; mood: number | null };
   /** Today's wish for two comes true, if it is this one. */
   grant(pairWish: string): void;
 }

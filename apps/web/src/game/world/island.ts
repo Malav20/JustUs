@@ -29,6 +29,8 @@ export interface Quality {
   grass: number;
   /** Snowflakes, petals or leaves in the air. */
   flakes: number;
+  /** A computer, and not a tablet. */
+  isRich: boolean;
 }
 
 export interface Island {
@@ -74,16 +76,19 @@ export interface WorldPart {
 
 /** From here on an island is only a shape in the haze: metres from its middle. */
 const SEEN_WELL = 345;
-const LIT_LAMPS = 2; // real lights are costly, so only the nearest lamps have one
+// Real lights are costly, so only the nearest lamps have one
+const LIT_LAMPS = { rich: 4, light: 2 };
 
 export function makeIsland(scene: THREE.Scene, quality: Quality, season: Season, keepClear: { x: number; z: number }[]): Island {
   const solids = new Solids();
   const maps = drawMaps();
-  const materials = makeBuildingMaterials();
-  const sky = makeSky(scene, quality.shadowSize);
+  const sky = makeSky(scene, quality.shadowSize, quality.isRich);
+  const materials = makeBuildingMaterials(); // after the sky, which changes how materials are lit
   sky.uniforms.uSnow.value = season === "winter" ? 1 : 0;
   sky.uniforms.uAutumn.value = season === "autumn" ? 1 : 0;
-  materials.plain.onBeforeCompile = (shader) => {
+  const showSurfaces = materials.plain.onBeforeCompile;
+  materials.plain.onBeforeCompile = (shader, renderer) => {
+    showSurfaces(shader, renderer);
     shader.uniforms.uSnow = sky.uniforms.uSnow;
     shader.fragmentShader = snowy(shader.fragmentShader);
   };
@@ -143,7 +148,7 @@ export function makeIsland(scene: THREE.Scene, quality: Quality, season: Season,
   const plants = growPlants(scene, solids, sky, keepClear, HOME_FLORA);
   const grass = growGrass(scene, maps, sky, quality.grass);
   const weather = makeWeather(scene, sky, season, quality.flakes);
-  const sea = fillSea(scene, maps, sky);
+  const sea = fillSea(scene, maps, sky, quality.isRich);
   const beam = makeBeam(scene);
   const halos = makeHalos(scene, lamps);
   const fireflies = makeFireflies(scene);
@@ -153,7 +158,8 @@ export function makeIsland(scene: THREE.Scene, quality: Quality, season: Season,
   let last = 0;
   const beamColor = new THREE.Color();
 
-  const lights = Array.from({ length: LIT_LAMPS }, () => {
+  const litLamps = quality.isRich ? LIT_LAMPS.rich : LIT_LAMPS.light;
+  const lights = Array.from({ length: litLamps }, () => {
     const light = new THREE.PointLight("#ffbf73", 0, 10, 1.6);
     scene.add(light);
     return light;
@@ -172,7 +178,7 @@ export function makeIsland(scene: THREE.Scene, quality: Quality, season: Season,
       // Neither in the cottage nor under water
       const isUnderSky = focus.y < 200 && camera.position.y > 0;
       weather.update(camera, isUnderSky);
-      sea.update(focus);
+      sea.update(focus, camera);
       const dark = sky.uniforms.uDark.value;
       const flicker = 1 + 0.03 * Math.sin(seconds * 11) * Math.sin(seconds * 3.7);
       materials.glow.emissiveIntensity = dark * 1.15 * flicker;
@@ -183,10 +189,10 @@ export function makeIsland(scene: THREE.Scene, quality: Quality, season: Season,
       lights.forEach((light, i) => {
         const { lamp, distance } = nearest[i];
         // Fades out before the next lamp takes its light over
-        const share = Math.max(0, Math.min(1, (nearest[LIT_LAMPS].distance - distance) / 3));
+        const share = Math.max(0, Math.min(1, (nearest[litLamps].distance - distance) / 3));
         light.position.copy(lamp.position);
         light.distance = lamp.reach;
-        light.intensity = dark * 16 * share * flicker;
+        light.intensity = dark * 26 * share * flicker;
       });
       beam.rotation.y = seconds * 0.45;
       beam.material.opacity = 0.26 * dark;
@@ -194,7 +200,8 @@ export function makeIsland(scene: THREE.Scene, quality: Quality, season: Season,
       // The light goes slowly through all six colours
       const hue = seconds * 0.12;
       beam.material.color.set(GLASS_COLORS[Math.floor(hue) % 6]).lerp(beamColor.set(GLASS_COLORS[(Math.floor(hue) + 1) % 6]), hue % 1).lerp(beamColor.set("#fff3cf"), 0.35);
-      halos.material.opacity = 0.55 * dark * flicker;
+      // On computers most of the glow comes from render/glow.ts
+      halos.material.opacity = (quality.isRich ? 0.13 : 0.4) * dark * flicker;
       halos.visible = dark > 0.02;
       lamps.forEach((lamp, i) => { if (lamp.wakes) halos.geometry.getAttribute("position").setY(i, lamp.wakes(awake) ? lamp.position.y : -999); });
       halos.geometry.getAttribute("position").needsUpdate = true;

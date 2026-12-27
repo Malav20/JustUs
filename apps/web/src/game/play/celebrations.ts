@@ -6,6 +6,7 @@ import { celebrationsOf } from "../rules/seasons";
 import { Solids } from "../rules/solids";
 import { FISHING_SPOTS } from "../rules/pastimes";
 import { PLACES, VILLAGE_HEIGHT } from "../rules/terrain";
+import { softDot } from "../world/puffs";
 import { Builder, makeBuildingMaterials } from "../world/builder";
 import { freeItem } from "./item-shapes";
 import type { Offer } from "./quests";
@@ -40,15 +41,7 @@ export class Celebrations implements Part {
   private isDark = false;
 
   constructor(private readonly stage: Stage, private readonly today: () => Date) {
-    const canvas = document.createElement("canvas");
-    canvas.width = canvas.height = 64;
-    const g = canvas.getContext("2d")!;
-    const light = g.createRadialGradient(32, 32, 0, 32, 32, 32);
-    light.addColorStop(0, "rgba(255,200,120,0.9)");
-    light.addColorStop(1, "rgba(255,160,80,0)");
-    g.fillStyle = light;
-    g.fillRect(0, 0, 64, 64);
-    this.glow = new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(canvas), transparent: true, opacity: 0.5, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
+    this.glow = new THREE.SpriteMaterial({ map: softDot(), color: "#ffb060", transparent: true, opacity: 0.6, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
     this.sky = new THREE.InstancedMesh(this.shape, new THREE.MeshBasicMaterial({ color: "#ffffff", fog: false }), SKY_LANTERNS);
     for (let i = 0; i < SKY_LANTERNS; i++) this.sky.setColorAt(i, new THREE.Color(HUES[i % HUES.length]));
     this.sky.frustumCulled = false;

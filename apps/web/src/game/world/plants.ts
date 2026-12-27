@@ -2,162 +2,22 @@
 
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { noise, randomFrom } from "../rules/random";
+import { randomFrom } from "../rules/random";
 import { post, type Solids } from "../rules/solids";
 import { ISLAND_SIZE, PLACES, TILES, groundHeight, natureAt, pathDistance, steepness, type Nature, type Tile } from "../rules/terrain";
+import { broadleaf, fern, leaves, palm, pine, rock, smallMushroom, tuft } from "./plant-shapes";
 import type { Sky } from "./sky";
-import { clearView, snowy } from "./snow";
+import { FADES, clearView, snowy } from "./snow";
+import { SURFACES } from "./textures/dress";
+import { LEAF_COVER, drawLeaves } from "./textures/leaves";
+import { layerOf, surfaceUniforms } from "./textures/surfaces";
+
+export { branch, broadleaf, fern, leaves, paint, pine, rock, smallMushroom, trunk, tuft } from "./plant-shapes";
 
 type Kind = "oak" | "pine" | "cherry" | "palm" | "bush" | "rock" | "mushroom" | "fern" | "reed";
 
 const TILE = 68;
 const SEEN_FROM_AFAR = 0.3; // of the trees, across the sea
-
-/** Gives a shape its colours, from its underside to its top, and optionally round, soft light. */
-export function paint(geometry: THREE.BufferGeometry, low: string, high: string, center?: THREE.Vector3): THREE.BufferGeometry {
-  const part = geometry.index ? geometry.toNonIndexed() : geometry;
-  part.deleteAttribute("uv");
-  part.computeBoundingBox();
-  const { min, max } = part.boundingBox!;
-  const position = part.getAttribute("position");
-  const [a, b, color] = [new THREE.Color(low), new THREE.Color(high), new THREE.Color()];
-  const colors = new Float32Array(position.count * 3);
-  const normal = new THREE.Vector3();
-  if (!center) part.computeVertexNormals();
-  for (let i = 0; i < position.count; i++) {
-    color.copy(a).lerp(b, (position.getY(i) - min.y) / (max.y - min.y || 1)).toArray(colors, i * 3);
-    if (!center) continue;
-    normal.fromBufferAttribute(position, i).sub(center).normalize();
-    part.getAttribute("normal").setXYZ(i, normal.x, normal.y, normal.z);
-  }
-  part.setAttribute("color", new THREE.BufferAttribute(colors, 3));
-  return part;
-}
-
-/** A lumpy ball of leaves. */
-export function leaves(x: number, y: number, z: number, radius: number, low: string, high: string, detail = 2): THREE.BufferGeometry {
-  const ball = new THREE.IcosahedronGeometry(radius, detail);
-  const position = ball.getAttribute("position");
-  for (let i = 0; i < position.count; i++) {
-    const [px, py, pz] = [position.getX(i), position.getY(i), position.getZ(i)];
-    const lump = 0.86 + 0.3 * noise((px / radius) * 2.1 + x * 3 + 20, (pz / radius) * 2.1 + (py / radius) * 1.7 + z * 3 + 20);
-    position.setXYZ(i, px * lump, py * lump * 0.88, pz * lump);
-  }
-  ball.translate(x, y, z);
-  return paint(ball, low, high, new THREE.Vector3(x, y - radius * 0.25, z));
-}
-
-export const trunk = (radius: number, height: number, color = "#7d5a3c") =>
-  paint(new THREE.CylinderGeometry(radius * 0.62, radius, height, 8).translate(0, height / 2 - 0.2, 0), color, color);
-
-export function branch(from: THREE.Vector3, to: THREE.Vector3, radius: number, low = "#7d5a3c", high = "#8a6545"): THREE.BufferGeometry {
-  const length = from.distanceTo(to);
-  const limb = new THREE.CylinderGeometry(radius * 0.6, radius, length, 6).translate(0, length / 2, 0);
-  limb.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(THREE.Object3D.DEFAULT_UP, to.clone().sub(from).normalize()));
-  return paint(limb.translate(from.x, from.y, from.z), low, high);
-}
-
-export function broadleaf(low: string, high: string): THREE.BufferGeometry {
-  const at = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
-  return mergeGeometries([
-    trunk(0.36, 3),
-    branch(at(0, 2.1, 0), at(1.1, 3.4, 0.3), 0.15),
-    branch(at(0, 2.3, 0), at(-0.9, 3.6, -0.5), 0.14),
-    leaves(0, 4.6, 0, 1.75, low, high),
-    leaves(1.35, 3.85, 0.4, 1.25, low, high),
-    leaves(-1.2, 4, -0.55, 1.3, low, high),
-    leaves(0.1, 3.8, -1.2, 1.1, low, high),
-    leaves(-0.3, 3.75, 1.2, 1.15, low, high),
-  ]);
-}
-
-export function pine(low = "#4f8a4c", high = "#1f5a3a"): THREE.BufferGeometry {
-  const parts = [trunk(0.27, 2.2, "#6b4a33")];
-  for (let i = 0; i < 4; i++) {
-    const radius = 1.65 - i * 0.36;
-    const cone = new THREE.ConeGeometry(radius, 2, 11, 1, true);
-    const position = cone.getAttribute("position");
-    for (let v = 0; v < position.count; v++) {
-      if (position.getY(v) > 0) continue;
-      const turn = Math.atan2(position.getZ(v), position.getX(v));
-      position.setY(v, position.getY(v) - 0.16 + 0.2 * Math.sin(turn * 5 + i * 2));
-    }
-    cone.translate(0, 2.2 + i * 1.02, 0);
-    parts.push(paint(cone, low, high, new THREE.Vector3(0, 1.4 + i * 1.02, 0)));
-  }
-  return mergeGeometries(parts);
-}
-
-function palm(): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [];
-  const at = (t: number) => new THREE.Vector3(t * t * 1.3, t * 4.6 - 0.2, 0);
-  for (let i = 0; i < 7; i++) {
-    const [a, b] = [at(i / 7), at((i + 1) / 7)];
-    const ring = new THREE.CylinderGeometry(0.15 - i * 0.004, 0.2 - i * 0.008, a.distanceTo(b) + 0.03, 8).translate(0, a.distanceTo(b) / 2, 0);
-    ring.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(THREE.Object3D.DEFAULT_UP, b.clone().sub(a).normalize())).translate(a.x, a.y, a.z);
-    parts.push(paint(ring, "#a07c52", "#b8936a"));
-  }
-  const top = at(1);
-  for (let i = 0; i < 9; i++) {
-    const points: number[] = [];
-    const spot = (t: number, s: number) => {
-      const wide = 0.42 * Math.sin(Math.PI * Math.min(1, t * 0.9 + 0.1)) * s;
-      return [t * 2.5, 0.75 * Math.sin(t * 2.3) - t * t * 1.35 - Math.abs(wide) * 0.45, wide];
-    };
-    for (let k = 0; k < 6; k++) {
-      const [t, u] = [k / 6, (k + 1) / 6];
-      for (const s of [-1, 1]) points.push(...spot(t, 0), ...spot(u, 0), ...spot(t, s), ...spot(u, 0), ...spot(u, s), ...spot(t, s));
-    }
-    const leaf = new THREE.BufferGeometry();
-    leaf.setAttribute("position", new THREE.Float32BufferAttribute(points, 3));
-    leaf.rotateY((i / 9) * Math.PI * 2 + (i % 2) * 0.2).translate(top.x, top.y, top.z);
-    leaf.computeVertexNormals();
-    parts.push(paint(leaf, "#4c9440", "#86bf4e", new THREE.Vector3(top.x, top.y - 2.5, top.z)));
-  }
-  for (let i = 0; i < 3; i++) parts.push(paint(new THREE.IcosahedronGeometry(0.17, 1).translate(top.x + Math.cos(i * 2.1) * 0.2, top.y - 0.12, Math.sin(i * 2.1) * 0.2), "#5f4028", "#7d5a3c"));
-  return mergeGeometries(parts);
-}
-
-export function rock(low = "#7f7a72", high = "#b5afa3"): THREE.BufferGeometry {
-  const stone = new THREE.IcosahedronGeometry(1, 1);
-  const position = stone.getAttribute("position");
-  for (let i = 0; i < position.count; i++) {
-    const [x, y, z] = [position.getX(i), position.getY(i), position.getZ(i)];
-    const lump = 0.75 + 0.45 * noise(x * 1.6 + 9, z * 1.6 + y * 1.3 + 9);
-    position.setXYZ(i, x * lump, y * lump * 0.72, z * lump * 0.9);
-  }
-  return paint(stone, low, high);
-}
-
-export function smallMushroom(): THREE.BufferGeometry {
-  return mergeGeometries([
-    paint(new THREE.CylinderGeometry(0.045, 0.06, 0.24, 7).translate(0, 0.12, 0), "#eadcc3", "#fbf2e0"),
-    paint(new THREE.SphereGeometry(0.16, 10, 5, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.8, 1).translate(0, 0.21, 0), "#c23c34", "#e85a4c", new THREE.Vector3(0, 0.15, 0)),
-  ]);
-}
-
-/** Leaves that bend out from one root. */
-export function tuft(count: number, length: number, width: number, bend: number, low: string, high: string): THREE.BufferGeometry {
-  const points: number[] = [];
-  for (let i = 0; i < count; i++) {
-    const turn = (i / count) * Math.PI * 2 + (i % 3) * 0.3;
-    const [cos, sin] = [Math.cos(turn), Math.sin(turn)];
-    const long = length * (0.75 + 0.25 * ((i * 5) % 4) / 3);
-    const spot = (t: number, s: number) => {
-      const out = bend * long * t * t + 0.03;
-      const wide = width * s * (1 - t) * (0.4 + 1.6 * t);
-      return [cos * out - sin * wide, long * (t - bend * 0.55 * t * t * t), sin * out + cos * wide];
-    };
-    for (let k = 0; k < 3; k++) {
-      const [t, u] = [k / 3, (k + 1) / 3];
-      points.push(...spot(t, -1), ...spot(t, 1), ...spot(u, 1), ...spot(t, -1), ...spot(u, 1), ...spot(u, -1));
-    }
-  }
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute("position", new THREE.Float32BufferAttribute(points, 3));
-  geometry.computeVertexNormals();
-  return paint(geometry, low, high, new THREE.Vector3(0, -length, 0));
-}
 
 /** One kind of plant or rock. */
 export interface Species {
@@ -198,13 +58,13 @@ export const HOME_FLORA: Flora<Kind> = {
   seed: 2027,
   species: {
     oak: { shape: () => broadleaf("#3f7a35", "#8dbf50"), trunk: 0.34 },
-    cherry: { shape: () => broadleaf("#e58aa5", "#ffd9e2"), trunk: 0.34 },
+    cherry: { shape: () => broadleaf("#dd7f9c", "#ffd3de", "round"), trunk: 0.34 },
     pine: { shape: () => pine(), trunk: 0.26 },
     palm: { shape: palm, trunk: 0.2 },
     bush: { shape: () => mergeGeometries([leaves(0, 0.42, 0, 0.72, "#3d7634", "#86b84c", 1), leaves(0.6, 0.3, 0.2, 0.5, "#3d7634", "#7fb248", 1), leaves(-0.5, 0.3, -0.3, 0.52, "#3d7634", "#7fb248", 1)]) },
     rock: { shape: () => rock(), isRock: true },
     mushroom: { shape: smallMushroom, isSmall: true },
-    fern: { shape: () => tuft(9, 0.72, 0.075, 0.85, "#2f6a30", "#6fae48"), isSmall: true },
+    fern: { shape: () => fern(9, 0.95, "#24502a", "#6fae48"), isSmall: true },
     reed: { shape: () => tuft(8, 1.25, 0.035, 0.28, "#5f8f3c", "#b9c46a"), isSmall: true },
   },
   growth: [
@@ -227,14 +87,26 @@ export const HOME_FLORA: Flora<Kind> = {
   isClosed: (x, z, isTree) => (isTree && from(PLACES.village, x, z) < 30) || from(PLACES.hill, x, z) < 8 || from(PLACES.lighthouse, x, z) < 10,
 };
 
+/** The picture of the leaves, drawn once for all plants. */
+const leafUniforms = { uLeaves: { value: null as THREE.Texture | null } };
+let users = 0;
+
 /** Sways in the wind, turns with the seasons, and carries snow. */
 export function makePlantMaterial(sky: Sky): THREE.MeshStandardMaterial {
-  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, side: THREE.DoubleSide });
+  leafUniforms.uLeaves.value ??= drawLeaves();
+  users++;
+  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, side: THREE.DoubleSide, ...FADES }); // the edges of leaves are only part of a pixel
+  material.addEventListener("dispose", () => {
+    if (--users > 0) return;
+    leafUniforms.uLeaves.value?.dispose();
+    leafUniforms.uLeaves.value = null;
+  });
   material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, { uTime: sky.uniforms.uTime, uSnow: sky.uniforms.uSnow, uAutumn: sky.uniforms.uAutumn });
+    Object.assign(shader.uniforms, surfaceUniforms, leafUniforms, { uTime: sky.uniforms.uTime, uSnow: sky.uniforms.uSnow, uAutumn: sky.uniforms.uAutumn });
     shader.vertexShader = shader.vertexShader
-      .replace("#include <common>", "#include <common>\nuniform float uTime;\nuniform float uAutumn;")
+      .replace("#include <common>", "#include <common>\nuniform float uTime;\nuniform float uAutumn;\nattribute vec3 grain;\nvarying vec3 vGrain;")
       .replace("#include <color_vertex>", /* glsl */ `#include <color_vertex>
+        vGrain = grain;
         // Green leaves turn yellow, orange or red; every tree in its own way. Pines stay as they are
         float isLeaf = step(color.r * 1.05, color.g) * step(color.b, color.g * 0.24);
         float kind = fract(instanceMatrix[3].x * 0.37 + instanceMatrix[3].z * 0.71);
@@ -243,8 +115,48 @@ export function makePlantMaterial(sky: Sky): THREE.MeshStandardMaterial {
       .replace("#include <begin_vertex>", /* glsl */ `#include <begin_vertex>
         vec2 root = instanceMatrix[3].xz;
         float gust = sin(uTime * 1.1 + root.x * 0.21 + root.y * 0.13) + 0.5 * sin(uTime * 2.7 + root.y * 0.4 + position.x);
-        transformed.xz += vec2(0.8, 0.5) * gust * 0.006 * position.y * position.y;`);
-    shader.fragmentShader = clearView(snowy(shader.fragmentShader));
+        transformed.xz += vec2(0.8, 0.5) * gust * 0.006 * position.y * position.y;
+        // Leaves flutter a little on their own
+        if (grain.z < 0.0) transformed += normal * 0.022 * sin(uTime * 3.1 + dot(position, vec3(4.0, 7.0, 5.0)) + root.x);`);
+    shader.fragmentShader = clearView(snowy(shader.fragmentShader))
+      .replace("#include <common>", `#include <common>\nvarying vec3 vGrain;\n${SURFACES}\n${LEAF_COVER}`)
+      .replace("#include <color_fragment>", /* glsl */ `#include <color_fragment>
+        bool isCard = vGrain.z < -0.5;
+        int stuff = int(max(0.0, vGrain.z) + 0.001);
+        vec4 leaf = texture2D(uLeaves, vGrain.xy), skin = surfaceAt(stuff, vGrain.xy);
+        float roughHere = 0.95;
+        if (isCard) {
+          diffuseColor.a = clamp(leafCover(leaf, vGrain.xy), 0.0, 1.0);
+          if (diffuseColor.a < 0.15) discard;
+          diffuseColor.rgb *= 0.42 + 1.05 * leaf.r;
+          // Leaves let light through: they glow when the sun is behind them
+          vec3 look = normalize(vViewPosition) * mat3(viewMatrix);
+          diffuseColor.rgb *= 1.0 + vec3(1.05, 1.0, 0.45) * pow(max(0.0, dot(-look, uAirSun)), 3.0) * (0.35 + leaf.r);
+          roughHere = 0.66;
+        } else {
+          diffuseColor.rgb *= 1.0 + (skin.r - 0.5) * 1.24 * SURFACE_CONTRAST[stuff];
+          if (stuff == ${layerOf("rock")} || stuff == ${layerOf("bark")}) { // moss on what faces the sky
+            float skyward = dot(normalize(vNormal), normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz));
+            float moss = smoothstep(0.35, 0.85, skyward + 0.7 * (skin.r - 0.5)) * (stuff == ${layerOf("rock")} ? 0.8 : 0.25);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.12, 0.18, 0.045) * (0.5 + skin.r), moss);
+          }
+        }`)
+      .replace("#include <roughnessmap_fragment>", "float roughnessFactor = roughHere;")
+      .replace("#include <normal_fragment_begin>", /* glsl */ `#include <normal_fragment_begin>
+        if (isCard) normal = normalize(vNormal); // the same on both sides, or half of the crown would be dark
+        else normal = normalize(normal + alongSurface(-vViewPosition, normal, vGrain.xy) * ((skin.ba * 2.0 - 1.0) * SURFACE_LEAN[stuff]));`);
+  };
+  return material;
+}
+
+/** So that the light falls through between the leaves. */
+export function makeLeafShadow(): THREE.MeshDepthMaterial {
+  const material = new THREE.MeshDepthMaterial({ side: THREE.DoubleSide });
+  material.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, leafUniforms);
+    shader.vertexShader = shader.vertexShader.replace("#include <common>", "#include <common>\nattribute vec3 grain;\nvarying vec3 vGrain;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvGrain = grain;");
+    shader.fragmentShader = shader.fragmentShader.replace("#include <common>", "#include <common>\nvarying vec3 vGrain;\nuniform sampler2D uLeaves;")
+      .replace("#include <map_fragment>", "#include <map_fragment>\nif (vGrain.z < -0.5 && texture2D(uLeaves, vGrain.xy).a < 0.42) discard;");
   };
   return material;
 }
@@ -259,6 +171,7 @@ export interface Plants {
 export function growPlants<K extends string>(scene: THREE.Scene, solids: Solids, sky: Sky, keepClear: { x: number; z: number }[], flora: Flora<K>): Plants {
   const { tile, species } = flora;
   const material = makePlantMaterial(sky);
+  const shadow = makeLeafShadow();
   const random = randomFrom(flora.seed);
   const found = new Map<string, { kind: K; matrices: THREE.Matrix4[]; tints: THREE.Color[] }>();
   const spot = new THREE.Object3D();
@@ -313,6 +226,7 @@ export function growPlants<K extends string>(scene: THREE.Scene, solids: Solids,
     const mesh = new THREE.InstancedMesh(shapes.get(kind)!, material, matrices.length);
     matrices.forEach((matrix, i) => { mesh.setMatrixAt(i, matrix); mesh.setColorAt(i, tints[i]); });
     mesh.castShadow = !species[kind].isSmall;
+    mesh.customDepthMaterial = shadow;
     mesh.receiveShadow = true;
     scene.add(mesh);
     meshes.push({ mesh, isTree: Boolean(species[kind].trunk), count: matrices.length });
@@ -328,6 +242,7 @@ export function growPlants<K extends string>(scene: THREE.Scene, solids: Solids,
       meshes.forEach(({ mesh }) => { mesh.removeFromParent(); mesh.dispose(); });
       shapes.forEach((shape) => shape.dispose());
       material.dispose();
+      shadow.dispose();
     },
   };
 }

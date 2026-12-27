@@ -5,10 +5,10 @@ import { readMarks } from "./progress.ts";
 import { readRecords, type Entry, type PackedRecord } from "./records.ts";
 
 /** Changes when devices with different versions could no longer understand each other. */
-export const LANGUAGE = 2;
+export const LANGUAGE = 3;
 
 export const POSES = ["stand", "sit", "lie", "nap", "paw", "stretch", "shake", "crouch", "nuzzle", "wash", "eat"] as const;
-export const PAIR_KINDS = ["nuzzle", "wash", "tails", "hide"] as const;
+export const PAIR_KINDS = ["nuzzle", "wash", "tails", "hide", "dance"] as const;
 export type PairKind = (typeof PAIR_KINDS)[number];
 
 export interface SharedLook {

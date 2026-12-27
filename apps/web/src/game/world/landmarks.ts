@@ -194,7 +194,7 @@ export function buildForest(b: Builder) {
     const [px, pz] = [x + dx, z + dz];
     const y = groundHeight(px, pz) - 0.05;
     b.tube(px, y, pz, width * 0.3, width * 0.2, height, "#f3e6cf", {}, 10);
-    b.shape(new THREE.SphereGeometry(width, 18, 7, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.42, 1), px, y + height - 0.12, pz, cap);
+    b.shape(new THREE.SphereGeometry(width, 18, 7, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.42, 1), px, y + height - 0.12, pz, cap, { of: "plain" });
     b.tube(px, y + height - 0.16, pz, width * 0.75, width * 0.98, 0.06, "#ead9bd", {}, 18);
     for (let i = 0; i < 6; i++) {
       const turn = i * 1.05 + dx;

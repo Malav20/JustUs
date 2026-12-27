@@ -2,6 +2,7 @@
 // The same on every device. The sea is at height 0; +x is east and +z is south.
 // The world is measured in three tiles: your island, the reef, and Bramble's island (shore.ts).
 
+import { nearestLine } from "./lines.ts";
 import { noise, ramp } from "./random.ts";
 import { REEF, reefHeight } from "./reef.ts";
 import { SHORE, shoreHeight, shoreNature, shorePathDistance } from "./shore.ts";
@@ -67,19 +68,12 @@ const PATHS: [number, number][][] = [
   [[8, 2], [26, 14], [36, 20]], // to the windmill
 ];
 
-/** Metres from the middle of the nearest path. */
+const homePathDistance = nearestLine(PATHS);
+
+/** Metres from the middle of the nearest path; Infinity when it is more than 8. */
 export function pathDistance(x: number, z: number): number {
   if (z > HALF) return tileAt(z) === SHORE_TILE ? shorePathDistance(x, z) : Infinity;
-  let nearest = Infinity;
-  for (const path of PATHS) {
-    for (let i = 1; i < path.length; i++) {
-      const [ax, az] = path[i - 1], [bx, bz] = path[i];
-      const dx = bx - ax, dz = bz - az;
-      const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz)));
-      nearest = Math.min(nearest, Math.hypot(x - ax - dx * t, z - az - dz * t));
-    }
-  }
-  return nearest;
+  return homePathDistance(x, z);
 }
 
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;

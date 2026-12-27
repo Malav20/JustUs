@@ -3,9 +3,12 @@
 
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { randomFrom } from "../rules/random";
+import { noise, randomFrom } from "../rules/random";
 import type { Awake } from "../rules/story";
 import { box as solidBox, post as solidPost, type Solids } from "../rules/solids";
+import { dress, guessStuff } from "./textures/dress";
+import { boxGrain, smoothNormals, tubeGrain, wrapGrain } from "./textures/grain";
+import type { Stuff } from "./textures/surfaces";
 
 export interface Turn {
   yaw?: number;
@@ -15,6 +18,8 @@ export interface Turn {
   solid?: boolean;
   /** A lit window or lamp. */
   glows?: boolean;
+  /** What it is made of. Guessed by its colour if left out. */
+  of?: Stuff;
 }
 
 export interface Lamp {
@@ -25,6 +30,21 @@ export interface Lamp {
   wakes?: (awake: Awake) => boolean;
 }
 
+/** Makes a boulder of a ball: lumps, and flat places where pieces broke off. */
+function weather(ball: THREE.BufferGeometry, radius: number, seed: number) {
+  const position = ball.getAttribute("position");
+  const cuts = [[0.9, 0.3, 0.2], [-0.7, 0.6, 0.3], [0.2, 0.5, -0.8], [-0.4, 0.1, 0.9], [-0.5, -0.4, -0.7], [0.1, 1, 0.2]].map(([a, b, c]) => new THREE.Vector3(a, b, c).applyAxisAngle(THREE.Object3D.DEFAULT_UP, seed).normalize());
+  const p = new THREE.Vector3();
+  for (let i = 0; i < position.count; i++) {
+    p.fromBufferAttribute(position, i).divideScalar(radius);
+    p.multiplyScalar(0.94 + 0.22 * (noise(p.x * 1.7 + seed + 50, p.z * 1.7 + p.y * 1.4 + 50) - 0.3));
+    for (const cut of cuts) p.addScaledVector(cut, -0.85 * Math.max(0, p.dot(cut) - 0.86));
+    p.multiplyScalar(1 + 0.045 * (noise(p.x * 6 + 60, p.z * 6 + p.y * 5 + seed + 60) - 0.5));
+    position.setXYZ(i, p.x * radius, p.y * radius, p.z * radius);
+  }
+  smoothNormals(ball);
+}
+
 export class Builder {
   readonly lamps: Lamp[] = [];
   private readonly parts: THREE.BufferGeometry[] = [];
@@ -32,6 +52,7 @@ export class Builder {
   private readonly random = randomFrom(5);
   private origin = new THREE.Vector3();
   private yaw = 0;
+  private readonly paint = new THREE.Color();
 
   constructor(readonly solids: Solids) {}
 
@@ -51,28 +72,35 @@ export class Builder {
 
   /** x and z are its middle, y its underside. */
   box(x: number, y: number, z: number, width: number, height: number, depth: number, color: string, turn: Turn = {}) {
-    this.shape(new THREE.BoxGeometry(width, height, depth), x, y + height / 2, z, color, turn);
+    const [stuff, strong] = this.stuffOf(color, turn);
+    // A box in any other colour is painted wood, with a little of the grain to be seen
+    const paint: [Stuff, number] = stuff === "plain" ? ["wood", 0.42] : [stuff, strong];
+    this.shape(boxGrain(new THREE.BoxGeometry(width, height, depth), [width, height, depth], ...paint, x * 1.7 + y * 3.1 + z * 2.3, turn.pitch ?? 0), x, y + height / 2, z, color, turn);
     if (turn.solid) this.solid(x, z, width, depth, y, y + height, turn.yaw);
   }
 
   /** rb and rt are the radius at the bottom and at the top. It is turned round its middle. */
   tube(x: number, y: number, z: number, rb: number, rt: number, height: number, color: string, turn: Turn = {}, sides = 12) {
-    this.shape(new THREE.CylinderGeometry(rt, rb, height, sides), x, y + height / 2, z, color, turn);
+    this.place(tubeGrain(new THREE.CylinderGeometry(rt, rb, height, sides), Math.max(rb, rt), ...this.stuffOf(color, turn), x * 1.7 + z * 2.3), x, y + height / 2, z, color, turn, sides > 9);
     if (turn.solid) this.post(x, z, Math.max(rb, rt), y, y + height);
   }
 
   ball(x: number, y: number, z: number, radius: number, color: string, stretch: [number, number, number] = [1, 1, 1], turn: Turn = {}) {
-    this.shape(new THREE.IcosahedronGeometry(radius, 1).scale(...stretch), x, y, z, color, turn);
+    const [stuff] = this.stuffOf(color, turn);
+    const isBoulder = stuff === "stone" && radius > 0.3;
+    const ball = new THREE.IcosahedronGeometry(radius, isBoulder ? 4 : radius > 0.22 ? 3 : 1);
+    if (isBoulder) weather(ball, radius, x + z);
+    this.place(ball.scale(...stretch), x, y, z, color, isBoulder ? { ...turn, of: "rock" } : turn, true);
   }
 
   /** A wall that fills the space under a pitched roof; the ridge runs along the width. */
-  gable(x: number, y: number, z: number, width: number, depth: number, rise: number, color: string) {
+  gable(x: number, y: number, z: number, width: number, depth: number, rise: number, color: string, of?: Stuff) {
     const [w, d] = [width / 2, depth / 2];
     const p = [[-w, 0, d], [w, 0, d], [w, 0, -d], [-w, 0, -d], [-w, rise, 0], [w, rise, 0]];
     const faces = [[0, 1, 5], [0, 5, 4], [2, 3, 4], [2, 4, 5], [1, 2, 5], [3, 0, 4]];
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute("position", new THREE.Float32BufferAttribute(faces.flat().flatMap((i) => p[i]), 3));
-    this.shape(geometry, x, y, z, color);
+    this.shape(geometry, x, y, z, color, { of });
   }
 
   /** Flags on a string that sags between two points. */
@@ -85,20 +113,31 @@ export class Builder {
       const [p, q] = [point(i / count), point((i + 1) / count)];
       const tip = p.clone().lerp(q, 0.5).setY((p.y + q.y) / 2 - 0.46);
       const flag = new THREE.BufferGeometry().setFromPoints([p.clone().lerp(q, 0.1), tip, p.clone().lerp(q, 0.9)]);
-      this.shape(flag, 0, 0, 0, colors[i % colors.length]);
+      this.shape(flag, 0, 0, 0, colors[i % colors.length], { of: "cloth" });
       const string = new THREE.BufferGeometry().setFromPoints([p, q, q.clone().setY(q.y + 0.03), p, q.clone().setY(q.y + 0.03), p.clone().setY(p.y + 0.03)]);
-      this.shape(string, 0, 0, 0, "#f4ecdc");
+      this.shape(string, 0, 0, 0, "#f4ecdc", { of: "straw" });
     }
+  }
+
+  private stuffOf(color: string, turn: Turn): [Stuff, number] {
+    return turn.of ? [turn.of, 1] : guessStuff(this.paint.set(color));
   }
 
   /** Any other geometry. */
   shape(geometry: THREE.BufferGeometry, x: number, y: number, z: number, color: string, turn: Turn = {}) {
-    let part = geometry.index ? geometry.toNonIndexed() : geometry;
+    this.place(geometry, x, y, z, color, turn, false);
+  }
+
+  /** Round things keep the soft light that they come with; the others get flat faces. */
+  private place(geometry: THREE.BufferGeometry, x: number, y: number, z: number, color: string, turn: Turn, isRound: boolean) {
+    const part = geometry.index ? geometry.toNonIndexed() : geometry;
+    if (!part.getAttribute("grain")) wrapGrain(part, ...this.stuffOf(color, turn), x * 1.7 + y * 3.1 + z * 2.3);
+    if (!part.getAttribute("face")) part.setAttribute("face", new THREE.BufferAttribute(new Float32Array(part.getAttribute("position").count * 4), 4));
     part.deleteAttribute("uv");
-    part.deleteAttribute("normal");
+    if (!isRound) part.deleteAttribute("normal");
     part.rotateX(turn.pitch || 0).rotateZ(turn.roll || 0).rotateY(turn.yaw || 0).translate(x, y, z);
     part.rotateY(this.yaw).translate(this.origin.x, this.origin.y, this.origin.z);
-    part.computeVertexNormals();
+    if (!isRound) part.computeVertexNormals();
     // No two planks are quite the same, and everything is a little darker near the ground
     part.computeBoundingBox();
     const { min, max } = part.boundingBox!;
@@ -151,6 +190,6 @@ export interface BuildingMaterials {
 }
 
 export const makeBuildingMaterials = (): BuildingMaterials => ({
-  plain: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, side: THREE.DoubleSide }),
+  plain: dress(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, side: THREE.DoubleSide })),
   glow: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.25, emissive: "#ffb95e", emissiveIntensity: 0, side: THREE.DoubleSide }),
 });

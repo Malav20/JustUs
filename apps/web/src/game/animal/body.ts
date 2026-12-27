@@ -4,6 +4,7 @@
 import * as THREE from "three";
 import { COAT_SHADER } from "./coat-shader";
 import { PATTERNS, type Coat } from "./coats";
+import { FUR_HAIRS, FUR_NORMAL, FUR_SHEEN } from "./fur-shader";
 import { SKELETONS, type Skeleton } from "./skeleton";
 import { measureSkin, type Skin } from "./skin";
 
@@ -48,7 +49,8 @@ function buildGeometry({ positions, normals, skinIndex, skinWeight, region, leng
 
 // Building one takes a moment, so animals of the same kind share it
 const geometries = new Map<string, AnimalGeometry>();
-let helper: Worker | null = null;
+/** Those that a worker is building now. */
+const coming = new Map<string, { stop: () => void; done: Promise<void> }>();
 const keyOf = (coat: Coat) => `${coat.build} ${coat.fur}`;
 
 function geometryFor(coat: Coat): AnimalGeometry {
@@ -58,31 +60,44 @@ function geometryFor(coat: Coat): AnimalGeometry {
   return geometry;
 }
 
-/** Builds the kinds that nobody is yet in the background, so that becoming one doesn't stop the game. */
-export function buildAhead(coats: Coat[]) {
-  const missing = new Map(coats.map((coat) => [keyOf(coat), coat] as const).filter(([key]) => !geometries.has(key)));
-  if (!missing.size || helper) return;
-  try {
-    helper = new Worker(new URL("./skin-worker.ts", import.meta.url));
-  } catch {
-    return; // then it is built when somebody needs it
-  }
-  helper.onmessage = ({ data }: MessageEvent<{ key: string; skin: Skin }>) => {
-    if (!geometries.has(data.key)) geometries.set(data.key, buildGeometry(data.skin));
-    missing.delete(data.key);
-    if (!missing.size) stopHelper();
-  };
-  helper.onerror = stopHelper;
-  missing.forEach(({ build, fur }, key) => helper?.postMessage({ key, build, fur }));
-}
-
-function stopHelper() {
-  helper?.terminate();
-  helper = null;
+/**
+ * Builds these kinds in the background, each in a worker of its own, so that neither the start nor
+ * becoming another animal stops the game. The promise is kept when all of them are there, or when
+ * that didn't work: then they are built on the spot.
+ */
+export function buildAhead(coats: Coat[]): Promise<void> {
+  const kinds = new Map(coats.map((coat) => [keyOf(coat), coat] as const));
+  return Promise.all([...kinds].map(([key, { build, fur }]) => {
+    if (geometries.has(key)) return undefined;
+    const known = coming.get(key);
+    if (known) return known.done;
+    let worker: Worker;
+    try {
+      worker = new Worker(new URL("./skin-worker.ts", import.meta.url));
+    } catch {
+      return undefined;
+    }
+    const done = new Promise<void>((resolve) => {
+      const finish = () => {
+        worker.terminate();
+        coming.delete(key);
+        resolve();
+      };
+      worker.onmessage = ({ data }: MessageEvent<{ key: string; skin: Skin }>) => {
+        if (!geometries.has(key)) geometries.set(key, buildGeometry(data.skin));
+        finish();
+      };
+      worker.onerror = finish;
+      coming.set(key, { stop: finish, done: undefined as never });
+    });
+    coming.get(key)!.done = done;
+    worker.postMessage({ key, build, fur });
+    return done;
+  })).then(() => {});
 }
 
 export function freeGeometries() {
-  stopHelper();
+  [...coming.values()].forEach(({ stop }) => stop());
   geometries.forEach(({ skin, fur }) => { skin.dispose(); fur.dispose(); });
   geometries.clear();
 }
@@ -152,21 +167,10 @@ function coatMaterial(coat: Coat, isFur: boolean, live: Live, { measures }: Skel
       .replace("#include <color_fragment>", /* glsl */ `
         vec3 coat = coatColor(vRest, normalize(vRestNormal), vRegion);
         float isFurry = ramp(0.003, 0.018, vFurLength);
-        ${isFur ? /* glsl */ `
-        if (vFurLength < 0.0015) discard;
-        vec3 q = vRest * 210.0;
-        vec3 cell = floor(q);
-        vec3 seed = hash33(cell);
-        float strand = length(fract(q) - 0.5 - (seed - 0.5) * 0.35);
-        float reach = 0.55 + 0.45 * seed.x;
-        float thickness = 0.72 * (1.0 - pow(min(1.0, vLayer / reach), 1.6));
-        float soft = max(fwidth(strand), 0.04);
-        float alpha = ramp(thickness + soft, thickness - soft, strand);
-        if (alpha < 0.12) discard;
-        diffuseColor.a = alpha;
-        coat *= mix(vec3(1.0), mix(vec3(0.8, 0.7, 0.62), vec3(1.07), vLayer) * (0.93 + 0.14 * seed.y), isFurry);`
-        : "coat *= mix(vec3(1.0), vec3(0.76, 0.66, 0.58), isFurry);"}
-        diffuseColor.rgb = coat;`);
+        ${isFur ? FUR_HAIRS : "coat *= mix(vec3(1.0), vec3(0.5, 0.42, 0.37), isFurry);"}
+        diffuseColor.rgb = coat;`)
+      .replace("#include <lights_fragment_end>", `#include <lights_fragment_end>\n${FUR_SHEEN}`);
+    if (isFur) shader.fragmentShader = shader.fragmentShader.replace("#include <normal_fragment_maps>", FUR_NORMAL);
   };
   material.customProgramCacheKey = () => (isFur ? "animal-fur" : "animal-skin");
   return material;

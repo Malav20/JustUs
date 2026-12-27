@@ -5,6 +5,7 @@ import { SKELETONS, type Species } from "../animal/skeleton";
 import { Solids } from "../rules/solids";
 import type { Slot } from "../rules/outfits";
 import { Builder, type BuildingMaterials } from "../world/builder";
+import { DATE_HATS, DATE_NECKS } from "./date-outfits";
 import { SHORE_FACES, SHORE_HATS, SHORE_NECKS } from "./shore-outfits";
 
 export interface Fit {
@@ -177,7 +178,7 @@ function scarf(b: Builder, { neckRadius: r }: Fit, [color, stripe]: [string, str
 
 /** Something to wear, and the bone it hangs on. */
 export function makeOutfit(id: string, slot: Slot, species: Species, materials: BuildingMaterials): { object: THREE.Object3D; bone: string } | null {
-  const make = { head: { ...HATS, ...SHORE_HATS }, face: { ...FACES, ...SHORE_FACES }, neck: { ...NECKS, ...SHORE_NECKS } }[slot][id];
+  const make = { head: { ...HATS, ...SHORE_HATS, ...DATE_HATS }, face: { ...FACES, ...SHORE_FACES }, neck: { ...NECKS, ...SHORE_NECKS, ...DATE_NECKS } }[slot][id];
   if (!make) return null;
   const fit = FIT[species];
   const { at } = SKELETONS[species];

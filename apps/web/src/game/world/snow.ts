@@ -1,8 +1,19 @@
-/** Leaves right in front of the lens thin out, so that a tree never hides what you look at. */
+import * as THREE from "three";
+
+/** Fades evenly near the lens (see clearView): pixels are covered in part, without a pattern of dots. */
+export const FADES = {
+  alphaToCoverage: true,
+  // The picture itself has to stay opaque, or the page would show through
+  blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.ZeroFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
+} as const;
+
+/** Whatever is right in front of the lens fades away, so that a tree never hides what you look at. The material needs FADES. */
 export function clearView(fragmentShader: string): string {
-  return fragmentShader.replace("#include <clipping_planes_fragment>", /* glsl */ `#include <clipping_planes_fragment>
-      float fromLens = length(vViewPosition);
-      if (fromLens < 2.6 && fract(52.98 * fract(dot(floor(gl_FragCoord.xy), vec2(0.0671, 0.00584)))) > smoothstep(2.2, 2.6, fromLens)) discard;`);
+  return fragmentShader
+    .replace("#include <clipping_planes_fragment>", /* glsl */ `#include <clipping_planes_fragment>
+      float inView = smoothstep(2.1, 2.8, length(vViewPosition));
+      if (inView < 0.12) discard;`)
+    .replace("#include <opaque_fragment>", "diffuseColor.a *= inView;\n#include <opaque_fragment>");
 }
 
 /** Lets snow lie on everything that faces the sky. The material needs the uniform uSnow. */

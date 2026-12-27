@@ -55,14 +55,14 @@ export function buildRoom(b: Builder) {
     b.solid(0, 0, w + 1, d + 1, -0.5, 0);
     const wall = "#fbe9cf", rim = "#a87546";
     for (const s of [-1, 1]) {
-      b.box(s * (w / 2 + 0.15), 0, 0, 0.3, h, d + 0.6, wall, { solid: true });
-      b.box(0, 0, s * (d / 2 + 0.15), w + 0.6, h, 0.3, wall, { solid: true });
+      b.box(s * (w / 2 + 0.15), 0, 0, 0.3, h, d + 0.6, wall, { solid: true, of: "plaster" });
+      b.box(0, 0, s * (d / 2 + 0.15), w + 0.6, h, 0.3, wall, { solid: true, of: "plaster" });
       b.box(s * (w / 2 - 0.02), 0, 0, 0.06, 0.24, d, rim);
       b.box(0, 0, s * (d / 2 - 0.02), w, 0.24, 0.06, rim);
       b.box(s * (w / 2 - 0.03), 1.32, 0, 0.05, 0.08, d, rim);
       b.box(0, 1.32, s * (d / 2 - 0.03), w, 0.08, 0.05, rim);
     }
-    b.box(0, h, 0, w + 0.6, 0.2, d + 0.6, "#f3dcb8", { solid: true });
+    b.box(0, h, 0, w + 0.6, 0.2, d + 0.6, "#f3dcb8", { solid: true, of: "plaster" });
     for (let i = 0; i < 5; i++) b.box(-w / 2 + ((i + 0.5) * w) / 5, h - 0.28, 0, 0.26, 0.28, d, "#8a6140");
 
     // Windows on three sides, with curtains
@@ -72,7 +72,7 @@ export function buildRoom(b: Builder) {
       b.box(0, 0.12, 0.07, 0.07, 1.46, 0.06, "#fffaf0");
       b.box(0, 0.8, 0.07, 1.64, 0.07, 0.06, "#fffaf0");
       b.box(0, 1.76, 0.12, 2.6, 0.06, 0.06, rim);
-      for (const s of [-1, 1]) b.box(s * 1.05, -0.08, 0.1, 0.42, 1.84, 0.1, "#ef9fb0");
+      for (const s of [-1, 1]) b.box(s * 1.05, -0.08, 0.1, 0.42, 1.84, 0.1, "#ef9fb0", { of: "cloth" });
     });
     window(-3.1, -d / 2 + 0.03, 0);
     window(3.1, -d / 2 + 0.03, 0);
@@ -84,7 +84,7 @@ export function buildRoom(b: Builder) {
       b.box(0, 0, 0, 1.6, 2.5, 0.1, DARK_WOOD);
       b.box(0, 0.05, 0.05, 1.3, 2.3, 0.1, "#5fa3a8");
       b.ball(0.48, 1.2, 0.14, 0.07, "#e9c25b");
-      b.box(0, 0, 0.95, 1.5, 0.03, 0.9, "#c9764f");
+      b.box(0, 0, 0.95, 1.5, 0.03, 0.9, "#c9764f", { of: "straw" });
     });
     // A garland of hearts along the back wall
     for (let i = 0; i < 9; i++) b.ball((i - 4) * 0.62, 3.62 - 0.09 * (16 - (i - 4) ** 2) * 0.2, -d / 2 + 0.1, 0.09, i % 2 ? "#ef6f7a" : "#ffd25a", [1, 1, 0.5]);

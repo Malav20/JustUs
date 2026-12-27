@@ -34,6 +34,14 @@ export class FollowCamera {
   private readonly eyeLine = new THREE.Vector3();
   private readonly back = new THREE.Vector3();
   private hasTarget = false;
+  /** Looks at this and not at the animal, for example at the middle between two dancers. */
+  focus: THREE.Vector3 | null = null;
+  /** Tilts the view up by this angle, towards the stars. While it is set, dragging moves the sky a little. */
+  gaze: number | null = null;
+  /** Lower than the ground the view can't go, so from there on it tilts up into the sky. */
+  private lookUp = 0;
+  private gazeShare = 0;
+  private gazeAngle = 0;
   /** Set in every frame while you sail. */
   ride: Ride | null = null;
   private lastRide: number | null = null;
@@ -56,12 +64,28 @@ export class FollowCamera {
   }
 
   update(dt: number, walker: Walker, input: Input) {
-    const drag = input.takeDrag();
+    const moved = input.takeDrag();
+    const drag = this.gaze === null ? moved : { x: 0, y: 0, zoom: 0 };
+    if (this.gaze !== null) {
+      // You take hold of the sky and pull it along
+      this.yaw += moved.x * 0.0016;
+      this.gaze += moved.y * 0.0016;
+    }
     this.yaw -= drag.x * 0.0052;
     // A diver looks up as well. Back in the air, the view comes down again by itself
     const lowest = walker.isDiving ? -1.25 : -0.2;
-    this.pitch = Math.min(1.3, this.pitch + drag.y * 0.004);
-    if (this.pitch < lowest) this.pitch = walker.isDiving || this.pitch - drag.y * 0.004 >= lowest ? lowest : this.pitch + (lowest - this.pitch) * (1 - Math.exp(-4 * dt));
+    let tilt = drag.y * 0.004;
+    if (this.lookUp > 0 && tilt > 0) {
+      const back = Math.min(this.lookUp, tilt);
+      this.lookUp -= back;
+      tilt -= back;
+    } else if (!walker.isDiving && tilt < 0 && this.pitch + tilt < lowest && this.pitch >= lowest) {
+      this.lookUp = Math.min(0.85, this.lookUp + lowest - this.pitch - tilt);
+      tilt = lowest - this.pitch;
+    }
+    if (walker.isDiving || this.gaze !== null || this.ride === null && walker.motion.speed > 0.5 && this.restedFor > 1.2) this.lookUp *= Math.exp(-2.5 * dt);
+    this.pitch = Math.min(1.3, this.pitch + tilt);
+    if (this.pitch < lowest) this.pitch = walker.isDiving || this.pitch - tilt >= lowest ? lowest : this.pitch + (lowest - this.pitch) * (1 - Math.exp(-4 * dt));
     this.distance = Math.max(1.9, Math.min(11, this.distance * Math.exp(drag.zoom * 0.001)));
     this.restedFor = input.isAiming ? 0 : this.restedFor + dt;
 
@@ -82,7 +106,7 @@ export class FollowCamera {
       if (ride || Math.abs(away) < 2.3) this.yaw += away * (1 - Math.exp(-1.1 * dt));
     }
 
-    this.eyeLine.copy(walker.position);
+    this.eyeLine.copy(this.focus ?? walker.position);
     this.eyeLine.y += 0.7 * walker.size;
     if (ride) this.eyeLine.y += 0.5;
     if (this.target.distanceTo(this.eyeLine) > 9) this.hasTarget = false; // it was put somewhere else
@@ -113,6 +137,10 @@ export class FollowCamera {
       this.camera.updateProjectionMatrix();
     }
     this.camera.lookAt(this.target);
+    if (this.gaze !== null) this.gazeAngle = this.gaze;
+    this.gazeShare += ((this.gaze === null ? 0 : 1) - this.gazeShare) * (1 - Math.exp(-1.6 * dt));
+    const up = this.gazeAngle * this.gazeShare + this.lookUp;
+    if (up > 0.002) this.camera.rotateX(up);
   }
 
   /** Moves the animal out of a panel's way, and turns to its face and back. Returns how far it has turned, 0 to 1. */

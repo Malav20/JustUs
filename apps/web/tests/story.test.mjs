@@ -84,6 +84,7 @@ test("everything to wear can be earned, and says how", () => {
   const marks = playStory();
   BOOKS.shore.chapters.forEach((chapter) => marks.add(`chapter-${chapter.id}`));
   marks.add(BOTH_MARK);
+  ["date-dance-20270101", "date-stars-20270101", "date-balloon-20270101", "dates-20270101"].forEach((mark) => marks.add(mark));
   VILLAGERS.forEach((v) => marks.add(`favour-done-${v.id}`));
   YARN.forEach((_, i) => marks.add(`yarn-${i + 1}`));
   FISH.forEach((_, i) => marks.add(`fish-${i + 1}`));

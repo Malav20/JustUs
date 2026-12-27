@@ -33,6 +33,8 @@ const HEARTS: [start: string, hearts: number][] = [
   ["slept-", 5],
   ["sailed-", 6],
   ["both-", 20],
+  ["dates-", 15],
+  ["date-", 5],
 ];
 
 export function heartsFor(mark: string): number {

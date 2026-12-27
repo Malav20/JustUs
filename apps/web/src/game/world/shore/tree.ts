@@ -9,7 +9,7 @@ import { groundHeight } from "../../rules/terrain";
 import type { Builder } from "../builder";
 import { DARK_WOOD, WOOD, crate, flowerPot, lampPost } from "../furniture";
 import type { Site, WorldPart } from "../island";
-import { branch, leaves, makePlantMaterial } from "../plants";
+import { branch, leaves, makeLeafShadow, makePlantMaterial } from "../plants";
 import { bar, hangingBridge, rope } from "./ropes";
 
 const { x: X, z: Z } = SHORE_PLACES.tree;
@@ -250,6 +250,8 @@ export function buildTree(site: Site): WorldPart {
   const canopy = new THREE.InstancedMesh(shape, material, 1);
   canopy.setMatrixAt(0, new THREE.Matrix4().makeTranslation(X, y, Z));
   canopy.castShadow = canopy.receiveShadow = true;
+  const shadow = makeLeafShadow();
+  canopy.customDepthMaterial = shadow;
   canopy.frustumCulled = false;
   const light = new THREE.MeshStandardMaterial({ color: "#ffe9b8", emissive: "#ffb347", emissiveIntensity: 0, roughness: 0.4 });
   const globe = new THREE.SphereGeometry(0.17, 12, 9);
@@ -263,7 +265,7 @@ export function buildTree(site: Site): WorldPart {
       globes.removeFromParent();
       canopy.dispose();
       globes.dispose();
-      [shape, globe, material, light].forEach((thing) => thing.dispose());
+      [shape, globe, material, shadow, light].forEach((thing) => thing.dispose());
     },
   };
 }

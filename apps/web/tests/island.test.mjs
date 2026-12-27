@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { PLACES, groundHeight, heightGrid, natureAt, pathDistance, steepness, VILLAGE_HEIGHT } from "../src/game/rules/terrain.ts";
 import { randomFrom } from "../src/game/rules/random.ts";
+import { nearestLine } from "../src/game/rules/lines.ts";
 import { Solids, box, post } from "../src/game/rules/solids.ts";
 
 const ISLAND_SUM = -13830532;
@@ -71,4 +72,21 @@ test("a pitched roof is highest along its ridge", () => {
   solids.add(box(0, 0, 6, 4, 3, 3.2, 0, 2));
   assert.equal(solids.floorAt(2, 0, 9), 5.2);
   assert.ok(Math.abs(solids.floorAt(2, 1, 9) - 4.2) < 1e-6);
+});
+
+test("the quick way to the nearest path finds the same as measuring them all", () => {
+  const lines = [[[0, 0], [30, 4], [31, 40]], [[-20, 10], [-20, -30]]];
+  const quick = nearestLine(lines);
+  const slow = (x, z) => Math.min(...lines.flatMap((line) => line.slice(1).map(([bx, bz], i) => {
+    const [ax, az] = line[i];
+    const t = Math.max(0, Math.min(1, ((x - ax) * (bx - ax) + (z - az) * (bz - az)) / ((bx - ax) ** 2 + (bz - az) ** 2)));
+    return Math.hypot(x - ax - (bx - ax) * t, z - az - (bz - az) * t);
+  })));
+  for (let x = -40; x < 45; x += 1.7) {
+    for (let z = -45; z < 55; z += 1.9) {
+      const exact = slow(x, z);
+      if (exact <= 8) assert.ok(Math.abs(quick(x, z) - exact) < 1e-9, `${x}, ${z}`);
+      else assert.equal(quick(x, z), Infinity);
+    }
+  }
 });

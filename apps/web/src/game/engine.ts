@@ -4,17 +4,19 @@ import * as THREE from "three";
 import { keepPhoto, listPhotos } from "./album";
 import type { AnimalLook } from "./animal/animal";
 import { buildAhead, freeGeometries } from "./animal/body";
-import { COATS } from "./animal/coats";
+import { COATS, findCoat } from "./animal/coats";
 import { FollowCamera, type Room } from "./follow-camera";
 import { Input } from "./input";
 import { MouseLook } from "./mouse-look";
 import { Partners } from "./net/partners";
 import type { Wire } from "./net/wire";
 import { Ball } from "./play/ball";
+import { Balloon } from "./play/balloon";
 import { Boat } from "./play/boat";
 import { Campfire } from "./play/campfire";
 import { Carry } from "./play/carry";
 import { Celebrations } from "./play/celebrations";
+import { DateNight } from "./play/date-night";
 import { Diving } from "./play/diving";
 import { Fishing } from "./play/fishing";
 import { Home } from "./play/home";
@@ -23,6 +25,7 @@ import { Notes } from "./play/notes";
 import { Quests, type Compass } from "./play/quests";
 import { Race } from "./play/race";
 import { Sleep } from "./play/sleep";
+import { Stars } from "./play/stars";
 import { Shared, emptyScreen, type Frame, type Part, type ScreenState, type Stage } from "./play/stage";
 import { Together, makeGrant } from "./play/together";
 import { timeOfDay } from "./rules/clock";
@@ -34,6 +37,9 @@ import { ALL_CHAPTERS } from "./rules/story";
 import { CAMP_KEEP_CLEAR } from "./rules/camps";
 import { PATCHES } from "./rules/food";
 import { PLACES, groundHeight } from "./rules/terrain";
+import { makePicture } from "./render/picture";
+import { drawSurfaces } from "./world/textures/surfaces";
+import { BLANKETS, PADS } from "./rules/date";
 import { Sharpness } from "./rules/sharpness";
 import { SHORE } from "./rules/shore";
 import { BELLS, FISH, YARN } from "./rules/treasures";
@@ -77,6 +83,7 @@ export interface Game {
   readonly home: Home;
   readonly meals: Meals;
   readonly fire: Campfire;
+  readonly stars: Stars;
   /** Which way your partner is. */
   readonly friendCompass: { current: (Compass & { name: string }) | null };
   /** Lets you walk, and connects you to the others. */
@@ -90,25 +97,28 @@ export interface Game {
   dispose(): void;
 }
 
-// Half of the hair layers look the same as all of them, and take half the time to draw
-const FUR_DETAIL = 0.5;
 const PHOTO_WIDTH = 960;
 const PHOTO_WAIT_S = 3;
 // Trees and rocks leave room for people and things to find
 const KEEP_CLEAR = [
   ...ALL_CHAPTERS.flatMap((chapter) => chapter.steps.flatMap((step) => step.spots || [])),
   ...VILLAGERS.flatMap((villager) => [villager.at, ...villager.favour.spots]), ...YARN, ...FISH, ...BELLS,
-  ...RACE_RINGS, RACE_START, ...CAMP_KEEP_CLEAR, ...PATCHES, ...CARRY_JOBS.flatMap(({ from, to }) => [from, to]),
+  ...RACE_RINGS, RACE_START, ...CAMP_KEEP_CLEAR, ...BLANKETS, ...PADS.flatMap(({ x, z }) => [-3.5, 0, 3.5].flatMap((dx) => [-3.5, 0, 3.5].map((dz) => ({ x: x + dx, z: z + dz })))), ...PATCHES, ...CARRY_JOBS.flatMap(({ from, to }) => [from, to]),
   ...[-6, 0, 6].flatMap((dx) => [-5, 0, 5, 9].map((dz) => ({ x: COTTAGE.x + dx, z: COTTAGE.z + dz }))),
 ];
 const START = { x: PLACES.village.x, z: PLACES.village.z + 5 };
 
-export function startGame(canvas: HTMLCanvasElement, options: GameOptions): Game {
+/** The bodies are built by workers while the island goes up, and then waited for. */
+export async function startGame(canvas: HTMLCanvasElement, options: GameOptions): Promise<Game> {
+  buildAhead(COATS); // you or your partner may become any of them
   const { isTouch, name, person } = options;
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: isTouch, powerPreference: "high-performance" });
+  const surfaces = drawSurfaces(renderer, isTouch ? 256 : 512, isTouch ? 4 : 8);
   renderer.shadowMap.enabled = true;
+  renderer.toneMapping = THREE.CustomToneMapping; // see render/tone.ts
   const scene = new THREE.Scene();
-  const quality = isTouch ? { shadowSize: 2048, grass: 0.45, flakes: 420 } : { shadowSize: 3072, grass: 1, flakes: 1000 };
+  const quality = isTouch ? { shadowSize: 2048, grass: 0.45, flakes: 420, isRich: false } : { shadowSize: 3072, grass: 1, flakes: 1000, isRich: true };
+  const furDetail = isTouch ? 0.5 : 0.82; // the share of the hair layers that is drawn close by
   const island = makeIsland(scene, quality, seasonOf(options.today()), KEEP_CLEAR);
   const input = new Input(canvas);
   input.isPaused = true; // until you enter
@@ -118,6 +128,7 @@ export function startGame(canvas: HTMLCanvasElement, options: GameOptions): Game
 
   // A row of five spots, so that two rarely get the same one (see startApart)
   const beside = (parseInt(options.id.slice(0, 4), 36) % 5) - 2;
+  await buildAhead([look, ...VILLAGERS, ...(options.friend ? [options.friend] : [])].map(({ coat }) => findCoat(coat)));
   const me = new Walker(scene, island.solids, look, START.x + beside * 0.9, START.z);
   me.heading = Math.PI;
   view.reset(Math.PI);
@@ -170,7 +181,8 @@ export function startGame(canvas: HTMLCanvasElement, options: GameOptions): Game
     }
   };
 
-  const clock = { ahead: 0 };
+  const clock: Stage["clock"] = { ahead: 0, mood: null };
+  let mood = 0, moodShare = 0;
   const base = { scene, island, me, partners, quests, sound, shared, screen, name, person, view, input, clock };
   const stage: Stage = { ...base, grant: makeGrant(base) };
   const together = new Together(stage);
@@ -184,7 +196,8 @@ export function startGame(canvas: HTMLCanvasElement, options: GameOptions): Game
   });
   const meals = new Meals(stage);
   const fire = new Campfire(stage);
-  const parts: Part[] = [new Fishing(stage), race, ball, carry, together, notes, home, new Celebrations(stage, options.today), new Boat(stage), new Diving(stage), fire, meals, new Sleep(stage)];
+  const stars = new Stars(stage);
+  const parts: Part[] = [new Fishing(stage), race, ball, carry, together, notes, home, new Celebrations(stage, options.today), new Boat(stage), new Diving(stage), fire, meals, new Sleep(stage), new Balloon(stage), stars, new DateNight(stage)];
   let ownedFor = quests.read().marks;
   quests.subscribe(() => {
     const { marks } = quests.read();
@@ -197,7 +210,7 @@ export function startGame(canvas: HTMLCanvasElement, options: GameOptions): Game
   // ── photos ────────────────────────────────────────────────────────────────
   let photoIn: number | null = null;
   const snap = () => {
-    renderer.render(scene, view.camera);
+    picture.render();
     const small = document.createElement("canvas");
     const share = Math.min(1, PHOTO_WIDTH / canvas.width);
     small.width = Math.round(canvas.width * share);
@@ -233,11 +246,12 @@ export function startGame(canvas: HTMLCanvasElement, options: GameOptions): Game
 
   // ── the picture on the screen ─────────────────────────────────────────────
   const most = isTouch ? 5.7e6 : 9.5e6; // pixels: a big tablet, and a little more than 4K
-  const sharpness = new Sharpness(() => devicePixelRatio, () => Math.sqrt(most / Math.max(1, canvas.clientWidth * canvas.clientHeight)));
+  const sharpness = new Sharpness(() => devicePixelRatio, () => Math.sqrt(most / Math.max(1, canvas.clientWidth * canvas.clientHeight)), quality.isRich);
+  const picture = makePicture(renderer, scene, view.camera, !isTouch);
   const resize = () => {
     const { clientWidth: width, clientHeight: height } = canvas;
-    renderer.setPixelRatio(sharpness.current);
-    renderer.setSize(width, height, false);
+    picture.setSize(width, height, sharpness.current);
+    picture.setExtras(sharpness.extras);
     view.camera.aspect = width / Math.max(1, height);
     // On a narrow screen, look wider so that as much fits in
     view.camera.fov = view.camera.aspect < 1 ? 62 : 48;
@@ -277,18 +291,18 @@ export function startGame(canvas: HTMLCanvasElement, options: GameOptions): Game
       steering = part.update(frame) ?? steering;
     }
     me.update(dt, steering);
-    partners.update(dt, me, view.camera.position, FUR_DETAIL);
+    partners.update(dt, me, view.camera.position, furDetail);
     startApart();
     if (friend && follow) {
       friend.update(dt, follow(dt, me));
-      friend.animal.setDistance(view.camera.position.distanceTo(friend.position), FUR_DETAIL);
+      friend.animal.setDistance(view.camera.position.distanceTo(friend.position), furDetail);
     }
     view.update(dt, me, input);
-    me.animal.setDistance(view.camera.position.distanceTo(me.position), FUR_DETAIL);
+    me.animal.setDistance(view.camera.position.distanceTo(me.position), furDetail);
     if (me.isSwimming && !wasSwimming) sound.play("splash");
 
     quests.target = parts.reduce<Part["target"]>((target, part) => target ?? part.target, null) ?? null;
-    quests.update(dt, seconds, view.camera.position, view.yaw, wishes.isUsing, wishes.isSpeaking, FUR_DETAIL, input.isPaused ? [] : parts.flatMap((part) => part.offers?.() ?? []));
+    quests.update(dt, seconds, view.camera.position, view.yaw, wishes.isUsing, wishes.isSpeaking, furDetail, input.isPaused ? [] : parts.flatMap((part) => part.offers?.() ?? []));
     const nearest = partners.nearest(me.position);
     if (!nearest || nearest.partner.isShy) friendCompass.current = null;
     else {
@@ -301,7 +315,12 @@ export function startGame(canvas: HTMLCanvasElement, options: GameOptions): Game
     const out = Math.min(Math.hypot(me.position.x, me.position.z), Math.hypot(me.position.x - SHORE.x, me.position.z - SHORE.z) + 22);
     if (me.isDiving) sound.setSurroundings(0.5, 0, 0);
     else sound.setSurroundings(isOutside ? Math.max(0.12, Math.min(1, (out - 80) / 45)) : 0.03, isOutside ? Math.min(1, 0.35 + me.position.y / 22) : 0, isOutside ? dark * Math.max(0, 1 - Math.max(0, out - 90) / 30) : 0);
-    island.update(options.time ?? timeOfDay(Date.now() + clock.ahead), seconds, me.position, view.camera);
+    const realTime = options.time ?? timeOfDay(Date.now() + clock.ahead);
+    if (clock.mood !== null) mood = moodShare < 0.01 ? clock.mood : mood + (clock.mood - mood) * (1 - Math.exp(-3 * dt));
+    moodShare += ((clock.mood === null ? 0 : 1) - moodShare) * (1 - Math.exp(-0.9 * dt));
+    // The short way round, over noon or over midnight
+    const toMood = ((mood - realTime + 1.5) % 1) - 0.5;
+    island.update((realTime + (moodShare < 0.004 ? 0 : toMood * moodShare) + 1) % 1, seconds, me.position, view.camera);
     if (photoIn !== null) {
       const before = Math.ceil(photoIn);
       photoIn -= dt;
@@ -313,11 +332,11 @@ export function startGame(canvas: HTMLCanvasElement, options: GameOptions): Game
         snap();
       }
     }
-    renderer.render(scene, view.camera);
+    picture.render();
   });
 
   const game: Game = {
-    input, mouse, quests, sound, screen, shared, together, notes, home, meals, fire, friendCompass,
+    input, mouse, quests, sound, screen, shared, together, notes, home, meals, fire, stars, friendCompass,
     enter(wire) {
       input.isPaused = false;
       if (wire) partners.connect(wire);
@@ -348,10 +367,11 @@ export function startGame(canvas: HTMLCanvasElement, options: GameOptions): Game
       friend?.dispose();
       island.dispose();
       freeGeometries();
+      picture.dispose();
+      surfaces.dispose();
       renderer.dispose();
     },
   };
-  buildAhead(COATS); // you or your partner may become any of them
   if (process.env.NODE_ENV === "development") Object.assign(window, { game: { ...game, renderer, scene, view, me, friend, island, options, partners, parts, carry, ball, race, stage, groundHeight } });
   return game;
 }

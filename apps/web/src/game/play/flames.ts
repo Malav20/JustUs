@@ -1,6 +1,7 @@
 // A fire: flames that lick and flicker, sparks that fly up, and smoke that drifts away.
 
 import * as THREE from "three";
+import { softDot } from "../world/puffs";
 
 const SPARKS = 26;
 const SMOKE = 9;
@@ -47,24 +48,11 @@ const FLAME_FRAGMENT = /* glsl */ `
     #include <colorspace_fragment>
   }`;
 
-function dot(soft: number): THREE.CanvasTexture {
-  const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = 64;
-  const g = canvas.getContext("2d")!;
-  const glow = g.createRadialGradient(32, 32, 0, 32, 32, 32);
-  glow.addColorStop(0, "rgba(255,255,255,1)");
-  glow.addColorStop(soft, "rgba(255,255,255,0.45)");
-  glow.addColorStop(1, "rgba(255,255,255,0)");
-  g.fillStyle = glow;
-  g.fillRect(0, 0, 64, 64);
-  return new THREE.CanvasTexture(canvas);
-}
-
 /** What all fires share. */
 export class FlameKit {
   readonly quad = new THREE.PlaneGeometry(2, 1).translate(0, 0.5, 0);
-  readonly spark = dot(0.3);
-  readonly puff = dot(0.5);
+  readonly spark = softDot();
+  readonly puff = softDot(true);
 
   dispose() {
     this.quad.dispose();
@@ -104,7 +92,7 @@ export class Flames {
       puff.renderOrder = 4;
       return puff;
     });
-    this.halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: kit.puff, color: "#ff8a3a", transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
+    this.halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: kit.spark, color: "#ff8a3a", transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
     this.halo.position.y = 0.6;
     this.halo.renderOrder = 4;
     this.group.add(this.sparks, this.halo, ...this.smoke);
@@ -133,7 +121,7 @@ export class Flames {
       puff.scale.setScalar(0.5 + life * 2.1);
       puff.material.opacity = 0.2 * Math.sin(Math.PI * Math.min(1, life * 1.15)) * (1 - 0.72 * dark);
     });
-    this.halo.scale.setScalar(4.2 + 0.25 * Math.sin(seconds * 9) * Math.sin(seconds * 3.1));
+    this.halo.scale.setScalar(5 + 0.25 * Math.sin(seconds * 9) * Math.sin(seconds * 3.1));
     this.halo.material.opacity = (0.06 + 0.26 * dark) * (0.5 + 0.5 * strength);
   }
 

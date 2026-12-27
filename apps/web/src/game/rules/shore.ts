@@ -2,6 +2,7 @@
 // your island, and its harbour looks north, across the sea, to the lighthouse.
 // The numbers here are world coordinates; the middle of the island is at SHORE.
 
+import { nearestLine, type Line } from "./lines.ts";
 import { noise, ramp } from "./random.ts";
 import type { Nature } from "./terrain.ts";
 
@@ -80,7 +81,6 @@ export const SHORE_SPOTS = {
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 const gap = (x: number, z: number, place: { x: number; z: number }) => Math.hypot(x - place.x, z - place.z);
 
-type Line = readonly (readonly [number, number])[];
 
 /** How far a point is from a line with corners, and how far along it that is, from 0 to 1. */
 function nearLine(x: number, z: number, line: Line): { away: number; along: number } {
@@ -147,7 +147,8 @@ export function shoreHeight(x: number, z: number): number {
   return h;
 }
 
-export const shorePathDistance = (x: number, z: number): number => SHORE_PATHS.reduce((nearest, path) => Math.min(nearest, nearLine(x, z, path).away), Infinity);
+/** Metres from the middle of the nearest path; Infinity when it is more than 8. */
+export const shorePathDistance = nearestLine(SHORE_PATHS);
 
 /** What the ground is like here, each from 0 to 1. h is the height of the ground. */
 export function shoreNature(x: number, z: number, h: number): Nature {

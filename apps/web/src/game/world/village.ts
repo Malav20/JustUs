@@ -37,10 +37,10 @@ export function buildHouse(b: Builder, maps: LandMaps, x: number, y: number, z: 
   const { width: w, depth: d, height: h, rise } = style;
   maps.clear(x, z, w + 1.3, d + 1.3, yaw);
   b.at(x, y, z, yaw, () => {
-    b.box(0, -0.8, 0, w + 0.35, 1.05, d + 0.35, STONE, { solid: true });
-    b.box(0, 0.25, 0, w, h, d, style.wall, { solid: true });
+    b.box(0, -0.8, 0, w + 0.35, 1.05, d + 0.35, STONE, { solid: true, of: "masonry" });
+    b.box(0, 0.25, 0, w, h, d, style.wall, { solid: true, of: "plaster" });
     const eaves = 0.25 + h;
-    b.gable(0, eaves, 0, w, d, rise, style.wall);
+    b.gable(0, eaves, 0, w, d, rise, style.wall, "plaster");
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) b.box((sx * w) / 2, 0.25, (sz * d) / 2, 0.24, h, 0.24, DARK_WOOD);
     for (const sz of [-1, 1]) b.box(0, eaves - 0.2, (sz * d) / 2, w, 0.2, 0.14, DARK_WOOD);
 
@@ -54,7 +54,7 @@ export function buildHouse(b: Builder, maps: LandMaps, x: number, y: number, z: 
       for (let i = 0; i < rows; i++) {
         const t = (i + 0.5) / rows;
         const out = (d / 2 + over) * t;
-        b.box(0, eaves + rise - out * slope, s * out, w + 1, 0.15, length / rows + 0.09, i % 2 ? style.roof : shade(style.roof, 0.9), { pitch: s * (tilt - 0.06) });
+        b.box(0, eaves + rise - out * slope, s * out, w + 1, 0.15, length / rows + 0.09, i % 2 ? style.roof : shade(style.roof, 0.9), { pitch: s * (tilt - 0.06), of: "roof" });
       }
     }
     b.box(0, eaves + rise + 0.04, 0, w + 1.1, 0.2, 0.34, shade(style.roof, 0.8));
@@ -62,8 +62,8 @@ export function buildHouse(b: Builder, maps: LandMaps, x: number, y: number, z: 
     b.solid(0, 0, w + 1, d + over * 2, lowest - 0.05, lowest + 0.16, 0, rise + over * slope + 0.1);
 
     // Chimney
-    b.box(w * 0.28, eaves + rise * 0.35, -d * 0.18, 0.8, rise * 0.65 + 0.9, 0.8, "#b57a5e", { solid: true });
-    b.box(w * 0.28, eaves + rise + 0.9, -d * 0.18, 0.98, 0.18, 0.98, "#8d5a45");
+    b.box(w * 0.28, eaves + rise * 0.35, -d * 0.18, 0.8, rise * 0.65 + 0.9, 0.8, "#b57a5e", { solid: true, of: "masonry" });
+    b.box(w * 0.28, eaves + rise + 0.9, -d * 0.18, 0.98, 0.18, 0.98, "#8d5a45", { of: "stone" });
 
     door(b, d / 2, style.door);
     const side = w * 0.32;
@@ -172,7 +172,7 @@ function stall(b: Builder, x: number, y: number, z: number, yaw: number, stripes
   b.at(x, y, z, yaw, () => {
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) b.box(sx * 1.7, 0, sz * 0.75, 0.12, sz > 0 ? 2.15 : 2.55, 0.12, DARK_WOOD);
     b.box(0, 0, 0.35, 3.3, 0.95, 0.95, WOOD, { solid: true });
-    for (let i = 0; i < 8; i++) b.box(-1.75 + i * 0.5, 2.28, 0.05, 0.5, 0.08, 2.25, stripes[i % 2], { pitch: 0.2 });
+    for (let i = 0; i < 8; i++) b.box(-1.75 + i * 0.5, 2.28, 0.05, 0.5, 0.08, 2.25, stripes[i % 2], { pitch: 0.2, of: "cloth" });
     b.solid(0, 0.05, 4, 2.2, 2.2, 2.42);
     for (let i = 0; i < 3; i++) {
       b.box(-1.05 + i * 1.05, 0.95, 0.35, 0.92, 0.14, 0.8, "#d8b27c");

@@ -23,6 +23,7 @@ const FOR_TWO: { kind: PairKind; icon: string; name: string }[] = [
   { kind: "wash", icon: "🛁", name: "Wash each other" },
   { kind: "tails", icon: "➰", name: "Hold tails" },
   { kind: "hide", icon: "🙈", name: "Hide and seek" },
+  { kind: "dance", icon: "💃", name: "Dance" },
 ];
 
 interface MovesProps {
@@ -59,7 +60,7 @@ export function MovesMenu({ input, species, showKeys, hasFriend, onAsk, onNote, 
           {MOVES.map((move) => button(move.pose, move.icon, move[species], move.key, () => (move.pose === "speak" ? input.speak() : input.takeUp(move.pose))))}
         </div>
         <p className="pt-1 text-sm font-semibold text-rose-200">{hasFriend ? "For the two of you" : "For two, when your partner is here"}</p>
-        <div className="grid grid-cols-4 gap-2.5">
+        <div className="grid grid-cols-5 gap-2">
           {FOR_TWO.map((move) => button(move.kind, move.icon, move.name, null, () => { onClose(); onAsk(move.kind); }, hasFriend ? "bg-rose-400/30 hover:bg-rose-400/50" : "bg-white/5 opacity-60"))}
         </div>
         <div className="grid grid-cols-2 gap-2.5 pt-1">

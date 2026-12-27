@@ -3,11 +3,11 @@ import assert from "node:assert/strict";
 import { Sharpness } from "../src/game/rules/sharpness.ts";
 
 /** A device: drawing costs a fixed part and a part for the pixels, and the screen shows a frame only at its own beat. */
-function play(sharpness, { fixed, perPixel, beat = 1 / 60, seconds = 60, extra = () => 0 }) {
+function play(sharpness, { fixed, perPixel, beat = 1 / 60, seconds = 60, extra = () => 0, extras = 0 }) {
   const seen = [];
   let changes = 0;
   for (let t = 0; t < seconds;) {
-    const work = (fixed + perPixel * sharpness.current ** 2 + extra(t)) / 1000;
+    const work = (fixed + (perPixel + (sharpness.extras ? extras : 0)) * sharpness.current ** 2 + extra(t)) / 1000;
     const frame = Math.max(1, Math.ceil(work / beat - 0.001)) * beat;
     t += frame;
     if (sharpness.measure(frame)) changes++;
@@ -57,4 +57,23 @@ test("moving to another monitor changes what is best", () => {
   play(sharpness, { fixed: 1, perPixel: 1 });
   screen = 2;
   assert.equal(play(sharpness, { fixed: 1, perPixel: 1 }).end, 2);
+});
+
+test("extra effects go before the picture gets coarser than the screen, and come back", () => {
+  const make = () => new Sharpness(() => 1, () => Infinity, true);
+  const strong = make();
+  assert.equal(play(strong, { fixed: 3, perPixel: 2, extras: 1 }).end, 1.5);
+  assert.ok(strong.extras);
+  const middling = make();
+  const { end, fps } = play(middling, { fixed: 5, perPixel: 9, extras: 6 });
+  assert.equal(middling.extras, false);
+  assert.equal(end, 1);
+  assert.ok(fps > 55, `${fps}`);
+  const weak = make();
+  play(weak, { fixed: 5, perPixel: 40, extras: 6 });
+  assert.equal(weak.extras, false);
+  assert.ok(weak.current >= 0.8 && weak.current < 1);
+  const tablet = new Sharpness(() => 2);
+  play(tablet, { fixed: 4, perPixel: 2.5 });
+  assert.equal(tablet.extras, false, "a tablet has none");
 });

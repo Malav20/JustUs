@@ -37,6 +37,12 @@ export interface StateValue {
   text: string;
 }
 
+/** A constellation of your own: pairs of stars that a line joins, one after the other. */
+export interface SkyValue {
+  name: string;
+  lines: number[];
+}
+
 interface Kinds {
   note: NoteValue;
   day: DayValue;
@@ -44,6 +50,7 @@ interface Kinds {
   carry: PlaceValue;
   best: BestValue;
   state: StateValue;
+  sky: SkyValue;
 }
 
 export type Kind = keyof Kinds;
@@ -61,7 +68,7 @@ export type Records = ReadonlyMap<string, Entry>;
 export type PackedRecord = [key: string, value: Value | null, at: number, by: string];
 
 export const NOTE_LENGTH = 240;
-const KEY = /^(note|day|home|carry|best|state)-[a-z0-9-]{1,40}$/;
+const KEY = /^(note|day|home|carry|best|state|sky)-[a-z0-9-]{1,40}$/;
 const MOST = 600;
 const LEAD_MS = 60 * 1000; // how far ahead another device's clock may be
 
@@ -87,6 +94,11 @@ function clean(kind: Kind, raw: unknown): Value | undefined {
   if (kind === "best") {
     const who = text(v.who, 30);
     return who !== null && isNumber(v.score, 1e6) ? { score: v.score, who } : undefined;
+  }
+  if (kind === "sky") {
+    const name = text(v.name, 30);
+    const isDrawn = Array.isArray(v.lines) && v.lines.length >= 2 && v.lines.length <= 48 && v.lines.length % 2 === 0 && v.lines.every((n) => Number.isInteger(n) && (n as number) >= 0 && (n as number) < 200);
+    return name && isDrawn ? { name, lines: v.lines as number[] } : undefined;
   }
   if (kind === "state") {
     const words = text(v.text, 60);
