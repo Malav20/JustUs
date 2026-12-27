@@ -15,6 +15,7 @@ const LOOK = "justus_island_look";
 const VOLUME = "justus_island_volume";
 const CALL_VOLUME = "justus_island_call_volume";
 const PERSON = "justus_island_me";
+const MOUSE_LOOK = "justus_island_mouse_look";
 // Each party has an island of its own
 const progressKey = (partyId: string | null) => `justus_island_${partyId ?? "alone"}`;
 const recordsKey = (partyId: string | null) => `${progressKey(partyId)}_records`;
@@ -74,6 +75,10 @@ export const loadVolume = () => loadLevel(VOLUME, 0.7);
 export const saveVolume = (volume: number) => write(VOLUME, volume);
 export const loadCallVolume = () => loadLevel(CALL_VOLUME, 1);
 export const saveCallVolume = (volume: number) => write(CALL_VOLUME, volume);
+
+/** Whether the mouse turns the camera by itself. Usually yes. */
+export const loadMouseLook = () => read(MOUSE_LOOK) !== false;
+export const saveMouseLook = (isOn: boolean) => write(MOUSE_LOOK, isOn);
 
 /** Tells this device apart from the other, for as long as the browser remembers. */
 export function whoAmI(): string {

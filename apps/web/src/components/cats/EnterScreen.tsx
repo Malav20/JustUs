@@ -2,10 +2,14 @@
 
 import Link from "next/link";
 import { NamePicker } from "@/components/NamePicker";
+import { AnimalPicker } from "./AnimalPicker";
+import { beside } from "./beside";
 
 interface EnterProps {
   name: string;
   onName: (name: string) => void;
+  coat: string;
+  onCoat: (coat: string) => void;
   hasParty: boolean;
   isMicOn: boolean;
   isCamOn: boolean;
@@ -16,8 +20,8 @@ interface EnterProps {
 
 const big = "min-h-[56px] w-full rounded-full px-6 text-lg font-bold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300";
 
-/** Before you go in: who you are, and whether the others see and hear you. */
-export function EnterScreen({ name, onName, hasParty, isMicOn, isCamOn, onMic, onCam, onEnter }: EnterProps) {
+/** Before you go in: who and which animal you are, and whether the others see and hear you. */
+export function EnterScreen({ name, onName, coat, onCoat, hasParty, isMicOn, isCamOn, onMic, onCam, onEnter }: EnterProps) {
   const toggle = (label: string, icon: string, isOn: boolean, change: (isOn: boolean) => void) => (
     <button type="button" aria-pressed={isOn} onClick={() => change(!isOn)} className={`flex min-h-[52px] flex-1 items-center justify-center gap-2 rounded-2xl px-3 text-[15px] font-semibold ${isOn ? "bg-emerald-600 text-white" : "bg-white/10 text-slate-300"}`}>
       <span aria-hidden="true">{icon}</span>
@@ -25,13 +29,19 @@ export function EnterScreen({ name, onName, hasParty, isMicOn, isCamOn, onMic, o
     </button>
   );
   return (
-    <div className="absolute inset-0 grid place-items-center overflow-y-auto bg-slate-950/35 p-4">
-      <div className="w-full max-w-md space-y-5 rounded-3xl bg-slate-900/85 p-6 text-white shadow-2xl backdrop-blur-md">
+    <div className={`${beside} landscape:pl-[4.5rem]`}>
+      <div className="pointer-events-auto max-h-full w-full max-w-md space-y-4 overflow-y-auto rounded-3xl bg-slate-900/85 p-5 text-white shadow-2xl backdrop-blur-md">
         <header className="text-center">
           <h1 className="text-3xl font-black tracking-tight">Paw Island</h1>
-          <p className="mt-1 text-base text-slate-300">A small island for the two of you</p>
         </header>
-        <NamePicker name={name} onChange={onName} />
+        <section>
+          <h2 className="mb-1.5 text-[15px] font-bold">Who are you?</h2>
+          <NamePicker name={name} onChange={onName} />
+        </section>
+        <section>
+          <h2 className="mb-1.5 text-[15px] font-bold">Which animal do you want to be?</h2>
+          <AnimalPicker coat={coat} onCoat={onCoat} />
+        </section>
         {hasParty ? (
           <>
             <div className="flex gap-3">

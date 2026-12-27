@@ -3,9 +3,11 @@
 import * as THREE from "three";
 import { keepPhoto, listPhotos } from "./album";
 import type { AnimalLook } from "./animal/animal";
-import { freeGeometries } from "./animal/body";
-import { FollowCamera } from "./follow-camera";
+import { buildAhead, freeGeometries } from "./animal/body";
+import { COATS } from "./animal/coats";
+import { FollowCamera, type Room } from "./follow-camera";
 import { Input } from "./input";
+import { MouseLook } from "./mouse-look";
 import { Partners } from "./net/partners";
 import type { Wire } from "./net/wire";
 import { Ball } from "./play/ball";
@@ -41,6 +43,8 @@ export interface GameOptions {
   /** For trying things out alone: someone who follows you around. */
   friend: AnimalLook | null;
   isTouch: boolean;
+  /** Whether the mouse turns the camera without holding a button. */
+  isMouseLook: boolean;
   /** Fixes the time of day, from 0 to 1. */
   time: number | null;
   today: () => Date;
@@ -54,6 +58,7 @@ export interface GameOptions {
 
 export interface Game {
   readonly input: Input;
+  readonly mouse: MouseLook;
   readonly quests: Quests;
   readonly sound: Sound;
   readonly screen: Store<ScreenState>;
@@ -66,6 +71,10 @@ export interface Game {
   /** Lets you walk, and connects you to the others. */
   enter(wire: Wire | null): void;
   setLook(look: AnimalLook): void;
+  /** Shows something on you that only you see. Null puts your own look back. */
+  tryOn(look: AnimalLook | null): void;
+  /** Keeps you in view next to or above a panel. Null when there is none. */
+  makeRoom(room: Room | null): void;
   takePhoto(): void;
   dispose(): void;
 }
@@ -92,6 +101,7 @@ export function startGame(canvas: HTMLCanvasElement, options: GameOptions): Game
   const island = makeIsland(scene, quality, seasonOf(options.today()), KEEP_CLEAR);
   const input = new Input(canvas);
   input.isPaused = true; // until you enter
+  const mouse = new MouseLook(canvas, input, !isTouch, options.isMouseLook);
   const view = new FollowCamera(island.solids);
   let look = options.look;
 
@@ -278,7 +288,7 @@ export function startGame(canvas: HTMLCanvasElement, options: GameOptions): Game
   });
 
   const game: Game = {
-    input, quests, sound, screen, shared, together, notes, home, friendCompass,
+    input, mouse, quests, sound, screen, shared, together, notes, home, friendCompass,
     enter(wire) {
       input.isPaused = false;
       if (wire) partners.connect(wire);
@@ -288,6 +298,8 @@ export function startGame(canvas: HTMLCanvasElement, options: GameOptions): Game
       me.setLook(next);
       partners.shareLook();
     },
+    tryOn(other) { me.setLook(other ?? look); },
+    makeRoom(room) { view.room = room; },
     takePhoto() {
       if (photoIn !== null) return;
       photoIn = PHOTO_WAIT_S;
@@ -297,6 +309,7 @@ export function startGame(canvas: HTMLCanvasElement, options: GameOptions): Game
       renderer.setAnimationLoop(null);
       timer.dispose();
       resizer.disconnect();
+      mouse.dispose();
       input.dispose();
       partners.dispose();
       parts.forEach((part) => part.dispose());
@@ -309,6 +322,7 @@ export function startGame(canvas: HTMLCanvasElement, options: GameOptions): Game
       renderer.dispose();
     },
   };
+  buildAhead(COATS); // you or your partner may become any of them
   if (process.env.NODE_ENV === "development") Object.assign(window, { game: { ...game, renderer, scene, view, me, friend, island, options, partners, parts, carry, ball, race, stage, groundHeight } });
   return game;
 }

@@ -11,6 +11,8 @@ export class Input {
   isPaused = false;
   /** The same, while somebody talks or a letter is open. */
   isBusy = false;
+  /** The mouse turns the camera without a button held down (see mouse-look.ts). */
+  isLooking = false;
   private readonly held = new Set<string>();
   private readonly pointers = new Map<number, { x: number; y: number }>();
   private readonly stick = { x: 0, y: 0 };
@@ -44,8 +46,7 @@ export class Input {
       const from = this.pointers.get(e.pointerId);
       if (!from) return;
       if (this.pointers.size === 1) {
-        this.dragged.x += e.clientX - from.x;
-        this.dragged.y += e.clientY - from.y;
+        this.look(e.clientX - from.x, e.clientY - from.y);
       } else {
         // Two fingers: closer together or further apart
         const other = [...this.pointers].find(([id]) => id !== e.pointerId)![1];
@@ -96,8 +97,14 @@ export class Input {
     return this.held.has("ShiftLeft") || this.held.has("ShiftRight") || Math.hypot(this.stick.x, this.stick.y) > 0.92;
   }
 
-  get isDragging(): boolean {
-    return this.pointers.size > 0;
+  look(x: number, y: number) {
+    this.dragged.x += x;
+    this.dragged.y += y;
+  }
+
+  /** You are pointing the camera yourself, so it must not swing back on its own. */
+  get isAiming(): boolean {
+    return this.isLooking || this.pointers.size > 0;
   }
 
   /** What was asked for since the last frame. */

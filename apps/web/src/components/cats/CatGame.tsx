@@ -7,8 +7,11 @@ import { startGallery } from "@/game/gallery";
 import { Call } from "@/game/net/call";
 import { TabWire } from "@/game/net/wire";
 import { ownedOutfits } from "@/game/rules/outfits";
+import type { Marks } from "@/game/rules/progress";
 import { askExtension, loadSettings, saveSettings, withEmoji, type PartySettings } from "@/lib/party";
+import { AnimalPicker } from "./AnimalPicker";
 import { CallWindow } from "./CallWindow";
+import { Dock, type Tool } from "./Dock";
 import { EnterScreen } from "./EnterScreen";
 import { HomePanel } from "./HomePanel";
 import { Hearts, Hud } from "./Hud";
@@ -16,7 +19,7 @@ import { Journal, putOn, type JournalPage } from "./Journal";
 import { MovesMenu } from "./MovesMenu";
 import { NoteWriter } from "./NoteWriter";
 import { Popups } from "./Popups";
-import { loadCallVolume, loadLook, loadMarks, loadRecords, loadVolume, playAs, saveCallVolume, saveLook, saveMarks, saveRecords, saveVolume, tabId, whoAmI, type MyLook } from "./saved";
+import { loadCallVolume, loadLook, loadMarks, loadMouseLook, loadRecords, loadVolume, playAs, saveCallVolume, saveLook, saveMarks, saveMouseLook, saveRecords, saveVolume, tabId, whoAmI, type MyLook } from "./saved";
 import { TouchControls } from "./TouchControls";
 
 const isDevelopment = process.env.NODE_ENV === "development";
@@ -67,9 +70,7 @@ export default function CatGame() {
       const { partyId, name } = settings;
       const isFresh = options.has("fresh");
       const marks = isFresh ? new Set<string>() : loadMarks(partyId);
-      const own = loadLook(name);
-      const owned = ownedOutfits(marks);
-      const look: MyLook = { ...own, outfits: own.outfits.filter((id) => owned.has(id)), ...(options.has("coat") && { coat: findCoat(options.get("coat")!).id }) };
+      const look: MyLook = { ...lookFor(name, marks), ...(options.has("coat") && { coat: findCoat(options.get("coat")!).id }) };
       const friend = options.get("bot");
       const day = options.get("day");
       const today = () => {
@@ -87,6 +88,7 @@ export default function CatGame() {
           person: whoAmI(),
           friend: friend ? { coat: friend, eyes: null, collar: "#3a7bd5" } : null,
           isTouch: touch,
+          isMouseLook: loadMouseLook(),
           time: options.has("time") ? Number(options.get("time")) : null,
           onSave: (all) => { if (!isFresh) saveMarks(partyId, all); },
           records: isFresh ? new Map() : loadRecords(partyId),
@@ -125,13 +127,20 @@ export default function CatGame() {
   );
 }
 
-type Menu = "moves" | "journal" | "note" | null;
+/** How somebody looked last, or suits their name. Only in things that are theirs by now. */
+function lookFor(name: string, marks: Marks): MyLook {
+  const look = loadLook(name), owned = ownedOutfits(marks);
+  return { ...look, outfits: look.outfits.filter((id) => owned.has(id)) };
+}
+
+type Menu = "animal" | "moves" | "journal" | "note" | "furniture" | null;
 
 function Screens({ running, isTouch, options }: { running: Running; isTouch: boolean; options: URLSearchParams }) {
   const { game, settings, id, today } = running;
   const { quests, input, sound } = game;
   const state = useSyncExternalStore(quests.subscribe, quests.read);
   const screen = useSyncExternalStore(game.screen.subscribe, game.screen.read);
+  const mouse = useSyncExternalStore(game.mouse.state.subscribe, game.mouse.state.read);
   const [look, setLook] = useState(running.look);
   const [name, setName] = useState(settings.name);
   const [hasEntered, setHasEntered] = useState(false);
@@ -176,24 +185,77 @@ function Screens({ running, isTouch, options }: { running: Running; isTouch: boo
   useEffect(() => () => call?.leave(), [call]);
 
   // ── keys and menus ────────────────────────────────────────────────────────
-  useEffect(() => { if (hasEntered) input.isPaused = menu === "journal" || menu === "note"; }, [input, menu, hasEntered]);
+  useEffect(() => { if (hasEntered) input.isPaused = menu !== null && menu !== "moves"; }, [input, menu, hasEntered]);
+  // Whatever there is to click on gets the pointer
+  const needsPointer = menu !== null || state.popup !== null;
+  useEffect(() => game.mouse.setMenu(needsPointer), [game, needsPointer]);
+  const isDressing = menu === "journal" && page === "wardrobe";
+  // Your animal stays in view beside or above whatever is open
+  const popup = state.popup?.kind;
+  useEffect(() => {
+    if (popup) game.makeRoom({ place: popup === "talk" ? "above" : "beside", isFacing: popup === "reward" });
+    else if (!hasEntered || menu) game.makeRoom({ place: menu === "animal" ? "above" : "beside", isFacing: menu !== "furniture" });
+    else game.makeRoom(null);
+  }, [game, hasEntered, menu, popup]);
+  // A click next to a panel closes it. Dragging there turns the camera
+  useEffect(() => {
+    if (!menu) return;
+    let from: { x: number; y: number } | null = null;
+    const onDown = (e: PointerEvent) => { from = e.target instanceof HTMLCanvasElement ? { x: e.clientX, y: e.clientY } : null; };
+    const onUp = (e: PointerEvent) => {
+      if (from && Math.hypot(e.clientX - from.x, e.clientY - from.y) < 6) setMenu(null);
+      from = null;
+    };
+    window.addEventListener("pointerdown", onDown);
+    window.addEventListener("pointerup", onUp);
+    return () => {
+      window.removeEventListener("pointerdown", onDown);
+      window.removeEventListener("pointerup", onUp);
+    };
+  }, [menu]);
+  const toggleMouse = useCallback(() => saveMouseLook(game.mouse.toggle()), [game]);
   useEffect(() => {
     if (!hasEntered) return;
     const timer = setTimeout(() => setHasHelp(false), 25000);
     return () => clearTimeout(timer);
   }, [hasEntered]);
+  const flip = (what: Menu) => setMenu(menu === what ? null : what);
+  const openJournal = (at: JournalPage) => {
+    setPage(at);
+    setMenu("journal");
+  };
+  const tools: Tool[] = [
+    ...(mouse.canLook ? [{ name: "Mouse", icon: "🖱️", key: "M", isOn: mouse.isLooking, use: toggleMouse }] : []),
+    { name: "Animal", icon: "🐾", key: "C", isOn: menu === "animal", use: () => flip("animal") },
+    { name: "Wardrobe", icon: "🧣", key: "T", isOn: isDressing, use: () => (isDressing ? close() : openJournal("wardrobe")) },
+    { name: "Journal", icon: "📖", key: "J", isOn: menu === "journal" && !isDressing, use: () => (menu === "journal" ? close() : openJournal(page === "wardrobe" ? "today" : page)) },
+    { name: "Moves", icon: "🐈", key: "Q", isOn: menu === "moves", use: () => flip("moves") },
+    { name: "Note", icon: "💌", key: "N", isOn: menu === "note", use: () => flip("note") },
+    { name: "Photo", icon: "📸", key: "P", isOn: false, use: () => game.takePhoto() },
+    { name: "Keys", icon: "⌨️", key: "H", isOn: hasHelp, use: () => setHasHelp(!hasHelp) },
+  ];
+  const latestTools = useRef(tools);
+  latestTools.current = tools;
   useEffect(() => {
     if (!hasEntered) return;
     const onKey = (e: KeyboardEvent) => {
       const isTyping = e.target instanceof HTMLElement && /INPUT|TEXTAREA|SELECT/.test(e.target.tagName);
       if (e.repeat || isTyping || e.ctrlKey || e.metaKey || quests.read().popup) return;
-      const toggle = (what: Menu) => { e.preventDefault(); setMenu((open) => (open === what ? null : what)); };
-      if (e.code === "KeyQ") toggle("moves");
-      if (e.code === "KeyJ") toggle("journal");
-      if (e.code === "KeyN") toggle("note");
-      if (e.code === "KeyP") game.takePhoto();
+      const tool = latestTools.current.find(({ key }) => e.code === `Key${key}`);
+      if (tool) {
+        e.preventDefault(); // or the letter lands in the note
+        return tool.use();
+      }
       if (e.code === "KeyR") game.home.turn();
+      const { isHome, placing, invite } = game.screen.read();
+      if (e.code === "KeyB" && isHome && !placing) setMenu((open) => (open === "furniture" ? null : "furniture"));
+      if (e.code === "KeyX") {
+        if (invite) game.together.answer(false);
+        else if (placing) game.home.putAway();
+      }
       if (e.code === "Escape") setMenu(null);
+      // The moves let you walk on: then you want to see where you go
+      if (/^(Key[WASD]|Arrow\w+|Space)$/.test(e.code)) setMenu((open) => (open === "moves" ? null : open));
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -212,16 +274,19 @@ function Screens({ running, isTouch, options }: { running: Running; isTouch: boo
     saveLook(next);
     game.setLook(next);
   };
-  const openJournal = (at: JournalPage) => {
-    setPage(at);
-    setMenu("journal");
-  };
   const round = "grid h-12 min-w-[48px] place-items-center rounded-full bg-slate-900/60 text-xl text-white shadow-lg backdrop-blur-md hover:bg-slate-900/75";
 
   if (!hasEntered) {
     return (
       <EnterScreen
-        name={name} onName={setName} hasParty={Boolean(settings.partyId)}
+        name={name} onName={(next) => {
+          setName(next);
+          const suits = lookFor(next, state.marks);
+          if (suits.coat === look.coat && suits.collar === look.collar) return;
+          setLook(suits);
+          game.setLook(suits);
+        }}
+        coat={look.coat} onCoat={(coat) => changeLook({ ...look, coat })} hasParty={Boolean(settings.partyId)}
         isMicOn={wants.isMicOn} isCamOn={wants.isCamOn}
         onMic={(isMicOn) => setWants({ ...wants, isMicOn })} onCam={(isCamOn) => setWants({ ...wants, isCamOn })}
         onEnter={enter}
@@ -232,7 +297,8 @@ function Screens({ running, isTouch, options }: { running: Running; isTouch: boo
     <>
       <Hud state={state} screen={screen} compass={quests.compass} friendCompass={game.friendCompass} isTouch={isTouch} onJournal={() => openJournal("story")} onAnswer={(isYes) => game.together.answer(isYes)} />
       <div className="absolute right-[max(1rem,env(safe-area-inset-right))] top-[max(1rem,env(safe-area-inset-top))] flex gap-2">
-        <button type="button" aria-label="Take a photo" onClick={(e) => { e.currentTarget.blur(); game.takePhoto(); }} className={round}>📸</button>
+        {isTouch && <button type="button" aria-label="Take a photo" onClick={(e) => { e.currentTarget.blur(); game.takePhoto(); }} className={round}>📸</button>}
+        {isTouch && <button type="button" aria-label="Choose your animal" onClick={(e) => { e.currentTarget.blur(); setMenu(menu === "animal" ? null : "animal"); }} className={`${round} hidden sm:grid`}>🐾</button>}
         <button
           type="button"
           onClick={(e) => { e.currentTarget.blur(); openJournal("today"); }}
@@ -244,12 +310,18 @@ function Screens({ running, isTouch, options }: { running: Running; isTouch: boo
         </button>
       </div>
       {call && <CallWindow call={call} />}
-      {screen.isHome && !state.popup && <HomePanel home={game.home} screen={screen} marks={state.marks} isTouch={isTouch} />}
+      {screen.isHome && !state.popup && <HomePanel home={game.home} screen={screen} marks={state.marks} isTouch={isTouch} isOpen={menu === "furniture"} onOpen={(isOpen) => setMenu(isOpen ? "furniture" : null)} />}
 
-      {isTouch && !state.popup && !screen.cover && <TouchControls input={input} action={state.action} onMoves={() => setMenu("moves")} />}
-      {!isTouch && hasHelp && !state.popup && (
-        <p className="pointer-events-none absolute inset-x-0 bottom-3 text-center text-sm font-semibold text-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.8)]">
-          WASD to walk · Shift to run · Space to jump · E to use · Q for moves · J for the journal · N for a note · P for a photo · drag to look
+      {isTouch && !needsPointer && !screen.cover && <TouchControls input={input} action={state.action} onMoves={() => setMenu("moves")} />}
+      {!isTouch && !state.popup && !screen.cover && <Dock tools={tools} />}
+      {!isTouch && hasHelp && !needsPointer && !screen.cover && !screen.isHome && (
+        <p className="pointer-events-none absolute inset-x-0 bottom-[5.6rem] text-center text-sm font-semibold text-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.8)]">
+          WASD to walk · Shift to run · Space to jump · E to use · F to speak · 1 to 6 for poses · mouse wheel to zoom{(!mouse.isWanted || mouse.isRefused) && " · drag to look"}
+        </p>
+      )}
+      {mouse.canLook && mouse.isWanted && !mouse.isLooking && !mouse.isRefused && !needsPointer && !screen.cover && !screen.invite && !screen.asked && (
+        <p className="pointer-events-none absolute bottom-[27%] left-1/2 -translate-x-1/2 whitespace-nowrap rounded-2xl bg-slate-900/60 px-5 py-2.5 text-base font-semibold text-white shadow-lg backdrop-blur-md">
+          🖱️ Click the island to look around with the mouse
         </p>
       )}
       {menu === "moves" && (
@@ -258,13 +330,23 @@ function Screens({ running, isTouch, options }: { running: Running; isTouch: boo
           onAsk={(kind) => game.together.ask(kind)} onNote={() => setMenu("note")} onPhoto={() => game.takePhoto()} onClose={close}
         />
       )}
-      {menu === "note" && <NoteWriter onClose={close} onLeave={(kind, text) => { game.notes.leave(kind, text); close(); }} />}
+      {menu === "animal" && (
+        <div role="dialog" aria-label="Your animal" className={`absolute left-1/2 ${isTouch ? "bottom-[max(1rem,env(safe-area-inset-bottom))]" : "bottom-24"} w-[min(30rem,calc(100vw-2rem))] -translate-x-1/2 space-y-3 rounded-3xl bg-slate-900/85 p-4 text-white shadow-2xl backdrop-blur-md`}>
+          <h2 className="text-lg font-bold">Who do you want to be?</h2>
+          <AnimalPicker coat={look.coat} onCoat={(coat) => changeLook({ ...look, coat })} />
+          <div className="flex gap-2">
+            <button type="button" onClick={() => openJournal("wardrobe")} className="min-h-[48px] flex-1 rounded-full bg-white/15 text-base font-semibold hover:bg-white/25">🧣 Collars and hats</button>
+            <button type="button" onClick={close} className="min-h-[48px] flex-1 rounded-full bg-amber-400 text-base font-bold text-slate-900 hover:bg-amber-300">Done</button>
+          </div>
+        </div>
+      )}
+      {menu === "note" && <NoteWriter isTouch={isTouch} onClose={close} onLeave={(kind, text) => { game.notes.leave(kind, text); close(); }} />}
       {menu === "journal" && (
         <Journal
-          page={page} onPage={setPage} state={state} screen={screen} shared={game.shared} myName={myName} today={today()} look={look} onLook={changeLook}
+          page={page} onPage={setPage} state={state} screen={screen} shared={game.shared} myName={myName} today={today()} look={look} onLook={changeLook} onTry={game.tryOn}
           volume={volume} onVolume={(next) => { setVolume(next); saveVolume(next); sound.setVolume(next); }}
           callVolume={call ? callVolume : null} onCallVolume={(next) => { setCallVolume(next); saveCallVolume(next); call?.setVolume(next); }}
-          onClose={close}
+          isTouch={isTouch} onClose={close}
         />
       )}
       {state.popup && (

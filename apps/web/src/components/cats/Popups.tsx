@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { beside, besidePanel } from "./beside";
 import { findCoat } from "@/game/animal/coats";
 import type { Popup } from "@/game/play/quests";
 import { CHAPTERS } from "@/game/rules/story";
@@ -65,8 +66,8 @@ export function LetterPaper({ chapterId }: { chapterId: string }) {
 function Letter({ chapterId, onClose }: { chapterId: string; onClose: () => void }) {
   useGoOn(onClose);
   return (
-    <div className="absolute inset-0 grid place-items-center overflow-y-auto bg-slate-950/45 p-4">
-      <div role="dialog" aria-label="A letter" className="w-full max-w-lg rounded-lg bg-[#fbf1da] p-7 shadow-2xl ring-1 ring-[#e0c793] sm:-rotate-1">
+    <div className={beside}>
+      <div role="dialog" aria-label="A letter" className={`${besidePanel} overflow-y-auto rounded-lg bg-[#fbf1da] p-7 shadow-2xl ring-1 ring-[#e0c793]`}>
         <p className="mb-4 text-center text-3xl" aria-hidden="true">💌</p>
         <LetterPaper chapterId={chapterId} />
         <p className="mt-6 text-center">
@@ -83,8 +84,8 @@ function Note({ popup, onClose, onTakeDown }: { popup: Extract<Popup, { kind: "n
   useGoOn(onClose);
   const { note, isMine, id } = popup;
   return (
-    <div className="absolute inset-0 grid place-items-center overflow-y-auto bg-slate-950/45 p-4">
-      <div role="dialog" aria-label="A note" className="w-full max-w-md rounded-lg bg-[#fbf1da] p-7 text-[#4a3826] shadow-2xl ring-1 ring-[#e0c793] sm:rotate-1">
+    <div className={beside}>
+      <div role="dialog" aria-label="A note" className={`${besidePanel} overflow-y-auto rounded-lg bg-[#fbf1da] p-7 text-[#4a3826] shadow-2xl ring-1 ring-[#e0c793]`}>
         <p className="mb-3 text-center text-5xl" aria-hidden="true">{NOTE_ICONS[note.kind]}</p>
         {note.text && <p className="select-text whitespace-pre-wrap break-words font-serif text-[19px] leading-relaxed">{note.text}</p>}
         <p className="mt-4 text-right text-base font-semibold">{isMine ? (note.isRead ? "Has been read 💛" : "Not read yet") : `From ${note.from}`}</p>
@@ -106,8 +107,8 @@ function Reward({ popup, onClose, onWear }: { popup: Extract<Popup, { kind: "rew
   };
   useGoOn(wear);
   return (
-    <div className="absolute inset-0 grid place-items-center overflow-y-auto bg-slate-950/40 p-4">
-      <div role="dialog" aria-label={popup.title} className="w-full max-w-sm rounded-3xl bg-slate-900/90 p-7 text-center text-white shadow-2xl ring-2 ring-amber-300/70 backdrop-blur-md">
+    <div className={beside}>
+      <div role="dialog" aria-label={popup.title} className={`${besidePanel} overflow-y-auto rounded-3xl bg-slate-900/90 p-7 text-center text-white shadow-2xl ring-2 ring-amber-300/70 backdrop-blur-md`}>
         <p className="text-sm font-bold uppercase tracking-wide text-amber-200">{popup.title}</p>
         <p className="my-4 animate-[pop_0.4s_ease-out] text-7xl leading-none" aria-hidden="true">{outfit.icon}</p>
         <p className="text-xl font-bold">{outfit.name}</p>

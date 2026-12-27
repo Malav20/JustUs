@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { COATS } from "@/game/animal/coats";
 import type { PlayState } from "@/game/play/quests";
 import type { ScreenState, Shared } from "@/game/play/stage";
@@ -12,6 +12,8 @@ import { FISH_COUNT, YARN_COUNT, countHearts, countMarks, friendshipOf } from "@
 import { CHAPTERS, glassesFound, GLASS_COLORS, storyPlace } from "@/game/rules/story";
 import { HIDDEN_PLACES } from "@/game/rules/treasures";
 import { VILLAGERS, favourState, hasMet } from "@/game/rules/villagers";
+import { AnimalPicker } from "./AnimalPicker";
+import { aboveDock, beside, besidePanel } from "./beside";
 import { Photos, Us } from "./JournalForTwo";
 import { LetterPaper } from "./Popups";
 import type { MyLook } from "./saved";
@@ -36,6 +38,8 @@ export interface JournalProps {
   state: PlayState;
   look: MyLook;
   onLook: (look: MyLook) => void;
+  /** Shows a look on your animal without keeping it. Null ends that. */
+  onTry: (look: MyLook | null) => void;
   screen: ScreenState;
   shared: Shared;
   myName: string;
@@ -45,30 +49,31 @@ export interface JournalProps {
   /** Null without a call. */
   callVolume: number | null;
   onCallVolume: (volume: number) => void;
+  isTouch: boolean;
   onClose: () => void;
 }
 
 export function Journal(props: JournalProps) {
   const { page, onPage, state, onClose, volume, onVolume, callVolume, onCallVolume, screen } = props;
   return (
-    <div className="absolute inset-0 grid place-items-center bg-slate-950/45 p-3" onPointerDown={onClose}>
-      <div role="dialog" aria-label="Journal" onPointerDown={(e) => e.stopPropagation()} className="flex max-h-[calc(100dvh-1.5rem)] w-full max-w-4xl flex-col overflow-hidden rounded-3xl bg-[#fffaf0] text-slate-800 shadow-2xl">
-        <div className="flex items-center gap-1 overflow-x-auto bg-[#ecd3a4] p-2">
+    <div className={`${beside} ${props.isTouch ? "" : aboveDock}`}>
+      <div role="dialog" aria-label="Journal" className={`${besidePanel} flex flex-col overflow-hidden rounded-3xl bg-[#fffaf0] text-slate-800 shadow-2xl`}>
+        <div className="flex items-center gap-0.5 bg-[#ecd3a4] p-1.5">
           {PAGES.map(({ id, name, icon }) => (
             <button
               key={id}
               type="button"
               aria-current={page === id ? "page" : undefined}
               onClick={() => onPage(id)}
-              className={`flex min-h-[48px] items-center gap-2 whitespace-nowrap rounded-2xl px-3.5 text-[15px] font-bold ${page === id ? "bg-[#fffaf0] text-[#8a4f1d]" : "text-[#6f4a24] hover:bg-white/40"}`}
+              className={`flex min-h-[52px] min-w-0 flex-1 flex-col items-center justify-center rounded-2xl text-xs font-bold ${page === id ? "bg-[#fffaf0] text-[#8a4f1d]" : "text-[#6f4a24] hover:bg-white/40"}`}
             >
-              <span aria-hidden="true">{icon}</span>
+              <span aria-hidden="true" className="text-xl leading-tight">{icon}</span>
               {name}
             </button>
           ))}
-          <button type="button" onClick={onClose} aria-label="Close" className="ml-auto h-12 w-12 shrink-0 rounded-2xl text-2xl font-bold text-[#6f4a24] hover:bg-white/40">×</button>
+          <button type="button" onClick={onClose} aria-label="Close" className="h-12 w-10 shrink-0 rounded-2xl text-2xl font-bold text-[#6f4a24] hover:bg-white/40">×</button>
         </div>
-        <div className="min-h-[22rem] flex-1 overflow-y-auto overscroll-contain p-5 sm:p-6">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-5">
           {page === "today" && <Today state={state} screen={screen} />}
           {page === "story" && <Story state={state} />}
           {page === "finds" && <Finds state={state} screen={screen} />}
@@ -287,49 +292,54 @@ function Friends({ state: { marks } }: { state: PlayState }) {
   );
 }
 
-function Wardrobe({ state, look, onLook }: JournalProps) {
+function Wardrobe({ state, look, onLook, onTry }: JournalProps) {
+  const [trying, setTrying] = useState<string | null>(null);
+  const isTrying = useRef(false);
+  isTrying.current = trying !== null;
+  useEffect(() => () => { if (isTrying.current) onTry(null); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const keep = (next: MyLook) => {
+    setTrying(null);
+    onLook(next);
+  };
+  const tryOn = (id: string) => {
+    const isOn = id !== trying;
+    setTrying(isOn ? id : null);
+    onTry(isOn ? { ...look, outfits: putOn(look.outfits, id) } : null);
+  };
   const owned = ownedOutfits(state.marks);
   const choice = "min-h-[44px] rounded-full px-4 text-[15px] font-semibold";
   const isWorn = (id: string) => look.outfits.includes(id);
-  const wear = (id: string) => onLook({ ...look, outfits: isWorn(id) ? look.outfits.filter((other) => other !== id) : putOn(look.outfits, id) });
+  const wear = (id: string) => keep({ ...look, outfits: isWorn(id) ? look.outfits.filter((other) => other !== id) : putOn(look.outfits, id) });
   return (
     <div className="space-y-6">
-      {(["cat", "dog"] as const).map((species) => (
-        <section key={species}>
-          <h2 className={heading}>{species === "cat" ? "Be a cat" : "Be a dog"}</h2>
-          <div className="mt-2 flex flex-wrap gap-2">
-            {COATS.filter((coat) => coat.species === species).map((coat) => (
-              <button key={coat.id} type="button" aria-pressed={look.coat === coat.id} onClick={() => onLook({ ...look, coat: coat.id })} className={`${choice} ${look.coat === coat.id ? "bg-[#c9762b] text-white" : "bg-[#f3e2bd] hover:bg-[#ebd5a5]"}`}>
-                {coat.name}
-              </button>
-            ))}
-          </div>
-        </section>
-      ))}
+      <section>
+        <h2 className={`${heading} mb-2`}>Your animal</h2>
+        <AnimalPicker isOnPaper coat={look.coat} onCoat={(coat) => keep({ ...look, coat })} />
+      </section>
       <section>
         <h2 className={heading}>Collar</h2>
         <div className="mt-2 flex flex-wrap gap-2.5">
-          <button type="button" aria-pressed={!look.collar} onClick={() => onLook({ ...look, collar: null })} className={`${choice} ${look.collar ? "bg-[#f3e2bd] hover:bg-[#ebd5a5]" : "bg-[#c9762b] text-white"}`}>None</button>
+          <button type="button" aria-pressed={!look.collar} onClick={() => keep({ ...look, collar: null })} className={`${choice} ${look.collar ? "bg-[#f3e2bd] hover:bg-[#ebd5a5]" : "bg-[#c9762b] text-white"}`}>None</button>
           {COLLARS.map((color) => (
-            <button key={color} type="button" aria-label={`Collar ${color}`} aria-pressed={look.collar === color} onClick={() => onLook({ ...look, collar: color })} className={`h-11 w-11 rounded-full border-4 ${look.collar === color ? "border-[#c9762b]" : "border-white shadow"}`} style={{ background: color }} />
+            <button key={color} type="button" aria-label={`Collar ${color}`} aria-pressed={look.collar === color} onClick={() => keep({ ...look, collar: color })} className={`h-11 w-11 rounded-full border-4 ${look.collar === color ? "border-[#c9762b]" : "border-white shadow"}`} style={{ background: color }} />
           ))}
         </div>
       </section>
       <section>
         <h2 className={heading}>Things to wear <span className="font-semibold text-slate-500">{owned.size} of {OUTFITS.length}</span></h2>
-        <ul className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <p className="mt-1 text-sm">Tap anything to see it on you. The pale ones aren't yours yet, but you can try them on.</p>
+        <ul className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
           {OUTFITS.map((outfit) => (
             <li key={outfit.id}>
               <button
                 type="button"
-                disabled={!owned.has(outfit.id)}
-                aria-pressed={isWorn(outfit.id)}
-                onClick={() => wear(outfit.id)}
-                className={`flex h-full min-h-[7.5rem] w-full flex-col items-center justify-center gap-1 rounded-2xl p-3 text-center text-sm font-semibold ${isWorn(outfit.id) ? "bg-[#c9762b] text-white" : owned.has(outfit.id) ? "bg-[#f3e2bd] hover:bg-[#ebd5a5]" : "bg-[#f9f1df] text-slate-500"}`}
+                aria-pressed={isWorn(outfit.id) || trying === outfit.id}
+                onClick={() => (owned.has(outfit.id) ? wear(outfit.id) : tryOn(outfit.id))}
+                className={`flex h-full min-h-[7.5rem] w-full flex-col items-center justify-center gap-1 rounded-2xl p-3 text-center text-sm font-semibold ${isWorn(outfit.id) ? "bg-[#c9762b] text-white" : owned.has(outfit.id) ? "bg-[#f3e2bd] hover:bg-[#ebd5a5]" : `bg-[#f9f1df] text-slate-500 hover:bg-[#f3e8cf] ${trying === outfit.id ? "ring-[3px] ring-inset ring-[#c9762b]" : ""}`}`}
               >
-                <span aria-hidden="true" className={`text-3xl ${owned.has(outfit.id) ? "" : "opacity-30 grayscale"}`}>{outfit.icon}</span>
+                <span aria-hidden="true" className={`text-3xl ${owned.has(outfit.id) || trying === outfit.id ? "" : "opacity-30 grayscale"}`}>{outfit.icon}</span>
                 {outfit.name}
-                {!owned.has(outfit.id) && <span className="text-xs font-normal">{howToGet(outfit.id)}</span>}
+                {!owned.has(outfit.id) && <span className="text-xs font-normal">{trying === outfit.id && <b className="block text-[#8a4f1d]">Trying it on</b>}{howToGet(outfit.id)}</span>}
               </button>
             </li>
           ))}

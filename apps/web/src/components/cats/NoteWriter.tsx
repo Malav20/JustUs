@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { aboveDock, beside, besidePanel } from "./beside";
 import { NOTE_LENGTH, type NoteValue } from "@/game/rules/records";
 
 const KINDS: { kind: NoteValue["kind"]; icon: string; name: string }[] = [
@@ -11,18 +12,17 @@ const KINDS: { kind: NoteValue["kind"]; icon: string; name: string }[] = [
 ];
 
 /** Writes a note that stays on the island, right where you stand. */
-export function NoteWriter({ onLeave, onClose }: { onLeave: (kind: NoteValue["kind"], text: string) => void; onClose: () => void }) {
+export function NoteWriter({ isTouch, onLeave, onClose }: { isTouch: boolean; onLeave: (kind: NoteValue["kind"], text: string) => void; onClose: () => void }) {
   const [kind, setKind] = useState<NoteValue["kind"]>("letter");
   const [text, setText] = useState("");
   const isReady = kind !== "letter" || text.trim().length > 0;
   return (
-    <div className="absolute inset-0 grid place-items-center overflow-y-auto bg-slate-950/45 p-4" onPointerDown={onClose}>
+    <div className={`${beside} ${isTouch ? "" : aboveDock}`}>
       <form
         role="dialog"
         aria-label="Leave a note"
-        onPointerDown={(e) => e.stopPropagation()}
         onSubmit={(e) => { e.preventDefault(); if (isReady) onLeave(kind, text); }}
-        className="w-full max-w-lg space-y-4 rounded-2xl bg-[#fbf1da] p-6 text-[#4a3826] shadow-2xl"
+        className={`${besidePanel} space-y-4 overflow-y-auto rounded-2xl bg-[#fbf1da] p-6 text-[#4a3826] shadow-2xl`}
       >
         <h2 className="text-xl font-bold">Leave something here</h2>
         <div role="group" aria-label="What to leave" className="grid grid-cols-4 gap-2">

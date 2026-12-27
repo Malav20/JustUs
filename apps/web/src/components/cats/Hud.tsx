@@ -71,7 +71,7 @@ export function Hud({ state, screen, compass, friendCompass, isTouch, onJournal,
           <p className="text-lg font-bold"><span aria-hidden="true">{PAIR_NAMES[invite.kind].icon}</span> {invite.name} wants to {PAIR_NAMES[invite.kind].ask}</p>
           <p className="flex gap-3">
             <button type="button" onClick={() => onAnswer(true)} className="min-h-[48px] rounded-full bg-rose-400 px-6 text-base font-bold text-slate-900 hover:bg-rose-300">Yes!{!isTouch && " (E)"}</button>
-            <button type="button" onClick={() => onAnswer(false)} className="min-h-[48px] rounded-full bg-white/15 px-5 text-base font-semibold hover:bg-white/25">Not now</button>
+            <button type="button" onClick={() => onAnswer(false)} className="min-h-[48px] rounded-full bg-white/15 px-5 text-base font-semibold hover:bg-white/25">Not now{!isTouch && " (X)"}</button>
           </p>
         </div>
       )}

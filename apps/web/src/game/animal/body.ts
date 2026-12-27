@@ -4,12 +4,9 @@
 import * as THREE from "three";
 import { COAT_SHADER } from "./coat-shader";
 import { PATTERNS, type Coat } from "./coats";
-import { furLength, ramp, type FurStyle, type Spot } from "./fur";
-import { makeShape, type Build } from "./shape";
-import { SKELETONS, TAIL_BONES, type Skeleton } from "./skeleton";
-import { meshSurface } from "./surface";
+import { SKELETONS, type Skeleton } from "./skeleton";
+import { measureSkin, type Skin } from "./skin";
 
-const CELL = { cat: 0.0125, cub: 0.0125, dog: 0.0125 };
 // Hair layers from skin to tip, in an order where the first few already span the whole length
 const LAYERS = [1, 0.5, 0.75, 0.25, 0.875, 0.375, 0.625, 0.125, 0.9375, 0.4375, 0.6875, 0.1875, 0.8125, 0.3125, 0.5625, 0.0625];
 
@@ -19,43 +16,8 @@ interface AnimalGeometry {
   indexPerLayer: number;
 }
 
-/** The insides that are coloured differently: a cat's ears, a dog's mouth. */
-function innerShare(build: Build, s: Spot, ear: number, jaw: number): number {
-  if (build !== "dog") return ear * ramp(0.35, 0.75, s.nz) * ramp(0.735, 0.76, s.y);
-  if (s.z < 0.5 || Math.abs(s.x) > 0.05) return 0;
-  return jaw > 0.5 ? ramp(0.35, 0.65, s.ny) : ramp(-0.6, -0.85, s.ny) * ramp(0.72, 0.715, s.y) * ramp(0.68, 0.67, s.z);
-}
-
-function buildGeometry(build: Build, style: FurStyle): AnimalGeometry {
-  const shape = makeShape(build);
-  const { skeleton } = shape;
-  const { positions, normals, index } = meshSurface(shape.distance, shape.min, shape.max, CELL[build]);
+function buildGeometry({ positions, normals, skinIndex, skinWeight, region, lengths, index }: Skin): AnimalGeometry {
   const count = positions.length / 3;
-  const skinIndex = new Uint16Array(count * 4);
-  const skinWeight = new Float32Array(count * 4);
-  const region = new Float32Array(count * 4);
-  const lengths = new Float32Array(count);
-
-  const { bones: list, measures } = skeleton;
-  for (let v = 0; v < count; v++) {
-    const [x, y, z] = positions.subarray(v * 3, v * 3 + 3);
-    const [nx, ny, nz] = normals.subarray(v * 3, v * 3 + 3);
-    const { bones, weights } = shape.boneWeights(x, y, z);
-    skinIndex.set(bones, v * 4);
-    skinWeight.set(weights, v * 4);
-    const share = (test: RegExp) => bones.reduce((sum, b, i) => sum + (test.test(list[b].name) ? weights[i] : 0), 0);
-    const spot: Spot = {
-      x, y, z, nx, ny, nz,
-      head: share(/^(head|jaw|ear)/),
-      leg: share(/^(front|hind)/),
-      tail: share(/^tail/) > 0.5 ? Math.min(1, Math.max(0.001, (measures.tail[2] - z) / (TAIL_BONES * measures.tailStep))) : 0,
-      inner: 0,
-    };
-    spot.inner = innerShare(build, spot, share(/^ear/), share(/^jaw/));
-    region.set([spot.head, spot.leg, spot.tail, spot.inner], v * 4);
-    lengths[v] = furLength(style, spot, skeleton);
-  }
-
   const skin = new THREE.BufferGeometry();
   skin.setAttribute("position", new THREE.BufferAttribute(positions, 3));
   skin.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
@@ -86,15 +48,41 @@ function buildGeometry(build: Build, style: FurStyle): AnimalGeometry {
 
 // Building one takes a moment, so animals of the same kind share it
 const geometries = new Map<string, AnimalGeometry>();
+let helper: Worker | null = null;
+const keyOf = (coat: Coat) => `${coat.build} ${coat.fur}`;
 
 function geometryFor(coat: Coat): AnimalGeometry {
-  const key = `${coat.build} ${coat.fur}`;
+  const key = keyOf(coat);
   let geometry = geometries.get(key);
-  if (!geometry) geometries.set(key, (geometry = buildGeometry(coat.build, coat.fur)));
+  if (!geometry) geometries.set(key, (geometry = buildGeometry(measureSkin(coat.build, coat.fur))));
   return geometry;
 }
 
+/** Builds the kinds that nobody is yet in the background, so that becoming one doesn't stop the game. */
+export function buildAhead(coats: Coat[]) {
+  const missing = new Map(coats.map((coat) => [keyOf(coat), coat] as const).filter(([key]) => !geometries.has(key)));
+  if (!missing.size || helper) return;
+  try {
+    helper = new Worker(new URL("./skin-worker.ts", import.meta.url));
+  } catch {
+    return; // then it is built when somebody needs it
+  }
+  helper.onmessage = ({ data }: MessageEvent<{ key: string; skin: Skin }>) => {
+    if (!geometries.has(data.key)) geometries.set(data.key, buildGeometry(data.skin));
+    missing.delete(data.key);
+    if (!missing.size) stopHelper();
+  };
+  helper.onerror = stopHelper;
+  missing.forEach(({ build, fur }, key) => helper?.postMessage({ key, build, fur }));
+}
+
+function stopHelper() {
+  helper?.terminate();
+  helper = null;
+}
+
 export function freeGeometries() {
+  stopHelper();
   geometries.forEach(({ skin, fur }) => { skin.dispose(); fur.dispose(); });
   geometries.clear();
 }
