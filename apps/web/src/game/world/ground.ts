@@ -19,7 +19,7 @@ export function makeGround(scene: THREE.Scene, maps: LandMaps, sky: Sky): { disp
       .replace("#include <common>", "#include <common>\nvarying vec3 vLand;\nvarying float vSteep;")
       .replace("#include <begin_vertex>", "#include <begin_vertex>\nvLand = position;\nvSteep = 1.0 - normal.y;");
     shader.fragmentShader = shader.fragmentShader
-      .replace("#include <common>", `#include <common>\nvarying vec3 vLand;\nvarying float vSteep;\n${LAND_SHADER}`)
+      .replace("#include <common>", `#include <common>\nvarying vec3 vLand;\nvarying float vSteep;\n${LAND_SHADER}\n// A hard edge, one pixel wide\nfloat crisp(float edge, float x) { float soft = max(fwidth(x), 0.0001) * 0.7; return smoothstep(edge - soft, edge + soft, x); }`)
       .replace("#include <color_fragment>", /* glsl */ `
         vec2 at = vLand.xz;
         vec4 nature = landNature(at);
@@ -34,7 +34,7 @@ export function makeGround(scene: THREE.Scene, maps: LandMaps, sky: Sky): { disp
         land = mix(land, sand, sandy);
         float trodden = smoothstep(0.4, 0.6, nature.r + 0.3 * (fine - 0.5));
         vec3 earth = mix(vec3(0.52, 0.36, 0.2), vec3(0.68, 0.5, 0.3), 0.6 * landNoise(at * 1.3) + 0.4 * grain);
-        earth = mix(earth, vec3(0.72, 0.62, 0.47), step(0.8, landNoise(at * 5.0 + 40.0)) * 0.6);
+        earth = mix(earth, vec3(0.72, 0.62, 0.47), crisp(0.8, landNoise(at * 5.0 + 40.0)) * 0.6);
         land = mix(land, earth, trodden * (1.0 - sandy * 0.55));
         // Snow lies thickest on the grass, thinly on paths, and not where the waves reach
         float snow = uSnow * smoothstep(0.55, 1.5, vLand.y + 0.5 * (fine - 0.5)) * (1.0 - 0.72 * trodden) * (1.0 - 0.45 * sandy) * smoothstep(0.4, 0.22, vSteep);

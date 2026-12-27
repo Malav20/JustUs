@@ -27,6 +27,7 @@ import { packRecords, type Records } from "./rules/records";
 import { seasonOf } from "./rules/seasons";
 import { CHAPTERS } from "./rules/story";
 import { PLACES, groundHeight } from "./rules/terrain";
+import { Sharpness } from "./rules/sharpness";
 import { FISH, YARN } from "./rules/treasures";
 import { VILLAGERS } from "./rules/villagers";
 import { Sound } from "./sound";
@@ -97,7 +98,7 @@ export function startGame(canvas: HTMLCanvasElement, options: GameOptions): Game
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
   renderer.shadowMap.enabled = true;
   const scene = new THREE.Scene();
-  const quality = isTouch ? { shadowSize: 1024, grass: 0.45, flakes: 420 } : { shadowSize: 2048, grass: 1, flakes: 1000 };
+  const quality = isTouch ? { shadowSize: 2048, grass: 0.45, flakes: 420 } : { shadowSize: 3072, grass: 1, flakes: 1000 };
   const island = makeIsland(scene, quality, seasonOf(options.today()), KEEP_CLEAR);
   const input = new Input(canvas);
   input.isPaused = true; // until you enter
@@ -217,7 +218,8 @@ export function startGame(canvas: HTMLCanvasElement, options: GameOptions): Game
   });
 
   // ── the picture on the screen ─────────────────────────────────────────────
-  const sharpness = makeSharpness(Math.min(isTouch ? 1.5 : 2, devicePixelRatio));
+  const most = isTouch ? 5.7e6 : 9.5e6; // pixels: a big tablet, and a little more than 4K
+  const sharpness = new Sharpness(() => devicePixelRatio, () => Math.sqrt(most / Math.max(1, canvas.clientWidth * canvas.clientHeight)));
   const resize = () => {
     const { clientWidth: width, clientHeight: height } = canvas;
     renderer.setPixelRatio(sharpness.current);
@@ -337,28 +339,6 @@ export function startGame(canvas: HTMLCanvasElement, options: GameOptions): Game
   buildAhead(COATS); // you or your partner may become any of them
   if (process.env.NODE_ENV === "development") Object.assign(window, { game: { ...game, renderer, scene, view, me, friend, island, options, partners, parts, carry, ball, race, stage, groundHeight } });
   return game;
-}
-
-/** Draws fewer pixels when frames take too long, and more again when there is time to spare. */
-function makeSharpness(best: number) {
-  let total = 0, frames = 0;
-  const sharpness = {
-    current: best,
-    /** True when it has just changed. */
-    measure(seconds: number): boolean {
-      if (seconds > 0.25) return false; // the page was away
-      total += seconds;
-      frames++;
-      if (total < 1.5) return false;
-      const perFrame = total / frames;
-      total = frames = 0;
-      const before = sharpness.current;
-      if (perFrame > 1 / 40) sharpness.current = Math.max(0.7, before * 0.85);
-      else if (perFrame < 1 / 57) sharpness.current = Math.min(best, before * 1.06);
-      return Math.abs(sharpness.current - before) > 0.01;
-    },
-  };
-  return sharpness;
 }
 
 /** Runs after you, and sits down when you rest. */

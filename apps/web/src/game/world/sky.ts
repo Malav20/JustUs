@@ -3,6 +3,7 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { randomFrom } from "../rules/random";
+import { smoothShadows } from "./smooth-shadows";
 
 const SHADOW_REACH = 26;
 
@@ -56,13 +57,14 @@ export function makeSky(scene: THREE.Scene, shadowSize = 2048): Sky {
   const fog = new THREE.Fog("#ffffff", 75, 430);
   scene.fog = fog;
 
+  smoothShadows();
   const around = new THREE.HemisphereLight();
   const sun = new THREE.DirectionalLight();
   sun.castShadow = true;
   sun.shadow.mapSize.set(shadowSize, shadowSize);
   sun.shadow.bias = -0.0005;
   sun.shadow.normalBias = 0.035;
-  sun.shadow.radius = 2.5;
+  sun.shadow.radius = 1.3; // the distance between samples, in pixels of the shadow
   Object.assign(sun.shadow.camera, { left: -SHADOW_REACH, right: SHADOW_REACH, bottom: -SHADOW_REACH, top: SHADOW_REACH, near: 1, far: 130 });
   scene.add(around, sun, sun.target);
 
