@@ -132,7 +132,7 @@ export default function DownloadsPage() {
               </div>
               <div className="bg-black/30 border border-white/5 rounded-xl p-3 text-[11px] text-slate-300 space-y-1">
                 <span className="font-bold text-rose-300 text-[10px] uppercase block">Step 3 • Load</span>
-                <p className="text-slate-400">Remove the old JustUS, toggle <strong>Developer mode</strong> & click <strong>Load unpacked</strong>. Then open our JustUS link once.</p>
+                <p className="text-slate-400">Remove the old JustUS, toggle <strong>Developer mode</strong> & click <strong>Load unpacked</strong>. Then click the JustUS icon and type our code.</p>
               </div>
             </div>
           </div>

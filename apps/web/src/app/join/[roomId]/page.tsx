@@ -21,12 +21,12 @@ type Device = "checking" | "ready" | "phone" | "needs-extension";
 const mainButton =
   "w-full min-h-[48px] px-5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-base font-semibold text-white transition-colors flex items-center justify-center focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-300";
 
+/** For links from earlier versions. Devices are now set up with a code on the home page. */
 export default function JoinPage({ params }: { params: { roomId: string } }) {
   const partyId = readPartyId(params?.roomId);
   const [device, setDevice] = useState<Device>("checking");
   const [name, setName] = useState("");
   const [isDone, setIsDone] = useState(false);
-  const [isCopied, setIsCopied] = useState(false);
 
   useEffect(() => {
     setName(loadSettings().name);
@@ -55,19 +55,17 @@ export default function JoinPage({ params }: { params: { roomId: string } }) {
     setIsDone(true);
   };
 
-  const copyLink = async () => {
-    try {
-      await navigator.clipboard.writeText(window.location.href);
-      setIsCopied(true);
-    } catch {}
-  };
-
   let title = "Watch together 🍿";
   let body: React.ReactNode = null;
 
   if (!partyId) {
     title = "This link doesn't work";
-    body = <p>It is old or incomplete. Ask for a new one, and copy the whole link.</p>;
+    body = (
+      <>
+        <p>It is old or incomplete. You can use a code from the other device instead.</p>
+        <Link href="/mobile" className={mainButton}>Enter a code</Link>
+      </>
+    );
   } else if (isDone) {
     title = name.trim() ? `You're set up, ${withEmoji(name)}` : "You're set up";
     body = (
@@ -86,8 +84,10 @@ export default function JoinPage({ params }: { params: { roomId: string } }) {
   } else if (device === "phone") {
     body = (
       <>
-        <p>Copy this link, open the JustUS app, tap <strong className="text-white">I have a link</strong> and paste it there.</p>
-        <button className={mainButton} onClick={copyLink}>{isCopied ? "Copied" : "Copy link"}</button>
+        <p>
+          In the JustUS app, tap <strong className="text-white">Enter a code</strong>. You get the code on the other
+          device, with <strong className="text-white">Show a code</strong>.
+        </p>
         <Link href="/downloads" className="block text-center text-sm underline">Get the app</Link>
       </>
     );

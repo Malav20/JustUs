@@ -18,15 +18,15 @@
 
   <section>
     <p id="status"></p>
-    <form id="paste" hidden>
-      <label for="link">Paste the link from the other device</label>
-      <input id="link" autocomplete="off" spellcheck="false" />
-      <button class="main">Use this link</button>
+    <p id="shown-code" class="code" hidden></p>
+    <form id="enter" hidden>
+      <label for="code">Type the code from the other device</label>
+      <input id="code" class="code" inputmode="numeric" autocomplete="off" />
+      <button class="main">Connect</button>
     </form>
     <div class="row">
-      <button id="copy" class="main">Copy link</button>
-      <button id="make" class="main">Make a link</button>
-      <button id="have">I have a link</button>
+      <button id="show" class="main">Show a code</button>
+      <button id="have">Enter a code</button>
     </div>
     <p id="message" role="status"></p>
   </section>

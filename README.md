@@ -5,8 +5,8 @@ as an iPad/iPhone app, an Android app and a Chrome extension, and two or more de
 
 ## How it works for the people using it
 
-1. **Set up once.** Make a link on one device (its home page, or the extension's popup) and open
-   it on the others. Everyone with the link is in the same private party.
+1. **Set up once.** Tap **Show a code** on one device (its home page, or the extension's popup) and
+   type the six digits on the others. They are then in the same private party for good.
 2. Open a movie and tap **Watch together**. Everyone else taps **Join** and is taken to the movie.
 3. The call starts by itself, with cameras on and mics off. Play, pause and jumps apply to
    everyone. The movie and the call have their own volume.
@@ -29,7 +29,9 @@ apps/web/public/party-overlay.js ──► iPad and Android apps load it from th
   works out the time in the movie without it, because Prime counts ads in its clock.
 - **Supabase Realtime** carries presence, playback events and chat. No tables are used.
 - **LiveKit** carries the call. `/api/livekit/token` gives access to anyone who has the party ID.
-- **The party ID** is 20 random characters, and it is the only key. Treat the link like a password.
+- **The party ID** is 20 random characters, and it is the only key. Treat it like a password.
+- **`/api/code`** gives a six-digit code that stands for that ID for ten minutes, to set up another
+  device. The server keeps it as the metadata of an empty LiveKit room, which only it can read.
 - `/api/keepalive` runs daily (see `apps/web/vercel.json`), because Supabase pauses unused free projects.
 
 ## Working on it

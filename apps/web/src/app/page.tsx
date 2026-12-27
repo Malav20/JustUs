@@ -120,7 +120,7 @@ function LandingPageContent() {
             </div>
             <h3 className="font-bold text-base text-white">Our Private World</h3>
             <p className="text-xs text-slate-400 leading-relaxed">
-              Private chat, cute 🍓🦁🐆🥭 reactions, and one secret link created strictly for just the two of us.
+              Private chat, cute 🍓🦁🐆🥭 reactions, and a secret 6-digit code to connect just the two of us.
             </p>
           </div>
         </section>

@@ -103,15 +103,14 @@ export function SetupGuide() {
             />
           </Step>
 
-          <Step number={2} emoji="🦁" title="Lion makes our link">
+          <Step number={2} emoji="🦁" title="Lion shows our code">
             <p>
-              Open the JustUS app, pick your name and tap <Label>Make a link</Label>. Then tap <Label>Share link</Label>{" "}
-              and send it to Strawberry and to your own other devices. Anyone with this link can join us, so keep it
-              between us.
+              Open the JustUS app, pick your name and tap <Label>Show a code</Label>. Tell Strawberry the six digits.
+              They work for 10 minutes, and you can show a new code any time.
             </p>
           </Step>
 
-          <Step number={3} emoji="🍓" title="Use that link on the other devices">
+          <Step number={3} emoji="🍓" title="Type the code on the other devices">
             <DeviceSteps
               rows={[
                 {
@@ -119,7 +118,8 @@ export function SetupGuide() {
                   device: "Laptop",
                   text: (
                     <>
-                      Strawberry, open the link in Chrome, pick your name and press <Label>Set up this device</Label>.
+                      Strawberry, click the JustUS icon in Chrome, pick your name, click <Label>Enter a code</Label> and
+                      type it.
                     </>
                   ),
                 },
@@ -128,8 +128,7 @@ export function SetupGuide() {
                   device: "Phone or tablet",
                   text: (
                     <>
-                      Mango, copy the link. In the JustUS app, pick your name, tap <Label>I have a link</Label>, paste
-                      it and tap <Label>Use this link</Label>.
+                      Mango, open the JustUS app, pick your name, tap <Label>Enter a code</Label> and type it.
                     </>
                   ),
                 },

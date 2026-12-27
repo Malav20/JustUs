@@ -61,6 +61,33 @@ export function saveSettings({ partyId, name }: PartySettings) {
   window.postMessage({ type: "justus-save", partyId, name }, window.location.origin);
 }
 
+async function askForCode(body: object) {
+  let res: Response;
+  try {
+    res = await fetch("/api/code", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    throw new Error("Can't reach JustUS. Check your connection and try again.");
+  }
+  if (res.ok) return res.json();
+  if (res.status === 404) throw new Error("That code is wrong or has expired. Check it, or get a new one on the other device.");
+  if (res.status === 429) throw new Error("That was too many tries. Wait ten minutes and try again.");
+  throw new Error("Codes don't work right now. Try again in a moment.");
+}
+
+/** A six-digit code that stands for this party for a few minutes. */
+export function requestCode(partyId: string): Promise<{ code: string; lifetime: number }> {
+  return askForCode({ partyId });
+}
+
+/** The party that another device's code stands for. */
+export async function findParty(code: string): Promise<string> {
+  return (await askForCode({ code })).partyId;
+}
+
 /** Resolves to the extension's settings, or null when it is not installed. */
 export function askExtension(): Promise<PartySettings | null> {
   return new Promise((resolve) => {

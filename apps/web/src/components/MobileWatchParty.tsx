@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { NamePicker } from "@/components/NamePicker";
 import { ServiceButtons } from "@/components/ServiceButtons";
+import { EnterCode, ShowCode, primaryButton, secondaryButton } from "@/components/SetupCode";
 import {
   askExtension,
   isInsideApp,
@@ -11,7 +12,6 @@ import {
   loadSettings,
   makePartyId,
   openSite,
-  readPartyId,
   saveSettings,
   serviceUrl,
   withEmoji,
@@ -19,20 +19,12 @@ import {
 } from "@/lib/party";
 
 const KEEP_PLACE_MS = 10 * 60 * 1000;
-const secondaryButton =
-  "min-h-[44px] px-4 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-sm font-semibold text-white transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-300";
-const primaryButton =
-  "min-h-[44px] px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-sm font-semibold text-white transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-300";
 
 export function MobileWatchParty() {
   const [settings, setSettings] = useState<PartySettings>({ partyId: null, name: "" });
-  const [isLoaded, setIsLoaded] = useState(false);
   const [missing, setMissing] = useState<"app" | "extension" | null>(null);
-  const [isPasting, setIsPasting] = useState(false);
-  const [pasted, setPasted] = useState("");
-  const [isReplacing, setIsReplacing] = useState(false);
+  const [step, setStep] = useState<"show" | "enter" | "reset" | null>(null);
   const [message, setMessage] = useState("");
-  const [showLink, setShowLink] = useState(false);
   // Set by the Home button in the player, so the next service brings the others along
   const [place, setPlace] = useState<{ since: number; at: number } | null>(null);
 
@@ -44,7 +36,6 @@ export function MobileWatchParty() {
     }
 
     setSettings(loadSettings());
-    setIsLoaded(true);
     if (isInsideApp()) return;
     askExtension().then((fromExtension) => {
       if (!fromExtension) setMissing(isPhoneOrTablet() ? "app" : "extension");
@@ -59,74 +50,33 @@ export function MobileWatchParty() {
     saveSettings(next);
   };
 
-  const link = settings.partyId && isLoaded ? `${window.location.origin}/join/${settings.partyId}` : "";
-
-  const shareLink = async (url: string) => {
-    setShowLink(true);
-    try {
-      if (typeof navigator.share === "function") {
-        await navigator.share({ url });
-        return;
-      }
-      await navigator.clipboard.writeText(url);
-      setMessage("Link copied. Send it to the other device and open it there.");
-    } catch (err) {
-      if ((err as Error)?.name !== "AbortError") setMessage("Copy the link above and open it on the other device.");
-    }
-  };
-
-  const createParty = () => {
-    const partyId = makePartyId();
-    update({ partyId });
-    setIsReplacing(false);
-    setPlace(null);
+  const goTo = (next: typeof step) => {
     setMessage("");
-    setShowLink(true);
+    setStep(next);
   };
 
-  const usePastedLink = (e: React.FormEvent) => {
-    e.preventDefault();
-    const partyId = readPartyId(pasted);
-    if (!partyId) {
-      setMessage("That isn't a JustUS link. Copy the whole link and paste it again.");
-      return;
-    }
+  const showCode = () => {
+    if (!settings.partyId) update({ partyId: makePartyId() });
+    goTo("show");
+  };
+
+  const joinParty = (partyId: string) => {
     update({ partyId });
-    setIsPasting(false);
-    setPasted("");
     setPlace(null);
-    setShowLink(false);
+    setStep(null);
     setMessage("Done! This device is ready for movie night 🍿");
+  };
+
+  const startOver = () => {
+    update({ partyId: makePartyId() });
+    setPlace(null);
+    goTo("show");
   };
 
   const openService = (url: string) => {
     const since = place && Date.now() - place.at < KEEP_PLACE_MS ? place.since : 0;
     openSite(serviceUrl(url, settings, since));
   };
-
-  const pasteForm = (
-    <form onSubmit={usePastedLink} className="space-y-3">
-      <label htmlFor="link" className="block text-sm text-slate-300">
-        Paste the link from the other device
-      </label>
-      <input
-        id="link"
-        value={pasted}
-        onChange={(e) => setPasted(e.target.value)}
-        autoCapitalize="none"
-        autoCorrect="off"
-        spellCheck={false}
-        autoFocus
-        className="w-full h-12 px-4 rounded-xl bg-black/40 border border-white/20 text-white text-base focus:outline-none focus:ring-2 focus:ring-indigo-400"
-      />
-      <div className="flex gap-2">
-        <button className={primaryButton}>Use this link</button>
-        <button type="button" className={secondaryButton} onClick={() => { setIsPasting(false); setMessage(""); }}>
-          Cancel
-        </button>
-      </div>
-    </form>
-  );
 
   return (
     <main className="min-h-screen bg-[#090A0F] text-slate-100 px-5 py-8 flex justify-center">
@@ -169,46 +119,33 @@ export function MobileWatchParty() {
         <section className="rounded-2xl bg-[#12141F] border border-white/15 p-5 space-y-4">
           <h2 className="text-base font-bold text-white">{settings.partyId ? "Other devices" : "Set up once"}</h2>
 
-          {isPasting ? (
-            pasteForm
-          ) : isReplacing ? (
+          {step === "show" && settings.partyId ? (
+            <ShowCode key={settings.partyId} partyId={settings.partyId} onClose={() => goTo(null)} />
+          ) : step === "enter" ? (
+            <EnterCode onFound={joinParty} onCancel={() => goTo(null)} />
+          ) : step === "reset" ? (
             <>
               <p className="text-sm text-slate-300">
-                The old link stops working. You&apos;ll need to open the new one on every device again.
+                The other devices can&apos;t join this one any more, until you type a new code on each of them.
               </p>
-              <div className="flex gap-2">
-                <button className={primaryButton} onClick={createParty}>Make a new link</button>
-                <button className={secondaryButton} onClick={() => setIsReplacing(false)}>Keep this one</button>
-              </div>
-            </>
-          ) : settings.partyId ? (
-            <>
-              <p className="text-sm text-slate-300">
-                Open your link once on each device. Anyone who has it can join us, so keep it between Strawberry and Lion 🍓🦁
-              </p>
-              {showLink && (
-                <input
-                  readOnly
-                  value={link}
-                  aria-label="Your link"
-                  onFocus={(e) => e.target.select()}
-                  className="w-full h-11 px-3 rounded-xl bg-black/40 border border-white/15 text-slate-200 text-sm"
-                />
-              )}
               <div className="flex flex-wrap gap-2">
-                <button className={primaryButton} onClick={() => shareLink(link)}>Share link</button>
-                <button className={secondaryButton} onClick={() => { setIsPasting(true); setMessage(""); }}>I have a link</button>
-                <button className={secondaryButton} onClick={() => { setIsReplacing(true); setMessage(""); }}>New link</button>
+                <button className={primaryButton} onClick={startOver}>Disconnect them</button>
+                <button className={secondaryButton} onClick={() => goTo(null)}>Keep them</button>
               </div>
             </>
           ) : (
             <>
               <p className="text-sm text-slate-300">
-                Make a link on your first device, then open that link on the others.
+                {settings.partyId
+                  ? "To add a device, show a code here and type it there. Each device needs this only once 🍓🦁"
+                  : "Show a code on your first device, then type it on the others."}
               </p>
               <div className="flex flex-wrap gap-2">
-                <button className={primaryButton} onClick={createParty}>Make a link</button>
-                <button className={secondaryButton} onClick={() => { setIsPasting(true); setMessage(""); }}>I have a link</button>
+                <button className={primaryButton} onClick={showCode}>Show a code</button>
+                <button className={secondaryButton} onClick={() => goTo("enter")}>Enter a code</button>
+                {settings.partyId && (
+                  <button className={secondaryButton} onClick={() => goTo("reset")}>Disconnect others</button>
+                )}
               </div>
             </>
           )}
