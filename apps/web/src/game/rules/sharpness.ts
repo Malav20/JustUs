@@ -2,6 +2,9 @@
 // number the edges get smoother. Every change is a trial: it stays only if it did what it was for.
 // Slow frames often have another cause (loading, a tablet saving power), and then drawing less
 // would only blur the picture.
+//
+// During a video call the graphics chip has to unpack and show the faces, too. If the game takes all
+// of it, they stutter. So then it asks for full speed, and leaves some room below what is possible.
 
 const SMOOTH_S = 1 / 48; // up to here there may be time for more
 const SLOW_S = 1 / 45;
@@ -10,6 +13,10 @@ const STEP = 1.25;
 const SETTLE_S = 0.3; // the first frames in a new size take longer
 const WATCH_S = 0.8;
 const START_S = 2; // everything still loads
+const CALL_SMOOTH_S = 1 / 56;
+const CALL_SLOW_S = 1 / 54;
+const CALL_ROOM = 1.12; // a fifth fewer pixels than would just fit
+const CALL_FRAME_S = 0.0095;
 const AWAY_S = 0.25; // the page was hidden, or something big was built
 
 interface Level {
@@ -26,6 +33,7 @@ export class Sharpness {
   private readonly hasExtras: boolean;
   private readonly screen: () => number;
   private readonly room: () => number;
+  private isCalling = false;
   private waitFor = START_S;
   private watched = 0;
   private readonly frames: number[] = [];
@@ -54,11 +62,26 @@ export class Sharpness {
   }
 
   get current(): number {
-    return Math.min(this.wanted, this.best);
+    return Math.min(this.wanted, this.isCalling ? this.best * CALL_ROOM : this.best);
+  }
+
+  /** From now on a video call needs its share. */
+  startCall() {
+    this.isCalling = true;
+    this.wanted = Math.min(this.wanted, this.best);
+    this.trial = null;
+    this.ceiling = Infinity;
+    this.watch(START_S);
+  }
+
+  /** Too soon after the last picture, for screens that show 120 a second and more. Next to a call half of them will do. */
+  isTooSoon(seconds: number): boolean {
+    return this.isCalling && seconds < CALL_FRAME_S;
   }
 
   get best(): number {
-    return Math.min(2, Math.max(1, this.screen()) * 1.5, Math.max(1, this.room()));
+    const { isCalling } = this;
+    return Math.min(isCalling ? 1.75 : 2, Math.max(1, this.screen()) * (isCalling ? 1.25 : 1.5), Math.max(1, this.room()));
   }
 
   get least(): number {
@@ -100,9 +123,17 @@ export class Sharpness {
     this.trial = null;
     this.wanted = this.current;
     if (trial?.isMore && usual > FULL_S && usual > trial.before * 1.15) {
-      this.take(trial.from);
-      this.ceiling = rank(trial.from);
-      this.ceilingFor = 40 * 2 ** Math.min(4, this.refusals++); // try again, but ever more rarely
+      const good = this.isCalling ? this.withRoom(trial.from) : trial.from;
+      this.take(good);
+      this.ceiling = rank(good);
+      this.ceilingFor = (this.isCalling ? 120 : 40) * 2 ** Math.min(4, this.refusals++); // try again, but ever more rarely
+      return;
+    }
+    if (this.isCalling && this.wanted > this.best + 0.01) {
+      // It was only to see whether there is room above the best, and there is
+      this.take({ size: this.best, extras: this.extras });
+      this.ceiling = rank({ size: this.best, extras: this.extras });
+      this.ceilingFor = 120;
       return;
     }
     if (trial && !trial.isMore && usual > trial.before * 0.92) {
@@ -111,22 +142,30 @@ export class Sharpness {
       return;
     }
     const isAtPace = usual < this.pace * 1.15;
-    if (usual > SLOW_S && !isAtPace) this.tryOut(this.lower(), usual, false);
-    else if (usual < SMOOTH_S || isAtPace) this.tryOut(this.higher(), usual, true);
+    if (usual > (this.isCalling ? CALL_SLOW_S : SLOW_S) && !isAtPace) this.tryOut(this.lower({ size: this.current, extras: this.extras }, STEP), usual, false);
+    else if (usual < (this.isCalling ? CALL_SMOOTH_S : SMOOTH_S) || isAtPace) this.tryOut(this.higher(), usual, true);
   }
 
   // The steps from the least to the most: coarser than the screen, as fine as the screen, with the
   // extra effects, and finer than the screen
-  private lower(): Level {
-    const { current: size, extras, plain } = this;
+  private lower({ size, extras }: Level, step: number): Level {
+    const { plain } = this;
     if (extras && size <= plain + 0.02) return { size, extras: false };
-    return { size: Math.max(extras ? plain : this.least, size / STEP), extras };
+    return { size: Math.max(extras ? plain : this.least, size / step), extras };
+  }
+
+  /** This just fits, so for a call it is one step too much. But never blurred only for that. */
+  private withRoom(level: Level): Level {
+    const { size, extras } = this.lower(level, CALL_ROOM);
+    return { size: Math.max(size, Math.min(level.size, Math.max(1, this.plain * 0.8))), extras };
   }
 
   private higher(): Level {
     const { current: size, extras, plain, best } = this;
-    if (this.hasExtras && !extras) return size < plain - 0.02 ? { size: Math.min(plain, size * STEP), extras } : { size, extras: true };
-    return { size: Math.min(best, size * STEP), extras };
+    const step = this.isCalling ? CALL_ROOM : STEP;
+    if (this.hasExtras && !extras) return size < plain - 0.02 ? { size: Math.min(plain, size * step), extras } : { size, extras: true };
+    if (this.isCalling && size > best - 0.02) return { size: best * CALL_ROOM, extras };
+    return { size: Math.min(best, size * step), extras };
   }
 
   private take({ size, extras }: Level) {

@@ -33,14 +33,15 @@ export function CallWindow({ call }: { call: Call }) {
       >
         {!isSmall && people.map((person) => (
           <div key={person.id} className={`relative aspect-[4/3] border-2 ${person.isSpeaking ? "border-emerald-400" : "border-transparent"}`}>
-            {person.video ? <Face stream={person.video} /> : <p className="grid h-full place-items-center bg-slate-800 text-4xl" aria-hidden="true">{withEmoji(person.name).match(/\p{Emoji_Presentation}/u)?.[0] ?? "🐾"}</p>}
+            {person.video ? <Face call={call} id={person.id} stream={person.video} /> : <p className="grid h-full place-items-center bg-slate-800 text-4xl" aria-hidden="true">{withEmoji(person.name).match(/\p{Emoji_Presentation}/u)?.[0] ?? "🐾"}</p>}
+            {person.isFrozen && person.video && <p role="status" className="absolute left-2 top-1.5 rounded-full bg-slate-900/70 px-2 py-0.5 text-xs font-semibold">Picture is coming back…</p>}
             <p className="absolute bottom-1 left-2 text-sm font-semibold drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]">{withEmoji(person.name)}</p>
           </div>
         ))}
         {words && <p className="px-3 py-3 text-sm font-semibold">{words}</p>}
         {!isSmall && myVideo && isCamOn && (
           <div className="absolute bottom-1.5 right-1.5 h-14 w-[4.7rem] overflow-hidden rounded-lg border border-white/50">
-            <Face stream={myVideo} isMine />
+            <Face call={call} id={null} stream={myVideo} />
           </div>
         )}
       </div>
@@ -61,13 +62,15 @@ export function CallWindow({ call }: { call: Call }) {
   );
 }
 
-function Face({ stream, isMine }: { stream: MediaStream; isMine?: boolean }) {
+/** id: whose picture it is, or null for mine. */
+function Face({ call, id, stream }: { call: Call; id: string | null; stream: MediaStream }) {
   const video = useRef<HTMLVideoElement>(null);
   useEffect(() => {
     if (!video.current) return;
     video.current.srcObject = stream;
     video.current.play().catch(() => {}); // starts with the next tap
   }, [stream]);
+  useEffect(() => (video.current ? call.mountPicture(id, video.current) : undefined), [call, id]);
   // Sound comes separately, so the picture is always silent
-  return <video ref={video} muted playsInline autoPlay className={`h-full w-full object-cover ${isMine ? "-scale-x-100" : ""}`} />;
+  return <video ref={video} muted playsInline autoPlay disablePictureInPicture className={`h-full w-full object-cover ${id === null ? "-scale-x-100" : ""}`} />;
 }

@@ -77,3 +77,26 @@ test("extra effects go before the picture gets coarser than the screen, and come
   play(tablet, { fixed: 4, perPixel: 2.5 });
   assert.equal(tablet.extras, false, "a tablet has none");
 });
+
+test("next to a video call the game leaves room for the faces, and stays as sharp as the screen", () => {
+  const inCall = (screen, device, hasExtras = false) => {
+    const sharpness = new Sharpness(() => screen, undefined, hasExtras);
+    sharpness.startCall();
+    return play(sharpness, { seconds: 100, ...device });
+  };
+  const strong = inCall(1, { fixed: 1.5, perPixel: 2 });
+  assert.equal(strong.end, 1.25);
+  for (let perPixel = 2; perPixel < 9; perPixel += 0.5) {
+    const { end, fps } = inCall(2, { fixed: 4, perPixel });
+    const busy = (4 + perPixel * end ** 2) / (1000 / 60);
+    assert.ok(busy < 0.86 || (end < 1.22 && busy < 1),  `${perPixel}: the chip is busy for ${busy.toFixed(2)} of the time at ${end.toFixed(2)}`);
+    assert.ok(fps > 55, `${perPixel}: ${fps}`);
+  }
+  // On a plain monitor the effects go before the picture blurs
+  for (let extras = 1; extras < 9; extras += 1) {
+    const { end, seen } = inCall(1, { fixed: 3, perPixel: 6, extras }, true);
+    assert.ok(end >= 1, `${end}`);
+    const late = seen.filter(({ t }) => t > 50);
+    assert.ok(late.filter(({ frame }) => frame < 0.018).length / late.length > 0.95, `extras ${extras}`);
+  }
+});

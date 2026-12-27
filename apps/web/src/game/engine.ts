@@ -262,9 +262,12 @@ export async function startGame(canvas: HTMLCanvasElement, options: GameOptions)
   resize();
 
   const friendCompass: Game["friendCompass"] = { current: null };
+  let drawnAt = 0;
   const timer = new THREE.Timer();
   timer.connect(document); // no leap in time after the page was hidden
   renderer.setAnimationLoop((now) => {
+    if (sharpness.isTooSoon((now - drawnAt) / 1000)) return;
+    drawnAt = now;
     timer.update(now);
     // Never backwards: the first frame can carry a time from before the timer started
     const dt = Math.max(0, Math.min(0.05, timer.getDelta()));
@@ -339,7 +342,10 @@ export async function startGame(canvas: HTMLCanvasElement, options: GameOptions)
     input, mouse, quests, sound, screen, shared, together, notes, home, meals, fire, stars, friendCompass,
     enter(wire) {
       input.isPaused = false;
-      if (wire) partners.connect(wire);
+      if (!wire) return;
+      sharpness.startCall();
+      resize();
+      partners.connect(wire);
     },
     setLook(next) {
       look = next;
