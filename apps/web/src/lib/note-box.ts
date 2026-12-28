@@ -1,4 +1,5 @@
 import "server-only";
+import { randomUUID } from "crypto";
 import { supabaseAdmin } from "@/lib/supabase.server";
 
 // Keeps the notes from Paw Island for whoever comes later. They arrive locked: the key is made from
@@ -26,7 +27,8 @@ async function listFiles(box: string): Promise<string[]> {
 export async function readBox(box: string): Promise<NotePart[]> {
   const paths = (await listFiles(box)).slice(0, MOST_FILES);
   return Promise.all(paths.map(async (path) => {
-    const { data, error } = await files().download(path, {}, { cache: "no-store" });
+    // Without the nonce, the storage may hand out an old copy for a while
+    const { data, error } = await files().download(path, { cacheNonce: randomUUID() }, { cache: "no-store" });
     if (error) throw error;
     return { by: path.slice(box.length + 1), data: await data.text() };
   }));
