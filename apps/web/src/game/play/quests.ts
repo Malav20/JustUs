@@ -41,6 +41,7 @@ export interface QuestHooks {
 const AUTO_REACH = 1.15;
 const SPARKLE = ["#ffe08a", "#ffffff", "#ffb7c5"];
 const DRAWN_FROM = 65;
+const MANY = 4; // so much at once is not told one by one
 
 export class Quests {
   readonly compass: { current: Compass | null } = { current: null };
@@ -128,12 +129,20 @@ export class Quests {
     this.apply(news);
     this.sound.play("heart");
     // A handful of news is something that has just happened; more is catching up
-    if (news.length > 4) this.toast("💞", `You and ${who} have put your adventures together`);
+    if (news.length > MANY) this.toast("💞", `You and ${who} have put your adventures together`);
     else for (const text of news.map((mark) => tellNews(mark, who))) if (text) this.toast(...text);
     for (const id of ownedOutfits(this.marks)) {
-      const outfit = owned.has(id) || news.length > 4 ? null : findOutfit(id);
+      const outfit = owned.has(id) || news.length > MANY ? null : findOutfit(id);
       if (outfit && !news.some((mark) => mark.startsWith("chapter-"))) this.toast(outfit.icon, `New in your wardrobe: ${outfit.name}`);
     }
+  }
+
+  /** Takes over what was kept online: things you know about, so without a fuss. */
+  catchUp(marks: Marks) {
+    const news = [...marks].filter((mark) => !this.marks.has(mark));
+    if (!news.length) return;
+    this.apply(news, true);
+    if (news.length > MANY) this.toast("💞", "You go on where you stopped last time");
   }
 
   /** Something has been done here. */
@@ -148,12 +157,12 @@ export class Quests {
     return this.marks.has(mark);
   }
 
-  private apply(news: string[]) {
+  private apply(news: string[], isQuiet = false) {
     const before = countHearts(this.marks);
     this.marks = joinMarks(this.marks, new Set(news));
     const after = countHearts(this.marks);
     this.hooks.onSave(this.marks);
-    if (after > before) {
+    if (after > before && !isQuiet) {
       const [from, to] = [friendshipOf(before).level, friendshipOf(after).level];
       for (let level = from + 1; level <= to; level++) {
         const outfit = LEVEL_OUTFITS[level];

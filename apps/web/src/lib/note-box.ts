@@ -2,13 +2,13 @@ import "server-only";
 import { randomUUID } from "crypto";
 import { supabaseAdmin } from "@/lib/supabase.server";
 
-// Keeps the notes from Paw Island for whoever comes later. They arrive locked: the key is made from
-// the party ID on the devices and never comes here, so nobody can read them on the server.
+// Keeps the notes and the progress from Paw Island for whoever comes later. They arrive locked: the key is
+// made from the party ID on the devices and never comes here, so nobody can read them on the server.
 //
 // Each device has a file of its own in the folder of its party, so two devices never overwrite
 // each other. The files are in a private bucket that only this server can open.
 const BUCKET = "island-notes";
-const MOST_FILES = 12; // the devices of one party. Every file holds all the notes its device knew
+const MOST_FILES = 12; // the devices of one party. Every file holds all that its device knew
 
 export interface NotePart {
   by: string;

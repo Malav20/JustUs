@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Mailbox, lock, openLock, unlock } from "../src/game/net/mailbox.ts";
 import { tellOfNotes, wayToNote } from "../src/game/rules/letters.ts";
-import { joinRecords, listRecords } from "../src/game/rules/records.ts";
+import { joinMarks } from "../src/game/rules/progress.ts";
+import { joinRecords, listRecords, readRecords } from "../src/game/rules/records.ts";
 
 const PARTY = "abcdefghjkmnpqrstuvw";
 const note = (from, more = {}) => ({ kind: "letter", text: "Hi you", from, written: 1, isRead: false, x: 0, y: 1, z: 82, ...more });
@@ -27,10 +28,10 @@ function makeServer() {
 }
 
 function makeDevice(server, person, records = new Map(), partyId = PARTY) {
-  const device = { records, troubles: 0 };
+  const device = { records, marks: new Set(), troubles: 0 };
   device.box = new Mailbox({
-    partyId, person, ask: server.ask, records: () => device.records,
-    onNews: (news) => { device.records = joinRecords(device.records, news); }, onTrouble: () => device.troubles++,
+    partyId, person, ask: server.ask, records: () => device.records, marks: () => device.marks,
+    onNews: (news, marks) => { device.records = joinRecords(device.records, news); device.marks = joinMarks(device.marks, marks); }, onTrouble: () => device.troubles++,
   });
   device.change = (key, value, at) => {
     device.records = joinRecords(device.records, new Map([[key, entry(value, at, person)]]));
@@ -68,9 +69,9 @@ test("a note that was taken down stays away", async () => {
   assert.equal(listRecords(one.records, "note").length, 0);
 });
 
-test("only notes are sent, locked, and only when something is new", async () => {
+test("everything is sent locked, and only when something is new", async () => {
   const server = makeServer();
-  const one = makeDevice(server, "aaaaaaaaaa", new Map([["day-x", entry({ name: "Our day", month: 2, date: 3, icon: "🎂" })]]));
+  const one = makeDevice(server, "aaaaaaaaaa");
   await one.box.look();
   assert.equal(server.writes, 0);
   await one.change("note-x", note("Lion"), 10);
@@ -81,7 +82,59 @@ test("only notes are sent, locked, and only when something is new", async () => 
   assert.ok(!path.includes(PARTY) && !atob(data).includes("Hi you"));
   const { key } = await openLock(PARTY);
   const text = await unlock(data, key);
-  assert.ok(text.includes("Hi you") && !text.includes("Our day"));
+  assert.ok(text.includes("Hi you"));
+});
+
+test("what you did is there on another device, and on this one after it forgot everything", async () => {
+  const server = makeServer();
+  const home = new Map([["home-rug", entry({ x: 1, z: 2, turn: 0 })]]);
+  const one = makeDevice(server, "aaaaaaaaaa", home);
+  one.marks = new Set(["yarn-3", "chapter-bottle"]);
+  await one.box.look();
+  const phone = makeDevice(server, "bbbbbbbbbb");
+  phone.marks = new Set(["fish-1"]);
+  await phone.box.look();
+  assert.deepEqual([...phone.marks].sort(), ["chapter-bottle", "fish-1", "yarn-3"]);
+  assert.equal(listRecords(phone.records, "home").length, 1);
+  // The same device, with an empty browser
+  const again = makeDevice(server, "aaaaaaaaaa");
+  await again.box.look();
+  assert.deepEqual([...again.marks].sort(), ["chapter-bottle", "fish-1", "yarn-3"]);
+});
+
+test("progress waits a little, but not when the page closes, and nothing new means nothing sent", async () => {
+  const server = makeServer();
+  const one = makeDevice(server, "aaaaaaaaaa");
+  await one.box.look();
+  one.marks = new Set(["yarn-1"]);
+  await one.box.keep();
+  assert.equal(server.writes, 0);
+  await one.box.hurry();
+  await one.box.hurry();
+  assert.equal(server.writes, 1);
+  await one.box.look();
+  assert.equal(server.writes, 1);
+  one.box.close();
+});
+
+test("trouble with the progress alone is not worth a message", () => quiet(async () => {
+  const server = makeServer();
+  server.isDown = true;
+  const one = makeDevice(server, "aaaaaaaaaa");
+  one.marks = new Set(["yarn-1"]);
+  await one.box.hurry();
+  assert.equal(one.troubles, 0);
+  one.box.close();
+}));
+
+test("a device with an older version still finds the notes next to the progress", async () => {
+  const server = makeServer();
+  const one = makeDevice(server, "aaaaaaaaaa");
+  one.marks = new Set(["yarn-1"]);
+  await one.change("note-x", note("Lion"), 10);
+  const { key } = await openLock(PARTY);
+  const list = JSON.parse(await unlock([...server.files.values()][0], key));
+  assert.equal(listRecords(readRecords(list, Date.now()), "note").length, 1);
 });
 
 test("another party finds nothing, and cannot open it either", async () => {

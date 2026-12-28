@@ -1,11 +1,11 @@
-// What this device remembers of the game. Only the notes go to a server as well, see game/net/mailbox.ts.
+// What this device remembers of the game. A locked copy is kept online, see game/net/mailbox.ts.
 
 import type { AnimalLook } from "@/game/animal/animal";
 import { findCoat } from "@/game/animal/coats";
 import { findOutfit } from "@/game/rules/outfits";
-import { readMarks, type Marks } from "@/game/rules/progress";
-import { packRecords, readRecords, type Records } from "@/game/rules/records";
-import { findOurName, makePartyId } from "@/lib/party";
+import { joinMarks, readMarks, type Marks } from "@/game/rules/progress";
+import { joinRecords, packRecords, readRecords, type Records } from "@/game/rules/records";
+import { findOurName, makePartyId, readPartyId, type PartySettings } from "@/lib/party";
 
 export interface MyLook extends AnimalLook {
   outfits: string[];
@@ -16,6 +16,7 @@ const VOLUME = "justus_island_volume";
 const CALL_VOLUME = "justus_island_call_volume";
 const PERSON = "justus_island_me";
 const MOUSE_LOOK = "justus_island_mouse_look";
+const LAST_PARTY = "justus_island_party";
 // Each party has an island of its own
 const progressKey = (partyId: string | null) => `justus_island_${partyId ?? "alone"}`;
 const recordsKey = (partyId: string | null) => `${progressKey(partyId)}_records`;
@@ -38,8 +39,49 @@ function write(key: string, value: unknown) {
   } catch {} // private browsing or a full disk: the game still works
 }
 
-export const loadMarks = (partyId: string | null): Marks => readMarks(read(progressKey(partyId)));
-export const saveMarks = (partyId: string | null, marks: Marks) => write(progressKey(partyId), [...marks]);
+const marksOf = (partyId: string | null): Marks => readMarks(read(progressKey(partyId)));
+const recordsOf = (partyId: string | null): Records => readRecords(read(recordsKey(partyId)), Date.now());
+
+/** The other islands that were played on this device. Null is the one without a party. */
+function otherIslands(partyId: string): (string | null)[] {
+  try {
+    const start = `${player}justus_island_`;
+    const names = Object.keys(localStorage).filter((key) => key.startsWith(start)).map((key) => key.slice(start.length));
+    return names.filter((name) => name !== partyId && /^([a-z0-9]{20}|alone)$/.test(name)).map((name) => (name === "alone" ? null : name));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * What was done here. You never start again from nothing: what you did alone, before the devices were
+ * connected, belongs to the party as well, and a new party goes on where the last one stopped. Only
+ * notes stay with the party they were written for.
+ */
+export function loadProgress(partyId: string | null): { marks: Marks; records: Records } {
+  let marks = marksOf(partyId), records = recordsOf(partyId);
+  if (!partyId) return { marks, records };
+  const isNew = !marks.size || lastParty().partyId !== partyId;
+  for (const other of otherIslands(partyId)) {
+    if (other && !isNew) continue;
+    marks = joinMarks(marksOf(other), marks);
+    records = joinRecords(new Map([...recordsOf(other)].filter(([key]) => !other || !key.startsWith("note-"))), records);
+  }
+  saveMarks(partyId, marks);
+  saveRecords(partyId, records);
+  return { marks, records };
+}
+
+// The game may be open twice. So what is there already is kept, and never replaced by less
+export const saveMarks = (partyId: string | null, marks: Marks) => write(progressKey(partyId), [...joinMarks(marksOf(partyId), marks)]);
+export const saveRecords = (partyId: string | null, records: Records) => write(recordsKey(partyId), packRecords(joinRecords(recordsOf(partyId), records)));
+
+/** The party that played here last. On a computer only the extension knows it, and that may not answer. */
+export function lastParty(): PartySettings {
+  const saved = read(LAST_PARTY) as Partial<PartySettings> | null;
+  return { partyId: readPartyId(saved?.partyId), name: typeof saved?.name === "string" ? saved.name : "" };
+}
+export const rememberParty = (settings: PartySettings) => { if (settings.partyId) write(LAST_PARTY, settings); };
 
 /** What suits each of our names, until someone chooses for themselves. */
 const FIRST_LOOKS: Record<string, { coat: string; collar: string | null }> = {
@@ -63,9 +105,6 @@ export function loadLook(name: string): MyLook {
 }
 
 export const saveLook = (look: MyLook) => write(LOOK, look);
-
-export const loadRecords = (partyId: string | null): Records => readRecords(read(recordsKey(partyId)), Date.now());
-export const saveRecords = (partyId: string | null, records: Records) => write(recordsKey(partyId), packRecords(records));
 
 const loadLevel = (key: string, usual: number): number => {
   const saved = read(key);

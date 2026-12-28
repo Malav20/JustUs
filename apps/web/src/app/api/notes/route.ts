@@ -4,12 +4,12 @@ import { hasTriedTooOften } from "@/lib/setup-code";
 
 export const dynamic = "force-dynamic";
 
-const LONGEST = 200_000;
+const LONGEST = 600_000;
 const MOST_TRIES = 200; // in ten minutes
 
 const answer = (body: object, status = 200) => NextResponse.json(body, { status, headers: { "Cache-Control": "no-store" } });
 
-/** { box } gives the locked notes of a party; { box, by, data } keeps those of one device. */
+/** { box } gives what a party has done and its notes, all locked; { box, by, data } keeps that of one device. */
 export async function POST(req: NextRequest) {
   const { box, by, data } = (await req.json().catch(() => null)) ?? {};
   const isWriting = data !== undefined;

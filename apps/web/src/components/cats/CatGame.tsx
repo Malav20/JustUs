@@ -25,7 +25,7 @@ import { Journal, putOn, type JournalPage } from "./Journal";
 import { MovesMenu } from "./MovesMenu";
 import { NoteWriter } from "./NoteWriter";
 import { Popups } from "./Popups";
-import { loadCallVolume, loadLook, loadMarks, loadMouseLook, loadRecords, loadVolume, playAs, saveCallVolume, saveLook, saveMarks, saveMouseLook, saveRecords, saveVolume, tabId, whoAmI, type MyLook } from "./saved";
+import { loadCallVolume, loadLook, lastParty, loadMouseLook, loadProgress, loadVolume, playAs, rememberParty, saveCallVolume, saveLook, saveMarks, saveMouseLook, saveRecords, saveVolume, tabId, whoAmI, type MyLook } from "./saved";
 import { FlightBar } from "./FlightBar";
 import { TouchControls } from "./TouchControls";
 import { TurnPhone } from "./TurnPhone";
@@ -66,7 +66,8 @@ export default function CatGame() {
       setIsTouch(touch);
       // On a computer, the party can be known to the extension only
       const saved = loadSettings();
-      const found = saved.partyId ? saved : (await askExtension()) ?? saved;
+      const known = saved.partyId ? saved : (await askExtension()) ?? saved;
+      const found = known.partyId ? known : { ...lastParty(), ...(known.name && { name: known.name }) };
       const settings = options.has("as") ? { ...found, name: options.get("as")! } : found;
       // Building the island takes a moment: let the page show that first
       await new Promise((resolve) => setTimeout(resolve, 60));
@@ -77,7 +78,8 @@ export default function CatGame() {
       }
       const { partyId, name } = settings;
       const isFresh = options.has("fresh");
-      const marks = isFresh ? new Set<string>() : loadMarks(partyId);
+      const { marks, records } = isFresh ? { marks: new Set<string>(), records: new Map() } : loadProgress(partyId);
+      if (!isFresh) rememberParty(settings);
       const look: MyLook = { ...lookFor(name, marks), ...(options.has("coat") && { coat: findCoat(options.get("coat")!).id }) };
       const friend = options.get("bot");
       const day = options.get("day");
@@ -100,8 +102,11 @@ export default function CatGame() {
           isPhone: touch && Math.min(window.innerWidth, window.innerHeight) < 500,
           isMouseLook: loadMouseLook(),
           time: options.has("time") ? Number(options.get("time")) : null,
-          onSave: (all) => { if (!isFresh) saveMarks(partyId, all); },
-          records: isFresh ? new Map() : loadRecords(partyId),
+          onSave: (all) => {
+            if (!isFresh) saveMarks(partyId, all);
+            mailbox?.keep();
+          },
+          records,
           onSaveRecords: (all) => {
             if (!isFresh) saveRecords(partyId, all);
             mailbox?.keep();
@@ -109,15 +114,22 @@ export default function CatGame() {
           volume: loadVolume(),
         });
         if (isGone) return game.dispose();
-        // What was left for you while you were away, now and whenever you come back to this page
-        if (partyId && !isFresh) mailbox = new Mailbox({ partyId, person: whoAmI(), records: () => game.shared.all, onNews: (news) => game.shared.join(news), onTrouble: () => game.notes.tellOfTrouble() });
-        const lookForNotes = () => { if (!document.hidden) mailbox?.look(); };
+        // What was done elsewhere and left for you, now and whenever you come back to this page
+        if (partyId && !isFresh) mailbox = new Mailbox({
+          partyId, person: whoAmI(), records: () => game.shared.all, marks: () => game.quests.read().marks,
+          onNews: (news, done) => { game.quests.catchUp(done); game.shared.join(news); },
+          onTrouble: () => game.notes.tellOfTrouble(),
+        });
+        const lookForNotes = () => { if (document.hidden) mailbox?.hurry(); else mailbox?.look(); };
+        const hurry = () => { mailbox?.hurry(); };
         lookForNotes();
         document.addEventListener("visibilitychange", lookForNotes);
         window.addEventListener("online", lookForNotes);
+        window.addEventListener("pagehide", hurry);
         stop = () => {
           document.removeEventListener("visibilitychange", lookForNotes);
           window.removeEventListener("online", lookForNotes);
+          window.removeEventListener("pagehide", hurry);
           mailbox?.close();
           setRunning(null);
           game.dispose();

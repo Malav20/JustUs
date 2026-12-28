@@ -55,12 +55,13 @@ call. It runs in any browser and in the apps, and uses the party ID like the mov
   when nothing else helps. Next to a call the game leaves a part of the graphics chip free.
 - **Two paths:** in `rules/adventures.ts` each adventure has a path for Lion, one for Strawberry, and a place
   where they meet. What they do there together is in `play/reunion.ts`.
-- **Progress stays on your devices.** What was done is a list of marks that only grows; notes, furniture and
-  special days are records where the latest change wins. Both are put together whenever you meet. Photos are
-  kept in the browser.
-- **Notes wait for whoever comes later.** `net/mailbox.ts` locks them on the device with a key made from the
-  party ID, and `/api/notes` keeps them in a private Supabase Storage bucket, `island-notes`, which it makes
-  by itself. It needs `SUPABASE_SERVICE_ROLE_KEY`. The server can't read them. An arrow leads to unread ones.
+- **Progress is never replaced, only put together.** What was done is a list of marks that only grows; notes,
+  furniture and special days are records where the latest change wins. Each device keeps both in the browser
+  (`components/cats/saved.ts`), and joins them with the partner's whenever you meet. Photos stay in the browser.
+- **A locked copy is kept online**, so every device of the party goes on where the last one stopped, and notes
+  wait for whoever comes later. `net/mailbox.ts` locks it on the device with a key made from the party ID, and
+  `/api/notes` keeps it in a private Supabase Storage bucket, `island-notes`, which it makes by itself. It
+  needs `SUPABASE_SERVICE_ROLE_KEY`. The server can't read it. An arrow leads to unread notes.
 - **To try it alone:** in development, `/cats?pair=1` shows two players side by side. More options are listed
   in `CatGame.tsx`.
 
