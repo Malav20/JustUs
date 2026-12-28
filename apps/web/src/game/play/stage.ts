@@ -45,6 +45,8 @@ export interface ScreenState {
   placing: { id: string; name: string } | null;
   /** A bar at the top of the screen, such as how much water is in the boat. share is from 0 to 1, or null for the words alone. */
   gauge: { icon: string; text: string; share: number | null } | null;
+  /** You are in the balloon: whether you steer it, whether it is in the air, and how many metres up. */
+  flying: { isPilot: boolean; isUp: boolean; metres: number } | null;
   /** Your own path, and how far your partner is on the other one. */
   path: PathView | null;
   /** You are at the fire, with the recipes open. */
@@ -72,7 +74,7 @@ export interface ScreenState {
 }
 
 export const emptyScreen = (records: Records): ScreenState => ({
-  partners: [], records, invite: null, asked: null, pair: null, clock: null, cover: null, fishing: null, isHome: false, placing: null, gauge: null, path: null, isCooking: false, cooking: null, fireside: null, effect: null, dream: null, gazing: null, dance: null, celebrations: [], photos: 0, flashes: 0,
+  partners: [], records, invite: null, asked: null, pair: null, clock: null, cover: null, fishing: null, isHome: false, placing: null, gauge: null, flying: null, path: null, isCooking: false, cooking: null, fireside: null, effect: null, dream: null, gazing: null, dance: null, celebrations: [], photos: 0, flashes: 0,
 });
 
 /** Changes that both of you can make, see rules/records.ts. */
@@ -148,6 +150,8 @@ export interface Frame {
   camera: THREE.Vector3;
   /** Where you want to go. */
   steering: Steering;
+  /** You have just meowed, barked or roared. */
+  isSpeaking: boolean;
 }
 
 /** One part of the game, such as fishing or the cottage. */

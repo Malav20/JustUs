@@ -24,6 +24,7 @@ import { MovesMenu } from "./MovesMenu";
 import { NoteWriter } from "./NoteWriter";
 import { Popups } from "./Popups";
 import { loadCallVolume, loadLook, loadMarks, loadMouseLook, loadRecords, loadVolume, playAs, saveCallVolume, saveLook, saveMarks, saveMouseLook, saveRecords, saveVolume, tabId, whoAmI, type MyLook } from "./saved";
+import { FlightBar } from "./FlightBar";
 import { TouchControls } from "./TouchControls";
 
 const isDevelopment = process.env.NODE_ENV === "development";
@@ -325,9 +326,10 @@ function Screens({ running, isTouch, options }: { running: Running; isTouch: boo
       {call && <CallWindow call={call} />}
       {screen.isHome && !state.popup && <HomePanel home={game.home} screen={screen} marks={state.marks} isTouch={isTouch} isOpen={menu === "furniture"} onOpen={(isOpen) => setMenu(isOpen ? "furniture" : null)} />}
 
-      {isTouch && !needsPointer && !screen.cover && <TouchControls input={input} action={state.action} onMoves={() => setMenu("moves")} />}
+      {isTouch && !needsPointer && !screen.cover && <TouchControls input={input} action={state.action} flying={screen.flying} onMoves={() => setMenu("moves")} />}
+      {screen.flying && !screen.clock && !screen.cover && !state.popup && !needsPointer && <FlightBar flying={screen.flying} isTouch={isTouch} />}
       {!isTouch && !state.popup && !screen.cover && (!screen.gazing || menu) && <Dock tools={tools} />}
-      {!isTouch && hasHelp && !screen.fireside && !screen.dance && screen.dream === null && !needsPointer && !screen.cover && !screen.isHome && (
+      {!isTouch && hasHelp && !screen.flying && !screen.fireside && !screen.dance && screen.dream === null && !needsPointer && !screen.cover && !screen.isHome && (
         <p className="pointer-events-none absolute inset-x-0 bottom-[5.6rem] text-center text-sm font-semibold text-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.8)]">
           WASD to walk · Shift to run · Space to jump · E to use · F to speak · 1 to 6 for poses · mouse wheel to zoom{(!mouse.isWanted || mouse.isRefused) && " · drag to look"}
         </p>

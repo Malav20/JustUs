@@ -7,7 +7,7 @@ import { countHearts, friendshipOf } from "@/game/rules/progress";
 import { Arrow } from "./Arrow";
 import { PathCard } from "./PathCard";
 
-const panel = "rounded-2xl bg-slate-900/60 text-white shadow-lg backdrop-blur-md";
+export const panel = "rounded-2xl bg-slate-900/60 text-white shadow-lg backdrop-blur-md";
 
 interface HudProps {
   state: PlayState;

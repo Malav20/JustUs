@@ -1,12 +1,13 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Input } from "@/game/input";
+import type { ScreenState } from "@/game/play/stage";
 
 const REACH = 52; // how far the stick moves from its middle, in pixels
 
 /** A stick on the left and buttons on the right. The rest of the screen looks around. */
-export function TouchControls({ input, action, onMoves }: { input: Input; action: string | null; onMoves: () => void }) {
+export function TouchControls({ input, action, flying, onMoves }: { input: Input; action: string | null; flying: ScreenState["flying"]; onMoves: () => void }) {
   return (
     <>
       <Stick input={input} />
@@ -15,18 +16,33 @@ export function TouchControls({ input, action, onMoves }: { input: Input; action
           {action && <RoundButton label={action} icon="🐾" isBig isBright onPress={() => input.use()} />}
           <RoundButton label="Moves" icon="💫" onPress={onMoves} />
         </div>
-        <RoundButton label="Jump" icon="⬆️" isBig onPress={() => input.jump()} />
+        {flying?.isPilot ? <Climb input={input} isUp={flying.isUp} /> : <RoundButton label={flying?.isUp ? "Petals" : "Jump"} icon={flying?.isUp ? "🌸" : "⬆️"} isBig onPress={() => input.jump()} />}
       </div>
     </>
   );
 }
 
-function RoundButton({ label, icon, isBig, isBright, onPress }: { label: string; icon: string; isBig?: boolean; isBright?: boolean; onPress: () => void }) {
+/** Up and down in the balloon, for as long as a finger rests on them. */
+function Climb({ input, isUp }: { input: Input; isUp: boolean }) {
+  useEffect(() => () => input.climb(0), [input]);
+  // The button for down is gone after a landing, perhaps with the finger still on it
+  useEffect(() => { if (!isUp) input.climb(0); }, [input, isUp]);
+  return (
+    <div className="flex flex-col items-center gap-4">
+      <RoundButton label="Up" icon="🔥" isBig onPress={() => input.climb(1)} onLetGo={() => input.climb(0)} />
+      {isUp && <RoundButton label="Down" icon="⬇️" isBig onPress={() => input.climb(-1)} onLetGo={() => input.climb(0)} />}
+    </div>
+  );
+}
+
+function RoundButton({ label, icon, isBig, isBright, onPress, onLetGo }: { label: string; icon: string; isBig?: boolean; isBright?: boolean; onPress: () => void; onLetGo?: () => void }) {
   return (
     <button
       type="button"
       // At the first touch, not when the finger lifts: a jump can't wait
       onPointerDown={(e) => { e.preventDefault(); onPress(); }}
+      onPointerUp={onLetGo}
+      onPointerCancel={onLetGo}
       onContextMenu={(e) => e.preventDefault()}
       className={`pointer-events-auto flex touch-none select-none flex-col items-center justify-center rounded-full border-2 font-semibold text-white shadow-lg backdrop-blur-sm active:scale-95 ${isBig ? "h-24 w-24" : "h-[4.5rem] w-[4.5rem]"} ${isBright ? "border-amber-200 bg-amber-500/80" : "border-white/45 bg-slate-900/45 active:bg-slate-900/70"}`}
     >

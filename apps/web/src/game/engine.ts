@@ -291,10 +291,10 @@ export async function startGame(canvas: HTMLCanvasElement, options: GameOptions)
       partners.send({ type: "speak" });
     }
     const wasSwimming = me.isSwimming;
-    if (wishes.isJumping && !me.motion.isInAir) sound.play("jump");
+    if (wishes.isJumping && !me.motion.isInAir && !me.seat) sound.play("jump");
     let steering: Steering = { x: sin * move.y - cos * move.x, z: cos * move.y + sin * move.x, isRunning: input.isRunning, isJumping: wishes.isJumping };
     const dark = island.sky.uniforms.uDark.value;
-    const frame: Frame = { dt, seconds, dark, camera: view.camera.position, steering };
+    const frame: Frame = { dt, seconds, dark, camera: view.camera.position, steering, isSpeaking: wishes.isSpeaking };
     for (const part of parts) {
       frame.steering = steering;
       steering = part.update(frame) ?? steering;
@@ -384,7 +384,7 @@ export async function startGame(canvas: HTMLCanvasElement, options: GameOptions)
       renderer.dispose();
     },
   };
-  if (process.env.NODE_ENV === "development") Object.assign(window, { game: { ...game, renderer, scene, view, me, friend, island, options, partners, parts, carry, ball, race, stage, groundHeight } });
+  if (process.env.NODE_ENV === "development") Object.assign(window, { game: { ...game, renderer, picture, scene, view, me, friend, island, options, partners, parts, carry, ball, race, stage, groundHeight } });
   return game;
 }
 

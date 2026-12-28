@@ -66,6 +66,15 @@ export class Solids {
     return this.cells.get(this.key(this.cell(x), this.cell(z))) || [];
   }
 
+  /** Everything within reach of here, for something much bigger than an animal. */
+  around(x: number, z: number, reach: number): Solid[] {
+    const found = new Set<Solid>();
+    for (let i = this.cell(x - reach); i <= this.cell(x + reach); i++) {
+      for (let j = this.cell(z - reach); j <= this.cell(z + reach); j++) this.cells.get(this.key(i, j))?.forEach((solid) => found.add(solid));
+    }
+    return [...found];
+  }
+
   /** The highest surface here that something at height y can stand on, or -Infinity. */
   floorAt(x: number, z: number, y: number): number {
     let floor = -Infinity;
@@ -141,13 +150,14 @@ export class Solids {
 const clamp = (v: number, limit: number) => Math.max(-limit, Math.min(limit, v));
 
 /** Turned like a three.js object with this yaw. */
-function toLocal(solid: Solid, x: number, z: number): [number, number] {
+export function toLocal(solid: Solid, x: number, z: number): [number, number] {
   const dx = x - solid.x, dz = z - solid.z;
   if (solid.yaw === 0) return [dx, dz];
   const cos = Math.cos(solid.yaw), sin = Math.sin(solid.yaw);
   return [dx * cos - dz * sin, dx * sin + dz * cos];
 }
 
-function surfaceAt(solid: Solid, lz: number): number {
+/** How high its top is, so far from the ridge. */
+export function surfaceAt(solid: Solid, lz: number): number {
   return solid.rise ? solid.top + solid.rise * Math.max(0, 1 - Math.abs(lz) / solid.halfDepth) : solid.top;
 }

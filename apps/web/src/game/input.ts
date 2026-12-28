@@ -16,6 +16,8 @@ export class Input {
   private readonly held = new Set<string>();
   private readonly pointers = new Map<number, { x: number; y: number }>();
   private readonly stick = { x: 0, y: 0 };
+  /** The up and down buttons on the screen: 1, -1 or 0. */
+  private lift = 0;
   private wantsJump = false;
   private jumpedAt = -Infinity;
   private wantsUse = false;
@@ -37,7 +39,7 @@ export class Input {
       if (POSE_KEYS[e.code]) this.takeUp(POSE_KEYS[e.code]);
     }, { signal });
     window.addEventListener("keyup", (e) => this.held.delete(e.code), { signal });
-    window.addEventListener("blur", () => { this.held.clear(); this.pointers.clear(); }, { signal });
+    window.addEventListener("blur", () => { this.held.clear(); this.pointers.clear(); this.lift = 0; }, { signal });
 
     canvas.addEventListener("pointerdown", (e) => {
       this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -78,6 +80,7 @@ export class Input {
     this.wantsJump = true;
     this.jumpedAt = performance.now();
   }
+  climb(lift: number) { this.lift = lift; }
   use() { this.wantsUse = true; }
   speak() { this.wantsVoice = true; }
   takeUp(pose: PoseName) { this.pose = pose; }
@@ -100,6 +103,13 @@ export class Input {
   /** A diver goes up for as long as Space is held, and for a moment after each tap on the button. */
   get isRising(): boolean {
     return !this.isHeld && (this.held.has("Space") || performance.now() - this.jumpedAt < 650);
+  }
+
+  /** In the balloon: 1 is up, -1 is down, for as long as it is held. */
+  get climbing(): number {
+    if (this.isHeld) return 0;
+    const on = (...codes: string[]) => (codes.some((code) => this.held.has(code)) ? 1 : 0);
+    return on("Space") - on("ShiftLeft", "ShiftRight") || this.lift;
   }
 
   get isRunning(): boolean {
