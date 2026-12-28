@@ -1,0 +1,145 @@
+// The land, roads, kerbs and rails as triangles. The picture draws them and the wheels roll on them.
+
+import type { Ground } from "./ground.ts";
+import type { Road } from "./roads.ts";
+
+export interface Shape {
+  positions: Float32Array;
+  index: Uint32Array;
+  /** Only strips: metres along the road, metres from its middle (right is positive), and half its width. */
+  place?: Float32Array;
+}
+
+const FINE = 4, COARSE = 16; // metres, near the roads and far from them
+const TILE = 32; // squares
+
+/** From one end of the land to the other, with small steps where the roads are. */
+function lines(reach: number, from: number, to: number): number[] {
+  const list: number[] = [];
+  const add = (a: number, b: number, step: number) => {
+    const n = Math.max(1, Math.round((b - a) / step));
+    for (let i = 0; i < n; i++) list.push(a + ((b - a) * i) / n);
+  };
+  add(-reach, from, COARSE);
+  add(from, to, FINE);
+  add(to, reach, COARSE);
+  return [...list, reach];
+}
+
+/** The land as tiles, so that only what is in view has to be drawn. */
+export function landShapes(ground: Ground): Shape[] {
+  const { reach, fine } = ground.place;
+  const xs = lines(reach, fine.x[0], fine.x[1]), zs = lines(reach, fine.z[0], fine.z[1]);
+  const heights = zs.map((z) => xs.map((x) => ground.heightAt(x, z)));
+  const tiles: Shape[] = [];
+  for (let i0 = 0; i0 < zs.length - 1; i0 += TILE) for (let j0 = 0; j0 < xs.length - 1; j0 += TILE) {
+    const [i1, j1] = [Math.min(zs.length - 1, i0 + TILE), Math.min(xs.length - 1, j0 + TILE)];
+    const wide = j1 - j0 + 1, positions: number[] = [], index: number[] = [];
+    for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) positions.push(xs[j], heights[i][j], zs[i]);
+    for (let i = 0; i < i1 - i0; i++) for (let j = 0; j < wide - 1; j++) {
+      const a = i * wide + j, b = a + 1, c = a + wide, d = c + 1;
+      index.push(...((i + j) % 2 ? [a, c, b, b, c, d] : [a, c, d, a, d, b]));
+    }
+    tiles.push({ positions: new Float32Array(positions), index: new Uint32Array(index) });
+  }
+  return tiles;
+}
+
+interface Strip {
+  /** Across the road at each sample: metres from its middle and how far above the land. */
+  profile(i: number): [across: number, lift: number][];
+  /** Whether there is a strip at this sample. */
+  isOn?(i: number): boolean;
+  /** "road" follows the road's own surface, "land" the hills. */
+  on: "road" | "land";
+}
+
+/** A band along a road. */
+export function stripShape(ground: Ground, road: Road, { profile, isOn, on }: Strip): Shape {
+  const positions: number[] = [], place: number[] = [], index: number[] = [];
+  const rows = road.isClosed ? road.count + 1 : road.count;
+  let before = -1;
+  for (let k = 0; k < rows; k++) {
+    const i = road.step(k, 0), along = k * road.spacing;
+    if (isOn && !isOn(i)) {
+      before = -1;
+      continue;
+    }
+    const points = profile(i), first = positions.length / 3;
+    for (const [across, lift] of points) {
+      const { x, y, z } = road.at(i * road.spacing, across);
+      positions.push(x, (on === "road" ? y : ground.heightAt(x, z)) + lift, z);
+      place.push(along, across, road.half[i]);
+    }
+    if (before >= 0) for (let j = 0; j < points.length - 1; j++) {
+      const a = before + j, b = a + 1, c = first + j, d = c + 1;
+      index.push(a, b, d, a, d, c);
+    }
+    before = first;
+  }
+  return { positions: new Float32Array(positions), index: new Uint32Array(index), place: new Float32Array(place) };
+}
+
+const ROAD_LIFT = 0.02;
+
+export const roadShape = (ground: Ground, road: Road): Shape =>
+  stripShape(ground, road, { on: "road", profile: (i) => [-1, -0.75, -0.4, 0, 0.4, 0.75, 1].map((share) => [share * road.half[i], ROAD_LIFT]) });
+
+export const kerbShape = (ground: Ground, road: Road, side: 0 | 1): Shape => {
+  const sign = side ? 1 : -1;
+  return stripShape(ground, road, {
+    on: "road", isOn: (i) => road.kerb[side][i] > 0.1,
+    profile: (i) => {
+      const high = Math.min(1, road.kerb[side][i] * 1.5);
+      const points = [[-0.02, 0.02], [0.18, 0.045], [0.6, 0.06], [1.0, 0.05], [1.12, -0.03]].map(([out, lift]): [number, number] => [sign * (road.half[i] + out), ROAD_LIFT + (lift - 0.02) * high]);
+      return side ? points : points.reverse();
+    },
+  });
+};
+
+export const gravelShape = (ground: Ground, road: Road, side: 0 | 1): Shape => {
+  const sign = side ? 1 : -1;
+  return stripShape(ground, road, {
+    on: "land", isOn: (i) => road.gravel[side][i] > 0.04,
+    profile: (i) => {
+      const { from, to } = road.trapAt(i, side);
+      const points = [0, 0.15, 0.3, 0.5, 0.7, 0.85, 1].map((t): [number, number] => [sign * (road.half[i] + from + (to - from) * t), 0.015]);
+      return side ? points : points.reverse();
+    },
+  });
+};
+
+export interface RailPost { x: number; y: number; z: number; heading: number }
+
+/** The rails beside a track: lines of points, with gaps where another road or an open area is. */
+export function railLines(ground: Ground, road: Road): RailPost[][] {
+  const lines: RailPost[][] = [];
+  if (road.kind !== "track") return lines;
+  for (const side of [0, 1] as const) {
+    let line: RailPost[] = [];
+    const end = () => { if (line.length > 3) lines.push(line); line = []; };
+    for (let k = 0; k <= road.count; k += 2) {
+      const i = road.step(k, 0);
+      const out = road.half[i] + 5.5 + 14 * road.gravel[side][i];
+      const { x, z, heading } = road.at(i * road.spacing, side ? out : -out);
+      const spot = road.find(x, z), other = ground.nearest(x, z, road);
+      const isFree = ground.outsidePads(x, z) > 24
+        // The other arm of a bend, or a road that joins here
+        && (!spot || Math.abs(spot.across) > out - 1.2)
+        && (!other || Math.abs(other.across) - other.half > 9);
+      if (isFree) line.push({ x, y: ground.heightAt(x, z), z, heading });
+      else end();
+    }
+    end();
+  }
+  return lines;
+}
+
+/** Where the traffic cones stand on the open area: a slalom and a circle. */
+export function conePlaces(ground: Ground): { x: number; z: number }[] {
+  const pad = ground.place.pads[0];
+  if (!pad) return [];
+  const slalom = Array.from({ length: 7 }, (_, i) => ({ x: pad.x + 60 - i * 14, z: pad.z + pad.deep / 2 - 14 }));
+  const circle = Array.from({ length: 14 }, (_, i) => ({ x: pad.x - 42 + Math.sin((i / 14) * 2 * Math.PI) * 9, z: pad.z - 8 + Math.cos((i / 14) * 2 * Math.PI) * 9 }));
+  return [...slalom, ...circle];
+}

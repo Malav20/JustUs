@@ -1,0 +1,99 @@
+// The land: hills, with the roads laid into them. Every place has one height and one surface, the same
+// for the picture and for the wheels.
+
+import { Road, type RoadPlan, type RoadSpot } from "./roads.ts";
+import { SURFACES, type Surface } from "./surfaces.ts";
+
+/** A flat paved area. */
+export interface Pad { x: number; z: number; wide: number; deep: number; y: number }
+
+export interface Place {
+  id: string;
+  name: string;
+  roads: RoadPlan[];
+  pads: Pad[];
+  /** Half the width of the land in both directions. */
+  reach: number;
+  /** Where the roads are, and the land needs more detail: from and to. */
+  fine: { x: [number, number]; z: [number, number] };
+  hills(x: number, z: number): number;
+  /** Where cars start, one after the other. */
+  starts: { x: number; z: number; heading: number }[];
+}
+
+const BESIDE = 7; // the land goes on as flat as the road for this far
+const SLOPE = 30; // and then needs this far to become a hill again
+const smooth = (t: number) => { const c = Math.max(0, Math.min(1, t)); return c * c * (3 - 2 * c); };
+
+export class Ground {
+  readonly place: Place;
+  readonly roads: Road[];
+
+  constructor(place: Place) {
+    this.place = place;
+    this.roads = place.roads.map((plan) => new Road(plan));
+  }
+
+  /** How far outside the pad a place is. Negative inside. */
+  private static outside({ x, z, wide, deep }: Pad, px: number, pz: number): number {
+    const dx = Math.abs(px - x) - wide / 2, dz = Math.abs(pz - z) - deep / 2;
+    return dx > 0 && dz > 0 ? Math.hypot(dx, dz) : Math.max(dx, dz);
+  }
+
+  heightAt(x: number, z: number): number {
+    let height = this.place.hills(x, z);
+    for (const pad of this.place.pads) {
+      const out = Ground.outside(pad, x, z);
+      if (out < SLOPE + 3) height += (pad.y - height) * (1 - smooth((out - 3) / SLOPE));
+    }
+    // Where two roads are close, the nearer one counts more
+    let sum = 0, all = 0, most = 0;
+    for (const road of this.roads) {
+      const spot = road.find(x, z);
+      if (!spot) continue;
+      const out = Math.abs(spot.across) - spot.half;
+      const share = 1 - smooth((out - BESIDE) / SLOPE);
+      if (share <= 0) continue;
+      const level = Math.sign(spot.across) * Math.min(Math.abs(spot.across), spot.half + BESIDE);
+      const bank = spot.across ? (spot.height - road.at(spot.along).y) / spot.across : 0;
+      const weight = share / Math.max(0.5, out + 1) ** 2;
+      const exact = road.at(spot.along).y + bank * level;
+      const isAway = smooth((out - 1) / 14);
+      sum += (isAway ? exact + (road.heightAround(x, z) - exact) * isAway : exact) * weight;
+      all += weight;
+      most = Math.max(most, share);
+    }
+    return all ? height + (sum / all - height) * most : height;
+  }
+
+  surfaceAt(x: number, z: number): Surface {
+    let isGravel = false;
+    for (const road of this.roads) {
+      const spot = road.find(x, z);
+      const cover = spot && road.coverAt(spot);
+      if (cover === "road") return SURFACES.asphalt;
+      if (cover === "kerb") return SURFACES.kerb;
+      if (cover === "gravel") isGravel = true;
+    }
+    if (this.isPaved(x, z)) return SURFACES.asphalt;
+    return isGravel ? SURFACES.gravel : SURFACES.grass;
+  }
+
+  isPaved(x: number, z: number): boolean {
+    return this.place.pads.some((pad) => Ground.outside(pad, x, z) <= 0);
+  }
+
+  outsidePads(x: number, z: number): number {
+    return Math.min(Infinity, ...this.place.pads.map((pad) => Ground.outside(pad, x, z)));
+  }
+
+  /** The nearest road, measured from its edge. */
+  nearest(x: number, z: number, except?: Road): RoadSpot | null {
+    let best: RoadSpot | null = null;
+    for (const road of this.roads) {
+      const spot = road === except ? null : road.find(x, z);
+      if (spot && (!best || Math.abs(spot.across) - spot.half < Math.abs(best.across) - best.half)) best = spot;
+    }
+    return best;
+  }
+}

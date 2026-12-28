@@ -11,6 +11,9 @@ const world = new PhysicsWorld(kit);
 world.addBox({ x: 20000, y: 2, z: 20000 }, { x: 0, y: -1, z: 0 });
 let last = null;
 
+/** Another world in the same engine, for a test with a real place. */
+export const makeWorld = () => new PhysicsWorld(kit);
+
 export function track(id, { wetness = 0, surface = SURFACES.asphalt } = {}) {
   last?.dispose();
   world.wetness = wetness;

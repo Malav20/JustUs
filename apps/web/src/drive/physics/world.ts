@@ -33,7 +33,8 @@ export class PhysicsWorld {
   wetness = 0;
   private readonly jolt: Jolt.JoltInterface;
   private readonly parts = new Set<Stepping>();
-  private left = 0;
+  /** Time that has gone by, but not yet in a step. While stepping: what is left to do. */
+  left = 0;
   /** How far the picture is between the last two steps, from 0 to 1. */
   share = 0;
 
@@ -75,8 +76,10 @@ export class PhysicsWorld {
       steps = MOST_STEPS;
       this.left = steps * STEP;
     }
-    for (let i = 0; i < steps; i++) this.step();
-    this.left -= steps * STEP;
+    for (let i = 0; i < steps; i++) {
+      this.step();
+      this.left -= STEP;
+    }
     this.share = Math.min(1, this.left / STEP);
   }
 
