@@ -19,6 +19,7 @@ import { StarMap } from "./StarMap";
 import { EnterScreen } from "./EnterScreen";
 import { Dream, EffectBadge, Fireside } from "./Fireside";
 import { HomePanel } from "./HomePanel";
+import { useKeyboardRoom } from "./keyboard";
 import { Hearts, Hud } from "./Hud";
 import { Journal, putOn, type JournalPage } from "./Journal";
 import { MovesMenu } from "./MovesMenu";
@@ -27,6 +28,7 @@ import { Popups } from "./Popups";
 import { loadCallVolume, loadLook, loadMarks, loadMouseLook, loadRecords, loadVolume, playAs, saveCallVolume, saveLook, saveMarks, saveMouseLook, saveRecords, saveVolume, tabId, whoAmI, type MyLook } from "./saved";
 import { FlightBar } from "./FlightBar";
 import { TouchControls } from "./TouchControls";
+import { TurnPhone } from "./TurnPhone";
 
 const isDevelopment = process.env.NODE_ENV === "development";
 
@@ -95,6 +97,7 @@ export default function CatGame() {
           person: whoAmI(),
           friend: friend ? { coat: friend, eyes: null, collar: "#3a7bd5" } : null,
           isTouch: touch,
+          isPhone: touch && Math.min(window.innerWidth, window.innerHeight) < 500,
           isMouseLook: loadMouseLook(),
           time: options.has("time") ? Number(options.get("time")) : null,
           onSave: (all) => { if (!isFresh) saveMarks(partyId, all); },
@@ -146,6 +149,7 @@ export default function CatGame() {
         </p>
       )}
       {running && <Screens running={running} isTouch={isTouch} options={options!} />}
+      {isTouch && <TurnPhone />}
     </div>
   );
 }
@@ -176,6 +180,7 @@ function Screens({ running, isTouch, options }: { running: Running; isTouch: boo
   const [hasHelp, setHasHelp] = useState(true);
   const [isFlash, setIsFlash] = useState(false);
   const close = useCallback(() => setMenu(null), []);
+  useKeyboardRoom();
   const myName = withEmoji(name) || "Your friend";
 
   // ── going in ──────────────────────────────────────────────────────────────
@@ -325,11 +330,11 @@ function Screens({ running, isTouch, options }: { running: Running; isTouch: boo
     <>
       {/* Nothing in front of the stars: the goal is the first thing in there */}
       <div className={`contents ${screen.gazing ? "[&>*:first-child]:hidden" : ""}`}>
-      <Hud state={state} screen={screen} compass={quests.compass} friendCompass={game.friendCompass} pathCompass={game.pathCompass} noteCompass={game.noteCompass} isTouch={isTouch} onJournal={() => openJournal("story")} onPaths={() => openJournal("us")} onAnswer={(isYes) => game.together.answer(isYes)} />
+      <Hud state={state} screen={screen} compass={quests.compass} friendCompass={game.friendCompass} pathCompass={game.pathCompass} noteCompass={game.noteCompass} isTouch={isTouch} isAside={needsPointer} onJournal={() => openJournal("story")} onPaths={() => openJournal("us")} onAnswer={(isYes) => game.together.answer(isYes)} />
       </div>
-      <div className="absolute right-[max(1rem,env(safe-area-inset-right))] top-[max(1rem,env(safe-area-inset-top))] flex gap-2">
+      <div className="absolute right-[max(1rem,env(safe-area-inset-right))] top-[max(1rem,env(safe-area-inset-top))] flex gap-2 phone:top-[max(0.5rem,env(safe-area-inset-top))] phone:[zoom:0.8]">
         {isTouch && <button type="button" aria-label="Take a photo" onClick={(e) => { e.currentTarget.blur(); game.takePhoto(); }} className={round}>📸</button>}
-        {isTouch && <button type="button" aria-label="Choose your animal" onClick={(e) => { e.currentTarget.blur(); setMenu(menu === "animal" ? null : "animal"); }} className={`${round} hidden sm:grid`}>🐾</button>}
+        {isTouch && <button type="button" aria-label="Choose your animal" onClick={(e) => { e.currentTarget.blur(); setMenu(menu === "animal" ? null : "animal"); }} className={`${round} hidden sm:grid phone:hidden`}>🐾</button>}
         <button
           type="button"
           onClick={(e) => { e.currentTarget.blur(); openJournal("today"); }}

@@ -25,7 +25,7 @@ export function HomePanel({ home, screen, marks, isTouch, isOpen, onOpen }: Home
   const { placing, records } = screen;
   if (placing) {
     return (
-      <div className={`absolute left-1/2 flex -translate-x-1/2 items-center gap-2 ${isTouch ? "bottom-[13rem]" : "bottom-[5.6rem]"}`}>
+      <div className={`absolute left-1/2 flex -translate-x-1/2 items-center gap-2 phone:whitespace-nowrap phone:[zoom:0.8] ${isTouch ? "bottom-[13rem] phone:bottom-5" : "bottom-[5.6rem]"}`}>
         <span className="hidden rounded-full bg-slate-900/60 px-4 py-3 text-[15px] font-semibold text-white sm:inline">{placing.name}</span>
         <button type="button" onClick={() => home.turn()} className={`${pill} bg-white text-slate-900`}>↻ Turn{key("R")}</button>
         <button type="button" onClick={() => home.putDown()} className={`${pill} bg-amber-400 text-slate-900`}>Put it here{key("E")}</button>
@@ -36,15 +36,15 @@ export function HomePanel({ home, screen, marks, isTouch, isOpen, onOpen }: Home
   const owned = FURNITURE.filter((item) => item.isOwned(marks));
   return (
     <>
-      <button type="button" onClick={() => onOpen(!isOpen)} className={`absolute left-1/2 -translate-x-1/2 ${pill} bg-slate-900/65 text-white ${isTouch ? "bottom-8" : "bottom-[5.6rem]"}`}>
+      <button type="button" onClick={() => onOpen(!isOpen)} className={`absolute left-1/2 -translate-x-1/2 ${pill} bg-slate-900/65 text-white phone:[zoom:0.8] ${isTouch ? "bottom-8 phone:bottom-5 phone:left-[47%]" : "bottom-[5.6rem]"}`}>
         🛋️ Furnish <span className="text-amber-200">{owned.length} of {FURNITURE.length}</span>{key("B")}
       </button>
       {isOpen && (
         <div className={`${beside} ${isTouch ? "" : aboveDock}`}>
-          <div role="dialog" aria-label="Furniture" className={`${besidePanel} overflow-y-auto rounded-3xl bg-[#fffaf0] p-5 text-slate-800 shadow-2xl`}>
+          <div role="dialog" aria-label="Furniture" className={`${besidePanel} overflow-y-auto rounded-3xl bg-[#fffaf0] p-5 phone:p-4 text-slate-800 shadow-2xl`}>
             <h2 className="text-lg font-bold text-[#8a4f1d]">Furnish your cottage</h2>
-            <p className="mt-1 text-base">Pick something, walk to its place, and put it down. You both see the same room.</p>
-            <ul className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3">
+            <p className="mt-1 text-base phone:text-sm">Pick something, walk to its place, and put it down. You both see the same room.</p>
+            <ul className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3 phone:grid-cols-3">
               {FURNITURE.map((item) => {
                 const isOwned = item.isOwned(marks);
                 const isStanding = isOwned && (records.has(`home-${item.id}`) ? readRecord(records, "home", item.id) !== null : item.id === "rug" || item.id === "bed");

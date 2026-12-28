@@ -22,7 +22,7 @@ export function DanceBar({ together, screen, isTouch }: { together: Together; sc
   const { song, mine, theirs, inStep, share, call, streak } = dance;
   const words = call !== null ? `The band calls: ${DANCE_STEPS[call].name}!` : streak > 1 ? `In step, ${streak} times in a row!` : streak === 1 ? "In step!" : "Dance the same step to be in step";
   return (
-    <div className={`absolute left-1/2 w-[min(27rem,calc(100vw-2rem))] -translate-x-1/2 rounded-3xl bg-slate-900/75 p-3 text-center text-white shadow-2xl backdrop-blur-md ${isTouch ? "bottom-[13rem] landscape:bottom-[max(1rem,env(safe-area-inset-bottom))] landscape:w-[min(24rem,44vw)]" : "bottom-24"}`}>
+    <div className={`absolute left-1/2 w-[min(27rem,calc(100vw-2rem))] -translate-x-1/2 rounded-3xl bg-slate-900/75 p-3 text-center text-white shadow-2xl backdrop-blur-md phone:[zoom:0.8] ${isTouch ? "bottom-[13rem] landscape:bottom-[max(1rem,env(safe-area-inset-bottom))] landscape:w-[min(24rem,44vw)]" : "bottom-24"}`}>
       <div className="flex items-center gap-3 px-1 text-sm font-semibold">
         <span className="truncate text-amber-200">🎵 {song}</span>
         <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/20"><span className="block h-full rounded-full bg-amber-300 transition-[width] duration-700" style={{ width: `${share * 100}%` }} /></span>

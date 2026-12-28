@@ -21,11 +21,11 @@ export function Arrow({ compass, color = "fill-amber-300" }: { compass: { curren
     return () => clearInterval(timer);
   }, [compass]);
   return (
-    <span ref={box} className="flex w-11 shrink-0 flex-col items-center" aria-hidden="true">
-      <span ref={arrow} className="block h-7 w-7">
+    <span ref={box} className="flex w-11 phone:w-7 shrink-0 flex-col items-center" aria-hidden="true">
+      <span ref={arrow} className="block h-7 w-7 phone:h-4 phone:w-4">
         <svg viewBox="0 0 24 24" className={`h-full w-full ${color}`}><path d="M12 2 20 21 12 16.5 4 21z" /></svg>
       </span>
-      <span ref={metres} className="mt-0.5 whitespace-nowrap text-xs font-semibold text-amber-200" />
+      <span ref={metres} className="mt-0.5 whitespace-nowrap text-xs phone:mt-0 phone:text-[10px] font-semibold text-amber-200" />
     </span>
   );
 }

@@ -213,7 +213,8 @@ export function makeBody(coat: Coat): AnimalBody {
   furMesh.receiveShadow = true;
   for (const mesh of [skinMesh, furMesh]) {
     mesh.bind(skeleton, new THREE.Matrix4());
-    mesh.frustumCulled = false; // its bounds are those of the resting body
+    // So that nothing is drawn behind your back. Wide enough for every pose, a leap and a long tail
+    mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.4, 0), 2);
     group.add(mesh);
   }
 

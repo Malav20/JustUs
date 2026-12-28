@@ -8,6 +8,8 @@ import type { Walker } from "./walker";
 
 const UNDER_M = 0.3; // the lens is never right at the water, which would cut the picture in two
 const PANEL_PX = 600; // the panels' width with their margin (see beside.ts)
+const PHONE_PANEL_PX = 355; // on a phone they are smaller
+const CALL_PX = 110; // the call on the right, a good part of what is left there
 
 /** Where the animal has to be so that a panel doesn't cover it. */
 export interface Room {
@@ -148,8 +150,10 @@ export class FollowCamera {
     const { room, camera, shift } = this;
     const ease = 1 - Math.exp(-5 * dt);
     const isUpright = camera.aspect <= 1.15;
-    const width = Math.min(PANEL_PX / window.innerWidth, 0.58);
-    const x = room?.place === "beside" && !isUpright ? -width / 2 : 0;
+    const isPhone = window.innerHeight < 500;
+    const width = isPhone ? Math.max(PHONE_PANEL_PX / window.innerWidth, 0.46) : Math.min(PANEL_PX / window.innerWidth, 0.58);
+    const call = isPhone ? CALL_PX / window.innerWidth : 0;
+    const x = room?.place === "beside" && !isUpright ? -(width - call) / 2 : 0;
     const y = !room ? 0 : room.place === "above" ? (room.isFacing ? 0.24 : 0.12) : isUpright ? 0.33 : 0;
     shift.x += (x - shift.x) * ease;
     shift.y += (y - shift.y) * ease;
@@ -162,7 +166,7 @@ export class FollowCamera {
       // A little from the side. The turn is fixed at the start, so that it can't flip halfway
       const turn = walker.heading + Math.PI + 0.5 - this.yaw;
       if (this.faceShare < 0.01) this.faceTurn = Math.atan2(Math.sin(turn), Math.cos(turn));
-      this.faceMetres = (room.place === "above" ? 3.8 : isUpright ? 4.6 : 3.2) * walker.size;
+      this.faceMetres = (room.place === "above" ? 3.8 : isUpright || isPhone ? 4.6 : 3.2) * walker.size;
     }
     this.faceShare += ((room?.isFacing ? 1 : 0) - this.faceShare) * ease;
     return this.faceShare < 0.005 ? 0 : this.faceShare;

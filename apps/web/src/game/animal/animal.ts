@@ -109,7 +109,8 @@ export class Animal {
   /** Fur and whiskers cost the most to draw and can't be seen from afar. */
   setDistance(metres: number, quality = 1) {
     const share = 1 / (1 + (Math.max(0, metres - 3) / 5) ** 2);
-    this.body.setFur(metres > 40 ? 0 : Math.max(0.13, share * quality));
+    const farthest = Math.min(40, 160 * quality ** 2); // on a phone it is too small to see much sooner
+    this.body.setFur(metres > farthest ? 0 : Math.max(0.13, share * quality));
     this.face.setDetail(metres < 14);
   }
 

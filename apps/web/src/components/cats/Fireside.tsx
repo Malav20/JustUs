@@ -18,7 +18,7 @@ export function Fireside({ fireside, isTouch, onCook, onNext }: FiresideProps) {
   const key = (name: string) => !isTouch && <kbd className="ml-2 rounded bg-slate-900/20 px-1.5 text-xs font-bold">{name}</kbd>;
   const pill = "min-h-[48px] rounded-full px-5 text-[15px] font-bold";
   return (
-    <div className={`absolute left-1/2 w-[min(32rem,calc(100vw-2rem))] -translate-x-1/2 text-center ${isTouch ? "bottom-[max(1rem,env(safe-area-inset-bottom))] landscape:w-[min(27rem,46vw)]" : "bottom-24"}`}>
+    <div className={`absolute left-1/2 w-[min(32rem,calc(100vw-2rem))] -translate-x-1/2 text-center phone:[zoom:0.8] ${isTouch ? "bottom-[max(1rem,env(safe-area-inset-bottom))] landscape:w-[min(27rem,46vw)]" : "bottom-24"}`}>
       {fireside.question && (
         <p key={fireside.question} aria-live="polite" className={`mb-2.5 animate-[toast_0.5s_ease-out] rounded-3xl px-6 py-4 ${panel}`}>
           <span className="block text-sm font-semibold text-amber-200">Ask each other</span>
@@ -44,7 +44,7 @@ export function EffectBadge({ effect, isTouch }: { effect: NonNullable<ScreenSta
   if (!what) return null;
   const minutes = Math.max(1, Math.ceil((effect.until - now) / 60_000));
   return (
-    <p className={`pointer-events-none absolute left-[max(1rem,env(safe-area-inset-left))] flex items-center gap-2.5 rounded-full px-4 py-2 text-sm font-semibold ${isTouch ? "top-[45%]" : "bottom-4"} ${panel}`}>
+    <p className={`pointer-events-none absolute left-[max(1rem,env(safe-area-inset-left))] flex items-center gap-2.5 rounded-full px-4 py-2 text-sm font-semibold phone:[zoom:0.8] ${isTouch ? "top-[45%]" : "bottom-4"} ${panel}`}>
       <span aria-hidden="true" className="text-xl leading-none">{what.icon}</span>
       <span>{what.text}</span>
       <span className="text-amber-200">{minutes} min</span>

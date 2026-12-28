@@ -59,25 +59,30 @@ export interface JournalProps {
 
 export function Journal(props: JournalProps) {
   const { page, onPage, state, onClose, volume, onVolume, callVolume, onCallVolume, screen } = props;
+  // On a phone the row of pages is wider than the screen
+  const tabs = useRef<HTMLDivElement>(null);
+  useEffect(() => { tabs.current?.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest", inline: "center" }); }, [page]);
   return (
     <div className={`${beside} ${props.isTouch ? "" : aboveDock}`}>
       <div role="dialog" aria-label="Journal" className={`${besidePanel} flex flex-col overflow-hidden rounded-3xl bg-[#fffaf0] text-slate-800 shadow-2xl`}>
-        <div className="flex items-center gap-0.5 bg-[#ecd3a4] p-1.5">
+        <div className="flex items-center gap-0.5 bg-[#ecd3a4] p-1.5 phone:p-1">
+          <div ref={tabs} className="flex min-w-0 flex-1 gap-0.5 phone:overflow-x-auto phone:[scrollbar-width:none] phone:[&::-webkit-scrollbar]:hidden">
           {PAGES.map(({ id, name, icon }) => (
             <button
               key={id}
               type="button"
               aria-current={page === id ? "page" : undefined}
               onClick={() => onPage(id)}
-              className={`flex min-h-[52px] min-w-0 flex-1 flex-col items-center justify-center rounded-2xl text-xs font-bold ${page === id ? "bg-[#fffaf0] text-[#8a4f1d]" : "text-[#6f4a24] hover:bg-white/40"}`}
+              className={`flex min-h-[52px] min-w-0 flex-1 flex-col phone:min-h-[48px] phone:w-[3.9rem] phone:flex-none items-center justify-center rounded-2xl text-xs font-bold ${page === id ? "bg-[#fffaf0] text-[#8a4f1d]" : "text-[#6f4a24] hover:bg-white/40"}`}
             >
               <span aria-hidden="true" className="text-xl leading-tight">{icon}</span>
               {name}
             </button>
           ))}
+          </div>
           <button type="button" onClick={onClose} aria-label="Close" className="h-12 w-10 shrink-0 rounded-2xl text-2xl font-bold text-[#6f4a24] hover:bg-white/40">×</button>
         </div>
-        <div key={page} className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-5">
+        <div key={page} className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-5 phone:p-4">
           {page === "today" && <Today state={state} screen={screen} />}
           {page === "story" && <Story state={state} />}
           {page === "finds" && <Finds state={state} screen={screen} />}
@@ -87,7 +92,7 @@ export function Journal(props: JournalProps) {
           {page === "photos" && <Photos count={screen.photos} />}
           {page === "wardrobe" && <Wardrobe {...props} />}
         </div>
-        <div className="flex flex-wrap gap-x-8 border-t border-[#ecd9b4] px-6 py-2 text-sm font-semibold text-[#6f4a24]">
+        <div className={`flex flex-wrap gap-x-8 border-t border-[#ecd9b4] px-6 py-2 text-sm font-semibold text-[#6f4a24] phone:justify-between phone:gap-x-3 phone:px-4 phone:py-1 ${page === "today" ? "" : "phone:hidden"}`}>
           <Slider name="Game sound" value={volume} onChange={onVolume} />
           {callVolume !== null && <Slider name="Voices" value={callVolume} onChange={onCallVolume} />}
         </div>
@@ -98,9 +103,9 @@ export function Journal(props: JournalProps) {
 
 function Slider({ name, value, onChange }: { name: string; value: number; onChange: (value: number) => void }) {
   return (
-    <label className="flex items-center gap-3">
+    <label className="flex items-center gap-3 phone:gap-2 phone:text-xs">
       {name}
-      <input type="range" min={0} max={1} step={0.05} value={value} onChange={(e) => onChange(Number(e.target.value))} className="h-9 w-36 accent-[#c9762b]" />
+      <input type="range" min={0} max={1} step={0.05} value={value} onChange={(e) => onChange(Number(e.target.value))} className="h-9 w-36 accent-[#c9762b] phone:w-24" />
     </label>
   );
 }

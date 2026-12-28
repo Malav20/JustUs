@@ -26,24 +26,24 @@ export function CookPanel({ meals, screen, marks, isTouch, onClose }: CookPanelP
   return (
     <div className={`${beside} ${isTouch ? "" : aboveDock}`}>
       <div role="dialog" aria-label="Cook something" className={`${besidePanel} flex flex-col overflow-hidden rounded-3xl bg-[#fffaf0] text-slate-800 shadow-2xl`}>
-        <div className="flex items-center justify-between bg-[#ecd3a4] py-1.5 pl-5 pr-2">
+        <div className="flex items-center justify-between bg-[#ecd3a4] py-1.5 pl-5 pr-2 phone:py-0">
           <h2 className="text-lg font-bold text-[#8a4f1d]">What shall we cook?</h2>
           <button type="button" onClick={onClose} aria-label="Close" className="h-12 w-12 rounded-2xl text-2xl font-bold text-[#6f4a24] hover:bg-white/40">×</button>
         </div>
         <Shelf count={count} />
-        <ul className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain px-4 pb-4 pt-1">
+        <ul className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain px-4 pb-4 pt-1 phone:px-3">
           {dishes.map((dish) => {
             const isPossible = isReady(dish);
             const isKnown = marks.has(`dish-${dish.id}`);
             return (
-              <li key={dish.id} className={`flex items-center gap-3 rounded-2xl px-3.5 py-2.5 ${isPossible ? "bg-[#f6e3b8]" : "bg-[#f9f1df]"}`}>
+              <li key={dish.id} className={`flex items-center gap-3 rounded-2xl px-3.5 py-2.5 phone:px-3 phone:py-2 ${isPossible ? "bg-[#f6e3b8]" : "bg-[#f9f1df]"}`}>
                 <span aria-hidden="true" className={`text-4xl ${isPossible ? "" : "opacity-45"}`}>{dish.icon}</span>
                 <span className="min-w-0 flex-1">
                   <span className="block text-base font-bold">{dish.name}{!isKnown && <span className="ml-2 rounded-full bg-rose-500 px-2 py-0.5 text-xs font-bold text-white">New</span>}</span>
                   <Needs dish={dish} count={count} />
                   <span className="mt-0.5 block text-sm text-slate-600"><span aria-hidden="true">{EFFECTS[dish.effect].icon}</span> {EFFECTS[dish.effect].text}</span>
                 </span>
-                <button type="button" disabled={!isPossible} onClick={() => meals.cook(dish.id)} className="min-h-[48px] rounded-full bg-[#c9762b] px-5 text-base font-bold text-white hover:bg-[#b4671f] disabled:bg-[#e3d3b2] disabled:text-[#8b7856]">Cook</button>
+                <button type="button" disabled={!isPossible} onClick={() => meals.cook(dish.id)} className="min-h-[48px] rounded-full bg-[#c9762b] px-5 phone:px-4 text-base font-bold text-white hover:bg-[#b4671f] disabled:bg-[#e3d3b2] disabled:text-[#8b7856]">Cook</button>
               </li>
             );
           })}
@@ -56,11 +56,11 @@ export function CookPanel({ meals, screen, marks, isTouch, onClose }: CookPanelP
 /** Everything in the pantry, in one row. */
 export function Shelf({ count }: { count: (id: Parameters<typeof countOf>[1]) => number }) {
   return (
-    <ul aria-label="In the pantry" className="flex flex-wrap gap-1.5 px-4 py-3">
+    <ul aria-label="In the pantry" className="flex flex-wrap gap-1.5 px-4 py-3 phone:gap-1 phone:px-3 phone:py-2 phone:shrink-0 phone:flex-nowrap phone:overflow-x-auto phone:[scrollbar-width:none] phone:[&::-webkit-scrollbar]:hidden">
       {FOODS.map((food) => {
         const n = count(food.id);
         return (
-          <li key={food.id} title={`${food.name}. ${food.where}`} className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-sm font-bold ${n ? "bg-[#f3e2bd]" : "bg-[#f9f1df] text-slate-400"}`}>
+          <li key={food.id} title={`${food.name}. ${food.where}`} className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-sm font-bold phone:px-2 phone:py-0.5 phone:shrink-0 ${n ? "bg-[#f3e2bd]" : "bg-[#f9f1df] text-slate-400"}`}>
             <span aria-hidden="true" className={`text-lg leading-none ${n ? "" : "opacity-35 grayscale"}`}>{food.icon}</span>
             <span className="sr-only">{food.name}</span>{n}
           </li>
@@ -100,7 +100,7 @@ function Pot({ dish, since, isTouch, onTake }: { dish: Dish; since: number; isTo
     return () => cancelAnimationFrame(frame);
   }, [since]);
   return (
-    <div className={`absolute left-1/2 w-[min(26rem,calc(100vw-2rem))] -translate-x-1/2 rounded-3xl bg-slate-900/85 p-5 text-center text-white shadow-2xl backdrop-blur-md ${isTouch ? "bottom-[max(1rem,env(safe-area-inset-bottom))]" : "bottom-24"}`}>
+    <div className={`absolute left-1/2 w-[min(26rem,calc(100vw-2rem))] -translate-x-1/2 rounded-3xl bg-slate-900/85 p-5 text-center text-white shadow-2xl backdrop-blur-md phone:p-3 phone:[zoom:0.8] ${isTouch ? "bottom-[max(1rem,env(safe-area-inset-bottom))]" : "bottom-24"}`}>
       <p className="text-lg font-bold"><span aria-hidden="true" className="mr-1.5 inline-block animate-bounce text-3xl">{dish.icon}</span> {dish.name}</p>
       <div className="relative mt-3 h-7 overflow-visible rounded-full" style={{ background: `linear-gradient(90deg, #f6d9d2 0%, #f3c98a ${GOLDEN[0] * 100 - 8}%, #ffc933 ${GOLDEN[0] * 100}%, #ffc933 ${GOLDEN[1] * 100}%, #8a5a2c ${GOLDEN[1] * 100 + 8}%, #2b211b 100%)` }}>
         <span aria-hidden="true" className="absolute inset-y-0 rounded border-x-[3px] border-white" style={{ left: `${GOLDEN[0] * 100}%`, right: `${100 - GOLDEN[1] * 100}%` }} />

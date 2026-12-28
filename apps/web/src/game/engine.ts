@@ -60,6 +60,8 @@ export interface GameOptions {
   /** For trying things out alone: someone who follows you around. */
   friend: AnimalLook | null;
   isTouch: boolean;
+  /** A small screen, and less power than a tablet. */
+  isPhone: boolean;
   /** Whether the mouse turns the camera without holding a button. */
   isMouseLook: boolean;
   /** Fixes the time of day, from 0 to 1. */
@@ -117,14 +119,14 @@ const START = { x: PLACES.village.x, z: PLACES.village.z + 5 };
 /** The bodies are built by workers while the island goes up, and then waited for. */
 export async function startGame(canvas: HTMLCanvasElement, options: GameOptions): Promise<Game> {
   buildAhead(COATS); // you or your partner may become any of them
-  const { isTouch, name, person } = options;
+  const { isTouch, isPhone, name, person } = options;
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: isTouch, powerPreference: "high-performance" });
   const surfaces = drawSurfaces(renderer, isTouch ? 256 : 512, isTouch ? 4 : 8);
   renderer.shadowMap.enabled = true;
   renderer.toneMapping = THREE.CustomToneMapping; // see render/tone.ts
   const scene = new THREE.Scene();
-  const quality = isTouch ? { shadowSize: 2048, grass: 0.45, flakes: 420, isRich: false } : { shadowSize: 3072, grass: 1, flakes: 1000, isRich: true };
-  const furDetail = isTouch ? 0.5 : 0.82; // the share of the hair layers that is drawn close by
+  const quality = isPhone ? { shadowSize: 1536, grass: 0.3, flakes: 260, isRich: false } : isTouch ? { shadowSize: 2048, grass: 0.45, flakes: 420, isRich: false } : { shadowSize: 3072, grass: 1, flakes: 1000, isRich: true };
+  const furDetail = isPhone ? 0.35 : isTouch ? 0.5 : 0.82; // the share of the hair layers that is drawn close by
   const island = makeIsland(scene, quality, seasonOf(options.today()), KEEP_CLEAR);
   const input = new Input(canvas);
   input.isPaused = true; // until you enter
@@ -252,7 +254,7 @@ export async function startGame(canvas: HTMLCanvasElement, options: GameOptions)
   });
 
   // ── the picture on the screen ─────────────────────────────────────────────
-  const most = isTouch ? 5.7e6 : 9.5e6; // pixels: a big tablet, and a little more than 4K
+  const most = isPhone ? 1.1e6 : isTouch ? 5.7e6 : 9.5e6; // pixels: enough for a small screen, a big tablet, and a little more than 4K
   const sharpness = new Sharpness(() => devicePixelRatio, () => Math.sqrt(most / Math.max(1, canvas.clientWidth * canvas.clientHeight)), quality.isRich);
   const picture = makePicture(renderer, scene, view.camera, !isTouch);
   const resize = () => {

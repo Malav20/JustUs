@@ -25,5 +25,12 @@ module.exports = {
       },
     },
   },
-  plugins: [],
+  plugins: [
+    // Paw Island on a phone: played sideways, and covered while it is held upright. ":root" makes
+    // these win over sm: and landscape:
+    ({ addVariant }) => {
+      addVariant("phone", "@media (orientation: landscape) and (max-height: 499px) { :root & }");
+      addVariant("upright", "@media (orientation: portrait) and (max-width: 499px) { :root & }");
+    },
+  ],
 };
