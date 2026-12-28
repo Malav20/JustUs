@@ -164,6 +164,19 @@ export async function startDrive(canvas: HTMLCanvasElement, options: DriveOption
     screen.show({ needsReset: false });
   };
 
+  /** Two who came in on the same spot: one of them, the same for both devices, takes a free one. */
+  const stepAside = () => {
+    if (!isDriving || body.velocity.lengthSq() > 1) return;
+    const others = [...drivers.all.values()].filter((driver) => driver.hasArrived);
+    if (!others.some((driver) => !driver.isApart && driver.id < options.id && driver.body.position.distanceTo(body.position) < 2.5 && driver.body.velocity.lengthSq() < 1)) return;
+    const free = starts.find(({ x, z }) => others.every(({ body: { position } }) => Math.hypot(position.x - x, position.z - z) > 3));
+    if (!free) return;
+    start = free;
+    body.placeAt(standAt(), start.heading);
+    view.reset(start.heading, body.position.y);
+    drivers.makeWay();
+  };
+
   const changeView = (next: ViewId) => {
     view.view = next;
     if (next === "behind") view.reset(Math.atan2(body.ahead.x, body.ahead.z), body.position.y);
@@ -212,6 +225,7 @@ export async function startDrive(canvas: HTMLCanvasElement, options: DriveOption
     view.camera.getWorldDirection(focus).setY(0).normalize().multiplyScalar(ahead).add(car.group.position);
     sky.update(focus);
     drivers.update(dt, body, view.camera.position, input.hasHorn);
+    stepAside();
     // Only a crash changes the speed this much in one step
     if (isDriving && body.hardest > HIT) sound.hit((body.hardest - HIT) * 0.03);
     body.hardest = 0;

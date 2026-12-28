@@ -65,6 +65,28 @@ call. It runs in any browser and in the apps, and uses the party ID like the mov
 - **To try it alone:** in development, `/cats?pair=1` shows two players side by side. More options are listed
   in `CatGame.tsx`.
 
+## Drive
+
+`/drive` is a car simulator for two: a Porsche 911 Turbo S and a BMW M4 Competition, in the same party and
+video call as everything else. So far there is a proving ground with a closed course of about 2 km.
+
+- **`src/drive/rules/`** has what can be tested without a browser: the cars in numbers, roads, messages, and
+  where the other car is at this moment. A road is described once; its surface, its look and the ground under
+  the wheels all come from that.
+- **`src/drive/physics/`** runs on [Jolt](https://github.com/jrouwe/JoltPhysics.js), 120 steps a second on every device.
+  `tyres.ts` shares the grip between braking and turning, `gearbox.ts` shifts, `car.ts` has the help systems.
+- **`npm run test:drive`** drives both cars and compares them with the published figures. It needs the packages
+  installed, so it is separate from `npm test`.
+- **Two cars at speed:** each device drives its own car and reports it 20 times a second. `rules/guess.ts` works out
+  where the other one is by now, and `physics/other-car.ts` makes it solid, so that both share a crash.
+- **`public/drive/engine-voice.js`** works out the engine sounds from the firing of the cylinders. There are no recordings.
+- **Full screen** (`components/drive/fullscreen.ts`) comes with the tap on Drive. An iPhone doesn't allow it, so there
+  the game offers to be added to the Home Screen.
+- **To try it alone:** in development, `/drive?pair=1` shows two players side by side, `/drive?touch` the controls of a
+  phone or tablet.
+- **Ground and sky** are CC0 pictures from [Poly Haven](https://polyhaven.com): asphalt_track, leafy_grass, gravel_floor_02,
+  concrete_floor_worn_001 and kloofendal_48d_partly_cloudy_puresky. `models/drive/pictures.py` prepares them.
+
 ## Working on it
 
 ```bash

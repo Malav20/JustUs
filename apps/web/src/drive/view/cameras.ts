@@ -106,7 +106,9 @@ export class DriveCamera {
     turned.for -= dt;
     if (turned.for < 0) this.yaw += dt * 0.16;
     const yaw = this.yaw + turned.yaw, pitch = 0.2 + turned.pitch * 0.8;
-    const distance = 6.7 * Math.max(1, 1.35 / camera.aspect);
+    // The panel takes some of the picture, and the whole car has to fit into the rest
+    const free = (camera.aspect * (1 + 2 * shift.x)) / Math.max(0.3, 1 - 2 * shift.y);
+    const distance = 6.2 * Math.max(1, 1.16 / free) * (1 + shift.y * 1.3);
     camera.position.set(middle.x + Math.sin(yaw) * Math.cos(pitch) * distance, middle.y + 0.35 + Math.sin(pitch) * distance, middle.z + Math.cos(yaw) * Math.cos(pitch) * distance);
     camera.lookAt(middle.x, middle.y + 0.55, middle.z);
     camera.fov = 40;

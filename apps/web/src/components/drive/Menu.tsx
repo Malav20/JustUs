@@ -29,7 +29,7 @@ export function Menu({ settings, onSettings, choice, onChoice, isTouch, callVolu
   const set = (changes: Partial<MySettings>) => onSettings({ ...settings, ...changes });
   return (
     <div className="absolute inset-0 grid place-items-center bg-black/35 p-3" onPointerDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div role="dialog" aria-label="Menu" className="flex max-h-full w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#0b0d12]/92 text-white shadow-2xl backdrop-blur-md">
+      <div role="dialog" aria-label="Menu" className="flex max-h-full w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#0b0d12]/[0.92] text-white shadow-2xl backdrop-blur-md">
         <header className="flex items-center justify-between gap-3 border-b border-white/10 px-5 py-2.5 phone:px-3 phone:py-1.5">
           <h2 className="text-xl font-black">Menu</h2>
           <div className="flex gap-2">

@@ -57,13 +57,16 @@ export function Garage({ drive, name, onName, choice, onChoice, hasParty, needsI
       <div ref={panel} className="pointer-events-auto flex max-h-[62dvh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#0b0d12]/85 text-white shadow-2xl backdrop-blur-md landscape:max-h-full landscape:max-w-[25rem] phone:max-w-[50vw]">
         <div data-scrolls className="min-h-0 space-y-4 overflow-y-auto overscroll-contain p-5 pb-3 phone:p-3">
           <h1 className="text-2xl font-black tracking-tight phone:hidden">Choose your car</h1>
-          <CarPicker choice={choice} onChoice={onChoice} />
+          {/* On a phone there is no room for both, and without a name nobody can call */}
+          <div className="flex flex-col gap-4">
+          <div className={isNaming ? "phone:order-2" : ""}><CarPicker choice={choice} onChoice={onChoice} /></div>
           {isNaming ? <NamePicker name={name} onChange={onName} /> : (
             <p className="flex items-center justify-between text-[15px]">
               <span className="text-slate-300">Driving as <strong className="text-white">{withEmoji(name)}</strong></span>
               <button type="button" onClick={() => setIsNaming(true)} className="min-h-[44px] px-2 font-semibold underline">Change</button>
             </p>
           )}
+          </div>
           {hasHint && (
             <p className="flex items-start gap-2 rounded-xl bg-white/10 p-3 text-sm">
               <span className="flex-1">For the whole screen: tap <strong>Share</strong>, then <strong>Add to Home Screen</strong>, and open Drive from its icon. Enter your code there once more.</span>
