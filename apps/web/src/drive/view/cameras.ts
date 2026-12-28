@@ -106,7 +106,7 @@ export class DriveCamera {
     turned.for -= dt;
     if (turned.for < 0) this.yaw += dt * 0.16;
     const yaw = this.yaw + turned.yaw, pitch = 0.2 + turned.pitch * 0.8;
-    const distance = 6.1 * Math.max(1, 1.35 / camera.aspect);
+    const distance = 6.7 * Math.max(1, 1.35 / camera.aspect);
     camera.position.set(middle.x + Math.sin(yaw) * Math.cos(pitch) * distance, middle.y + 0.35 + Math.sin(pitch) * distance, middle.z + Math.cos(yaw) * Math.cos(pitch) * distance);
     camera.lookAt(middle.x, middle.y + 0.55, middle.z);
     camera.fov = 40;

@@ -5,6 +5,7 @@ export const metadata: Metadata = {
   description: "Drive and race together, in a 911 Turbo S or an M4 Competition.",
   // Opened from the Home Screen of an iPhone or iPad, it fills the whole screen
   manifest: "/drive/app.webmanifest",
+  icons: { icon: "/drive/icon-192.png", apple: "/drive/icon-180.png" },
   appleWebApp: { capable: true, title: "Drive", statusBarStyle: "black-translucent" },
 };
 

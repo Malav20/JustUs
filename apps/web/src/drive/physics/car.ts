@@ -87,6 +87,8 @@ export class CarBody implements Stepping {
   isHelping = { abs: false, traction: false, stability: false };
   /** The change of speed in the last step, for the camera and what the driver feels. */
   readonly push = new Vector3();
+  /** The hardest push since somebody set this back to 0, for the sound of a crash. */
+  hardest = 0;
   readonly id: Jolt.BodyID;
 
   private readonly world: PhysicsWorld;
@@ -396,6 +398,7 @@ export class CarBody implements Stepping {
     this.read();
     this.driftRate += ((this.drift - drift) / dt - this.driftRate) * 0.2;
     this.push.set(this.velocity.x - x, this.velocity.y - y, this.velocity.z - z).divideScalar(dt);
+    this.hardest = Math.max(this.hardest, this.push.length());
   }
 
   private read() {

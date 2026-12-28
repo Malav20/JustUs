@@ -6,6 +6,7 @@ import { Sharpness } from "@/game/rules/sharpness";
 import type { Wire } from "@/game/net/wire";
 import { CarView, newPoses } from "./car/car-view";
 import { DriveInput, type Press } from "./input";
+import { Drivers } from "./net/drivers";
 import { CarBody, type Help } from "./physics/car";
 import { LandBodies, makeShapes } from "./physics/land";
 import { PhysicsWorld } from "./physics/world";
@@ -13,6 +14,7 @@ import { makePicture, useToneCurve } from "./render/picture";
 import { findCar, type CarId } from "./rules/cars";
 import { Ground } from "./rules/ground";
 import { PROVING_GROUND } from "./rules/places";
+import { DriveSound } from "./sound/drive-sound";
 import { VIEWS, DriveCamera, type ViewId } from "./view/cameras";
 import { loadPictures } from "./world/load";
 import { Scenery } from "./world/scenery";
@@ -22,8 +24,8 @@ export interface CarChoice { car: CarId; paint: string }
 export interface DriveSettings { help: Help; isManual: boolean; view: ViewId }
 
 export interface DriveOptions {
+  /** Tells this device apart, and stays the same while the tab is open. */
   id: string;
-  name: string;
   choice: CarChoice;
   settings: DriveSettings;
   isTouch: boolean;
@@ -37,10 +39,14 @@ export interface DriveState {
   view: ViewId;
   /** The car lies on its roof or is stuck. */
   needsReset: boolean;
+  /** Who drives along. */
+  friends: string[];
+  /** Something to tell once, such as who came. */
+  news: { text: string; at: number } | null;
 }
 
 /** The dials. They change in every frame, so whoever draws them reads this. */
-export interface Dash { speed: number; rpm: number; redline: number; gear: number; abs: boolean; traction: boolean; stability: boolean; gas: number; brake: number; steer: number; x: number; z: number; heading: number }
+export interface Dash { speed: number; rpm: number; redline: number; gear: number; abs: boolean; traction: boolean; stability: boolean; gas: number; brake: number; steer: number; x: number; z: number; heading: number; friend: { name: string; distance: number; side: number } | null }
 
 export interface Drive {
   readonly input: DriveInput;
@@ -51,7 +57,8 @@ export interface Drive {
   change(settings: DriveSettings): void;
   /** Where the panel of the garage is, as a share of the screen that the car moves aside. */
   makeRoom(shift: { x: number; y: number }): void;
-  enter(wire: Wire | null): void;
+  enter(wire: Wire | null, who: { name: string; person: string }): void;
+  setVolume(volume: number): void;
   reset(): void;
   /** Keys and buttons that the screens answer to. */
   onPress(press: Press): void;
@@ -59,6 +66,7 @@ export interface Drive {
 }
 
 const UPSIDE_DOWN_S = 2;
+const HIT = 60; // m/s²; the best tyres and brakes stay far below
 
 async function loadPhysics(): Promise<PhysicsWorld> {
   const { default: init } = await import("jolt-physics/wasm");
@@ -70,7 +78,7 @@ export async function startDrive(canvas: HTMLCanvasElement, options: DriveOption
   const isRich = !isTouch;
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: isTouch, powerPreference: "high-performance" });
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.toneMappingExposure = 1.25;
   useToneCurve(renderer);
   const quality = isPhone ? { shadowSize: 1536, shadowReach: 34, trees: 0.35, hasTreeShadows: false } : isTouch ? { shadowSize: 2048, shadowReach: 45, trees: 0.55, hasTreeShadows: true } : { shadowSize: 4096, shadowReach: 70, trees: 1, hasTreeShadows: true };
@@ -90,7 +98,7 @@ export async function startDrive(canvas: HTMLCanvasElement, options: DriveOption
   const scenery = new Scenery(scene, ground, shapes, pictures.ground, land, physics, quality);
   const view = new DriveCamera();
   view.view = options.settings.view;
-  const screen = new Store<DriveState>({ view: view.view, needsReset: false });
+  const screen = new Store<DriveState>({ view: view.view, needsReset: false, friends: [], news: null });
   const input = new DriveInput(canvas);
   let settings = options.settings;
   options.onProgress(0.95);
@@ -107,17 +115,35 @@ export async function startDrive(canvas: HTMLCanvasElement, options: DriveOption
   scene.add(car.group);
   view.reset(start.heading + 2.5, 0);
 
+  let who = { name: "", person: "" }, isDriving = false;
+  const sound = new DriveSound(options.volume);
+  const tell = (text: string) => screen.show({ news: { text, at: Date.now() } });
+  const showFriends = () => screen.show({ friends: [...drivers.all.values()].map(({ name }) => name) });
+  const drivers = new Drivers(scene, physics, options.id, {
+    get name() { return who.name; },
+    get person() { return who.person; },
+    choice: () => choice,
+    onArrive: ({ name, view: { spec } }) => { showFriends(); tell(`${name} is here, in a ${spec.name}`); },
+    onLeave: ({ name }) => { showFriends(); tell(`${name} left`); },
+    onOldVersion: () => tell("The other device has another version of the game. Reload both."),
+  }, isRich);
+
   const choose = (next: CarChoice) => {
     if (next.car === choice.car) car.repaint(next.paint);
     else {
+      // While driving, the other car stands where the first one was
+      const { x, y, z } = body.position, place = isDriving ? { x, y: y + 0.05, z } : standAt();
+      const heading = isDriving ? Math.atan2(body.ahead.x, body.ahead.z) : start.heading;
       car.dispose();
       body.dispose();
       car = new CarView(findCar(next.car), next.paint, isRich);
-      body = new CarBody(physics, car.spec, standAt(), start.heading);
+      body = new CarBody(physics, car.spec, place, heading);
+      drivers.makeWay();
       poses = newPoses();
       scene.add(car.group);
     }
     choice = next;
+    drivers.shareChoice();
   };
 
   /** Back on the road that is nearest, standing, or on the open area. */
@@ -134,6 +160,7 @@ export async function startDrive(canvas: HTMLCanvasElement, options: DriveOption
     }
     body.placeAt({ x: to.x, y: to.y + 0.03, z: to.z }, to.heading);
     view.reset(to.heading, to.y);
+    drivers.makeWay();
     screen.show({ needsReset: false });
   };
 
@@ -165,8 +192,8 @@ export async function startDrive(canvas: HTMLCanvasElement, options: DriveOption
   resizer.observe(canvas);
   resize();
 
-  const dash: Dash = { speed: 0, rpm: 800, redline: 7200, gear: 1, abs: false, traction: false, stability: false, gas: 0, brake: 0, steer: 0, x: 0, z: 0, heading: 0 };
-  let isDriving = false, shift = { x: 0, y: 0 }, brakeLight = 0, turnedOverFor = 0;
+  const dash: Dash = { speed: 0, rpm: 800, redline: 7200, gear: 1, abs: false, traction: false, stability: false, gas: 0, brake: 0, steer: 0, x: 0, z: 0, heading: 0, friend: null };
+  let shift = { x: 0, y: 0 }, brakeLight = 0, turnedOverFor = 0;
   const focus = new THREE.Vector3();
 
   const frame = (dt: number) => {
@@ -184,6 +211,16 @@ export async function startDrive(canvas: HTMLCanvasElement, options: DriveOption
     const ahead = isDriving ? quality.shadowReach * 0.62 : 0;
     view.camera.getWorldDirection(focus).setY(0).normalize().multiplyScalar(ahead).add(car.group.position);
     sky.update(focus);
+    drivers.update(dt, body, view.camera.position, input.hasHorn);
+    // Only a crash changes the speed this much in one step
+    if (isDriving && body.hardest > HIT) sound.hit((body.hardest - HIT) * 0.03);
+    body.hardest = 0;
+    sound.update(dt, body, view.view, isDriving, input.hasHorn, view.camera, drivers.all.values());
+    const near = drivers.nearest(body.position);
+    if (near) {
+      const to = near.driver.position, way = Math.atan2(to.x - body.position.x, to.z - body.position.z) - Math.atan2(body.ahead.x, body.ahead.z);
+      dash.friend = { name: near.driver.name, distance: near.distance, side: -Math.atan2(Math.sin(way), Math.cos(way)) };
+    } else dash.friend = null;
 
     Object.assign(dash, {
       speed: Math.abs(body.speed) * 3.6, rpm: body.rpm, redline: car.spec.engine.redline, gear: body.gearbox.gear, gas: body.controls.gas, brake: body.controls.brake, steer: body.controls.steer,
@@ -219,12 +256,15 @@ export async function startDrive(canvas: HTMLCanvasElement, options: DriveOption
       settings = next;
     },
     makeRoom(next: { x: number; y: number }) { shift = next; },
-    enter(wire: Wire | null) {
+    setVolume: (volume: number) => sound.setVolume(volume),
+    enter(wire: Wire | null, me: { name: string; person: string }) {
       isDriving = true;
+      who = me;
       input.isPaused = false;
       view.camera.clearViewOffset();
       view.reset(Math.atan2(body.ahead.x, body.ahead.z), body.position.y);
       if (!wire) return;
+      drivers.connect(wire);
       sharpness.startCall();
       resize();
     },
@@ -233,6 +273,8 @@ export async function startDrive(canvas: HTMLCanvasElement, options: DriveOption
       timer.dispose();
       resizer.disconnect();
       input.dispose();
+      sound.dispose();
+      drivers.dispose();
       car.dispose();
       body.dispose();
       scenery.dispose();
@@ -244,6 +286,6 @@ export async function startDrive(canvas: HTMLCanvasElement, options: DriveOption
       renderer.dispose();
     },
   };
-  if (process.env.NODE_ENV === "development") Object.assign(window, { drive: { ...game, renderer, scene, view, physics, sky, picture, get body() { return body; }, get car() { return car; } } });
+  if (process.env.NODE_ENV === "development") Object.assign(window, { drive: { ...game, renderer, scene, view, physics, sky, picture, get body() { return body; }, get car() { return car; }, drivers, sound } });
   return game;
 }

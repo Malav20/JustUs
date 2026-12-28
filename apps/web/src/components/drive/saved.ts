@@ -1,0 +1,39 @@
+// What this device remembers of the car game.
+
+import { read, write } from "@/components/cats/saved";
+import type { CarChoice, DriveSettings } from "@/drive/engine";
+import { findCar, findPaint, PAINTS } from "@/drive/rules/cars";
+import { VIEWS } from "@/drive/view/cameras";
+import { findOurName } from "@/lib/party";
+
+const CAR = "justus_drive_car";
+const SETTINGS = "justus_drive_settings";
+const HOME_HINT = "justus_drive_home_hint";
+
+export type Steering = "thumb" | "tilt";
+export interface MySettings extends DriveSettings { steering: Steering; volume: number }
+
+/** Two who play together start with different cars. */
+export function loadCar(name: string): CarChoice {
+  const saved = read(CAR) as Partial<CarChoice> | null;
+  const first = ["Strawberry", "Cheetah"].includes(findOurName(name)?.name ?? "") ? "bmw" : "porsche";
+  const car = findCar(typeof saved?.car === "string" ? saved.car : first).id;
+  return { car, paint: findPaint(car, typeof saved?.paint === "string" ? saved.paint : PAINTS[car][2].id).id };
+}
+export const saveCar = (choice: CarChoice) => write(CAR, choice);
+
+export function loadDriving(isTouch: boolean): MySettings {
+  const saved = (read(SETTINGS) ?? {}) as Partial<MySettings>;
+  const { help, view, steering, volume } = saved;
+  return {
+    help: help === "easy" || help === "sport" || help === "off" ? help : isTouch ? "easy" : "sport",
+    isManual: saved.isManual === true,
+    view: view && VIEWS.includes(view) ? view : "behind",
+    steering: steering === "tilt" ? "tilt" : "thumb",
+    volume: typeof volume === "number" && volume >= 0 && volume <= 1 ? volume : 0.6,
+  };
+}
+export const saveDriving = (settings: MySettings) => write(SETTINGS, settings);
+
+export const hasSeenHomeHint = () => read(HOME_HINT) === true;
+export const rememberHomeHint = () => write(HOME_HINT, true);

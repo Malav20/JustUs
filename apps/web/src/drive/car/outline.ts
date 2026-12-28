@@ -11,14 +11,14 @@ type Curve = [z: number, value: number][];
 export interface Outline {
   /** Half the width, height of the shoulder, height in the middle. */
   wide: Curve;
-  shoulder: [[-2.3, 0.62], [-2.1, 0.76], [-1.7, 0.83], [-1.225, 0.86], [-0.6, 0.84], [0.2, 0.82], [0.9, 0.79], [1.4, 0.76], [1.8, 0.68], [2.1, 0.57], [2.235, 0.48]],
-  top: [[-2.3, 0.72], [-2.25, 0.85], [-2.12, 0.905], [-1.8, 0.965], [-1.4, 1.06], [-1.0, 1.17], [-0.6, 1.257], [-0.15, 1.303], [0.15, 1.285], [0.5, 1.135], [0.94, 0.945], [1.2, 0.895], [1.6, 0.815], [1.9, 0.74], [2.08, 0.665], [2.18, 0.58], [2.235, 0.49]],
+  shoulder: Curve;
+  top: Curve;
   /** The foot of the side window: half the width there and height. Further ahead it is the wing's ridge. */
   foot: Curve;
-  footHigh: [[-2.3, 0.7], [-2.1, 0.865], [-1.6, 0.905], [-1.1, 0.89], [-0.5, 0.872], [0.3, 0.86], [0.95, 0.865], [1.35, 0.862], [1.7, 0.805], [1.95, 0.725], [2.12, 0.62], [2.235, 0.485]],
+  footHigh: Curve;
   /** The edge of the roof. */
   edge: Curve;
-  edgeHigh: [[-2.3, 0.715], [-2.1, 0.9], [-1.8, 0.95], [-1.4, 1.025], [-1.0, 1.115], [-0.6, 1.19], [-0.15, 1.235], [0.15, 1.217], [0.5, 1.085], [0.94, 0.91], [1.2, 0.878], [1.6, 0.808], [1.9, 0.735], [2.08, 0.66], [2.235, 0.488]],
+  edgeHigh: Curve;
   /** Fills glass, black, lamp, tail and gap. Has p (place), side (|x|), level, and in01(from, to, value, soft). */
   paint: string;
   /** The eyes of the driver. */

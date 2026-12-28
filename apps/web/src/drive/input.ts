@@ -8,12 +8,13 @@ export interface TouchWishes {
   gas: number;
   brake: number;
   handbrake: number;
+  hasHorn: boolean;
 }
 
-export type Press = "camera" | "reset" | "gear-up" | "gear-down" | "fullscreen" | "horn" | "menu";
+export type Press = "camera" | "reset" | "gear-up" | "gear-down" | "fullscreen" | "menu";
 
-const KEYS: Record<string, Press> = { KeyC: "camera", KeyR: "reset", KeyE: "gear-up", KeyQ: "gear-down", KeyF: "fullscreen", KeyH: "horn", Escape: "menu" };
-const PAD: Record<number, Press> = { 3: "camera", 1: "reset", 5: "gear-up", 4: "gear-down", 10: "horn", 9: "menu" };
+const KEYS: Record<string, Press> = { KeyC: "camera", KeyR: "reset", KeyE: "gear-up", KeyQ: "gear-down", KeyF: "fullscreen", Escape: "menu" };
+const PAD: Record<number, Press> = { 3: "camera", 1: "reset", 5: "gear-up", 4: "gear-down", 9: "menu" };
 const DEAD = 0.09; // a stick at rest is never quite in the middle
 const TILT_FULL = 26; // degrees for all of the steering
 
@@ -23,7 +24,7 @@ const towards = (from: number, to: number, most: number) => from + clamp(to - fr
 export class DriveInput {
   /** In a menu nothing drives. */
   isPaused = true;
-  readonly touch: TouchWishes = { steer: null, gas: 0, brake: 0, handbrake: 0 };
+  readonly touch: TouchWishes = { steer: null, gas: 0, brake: 0, handbrake: 0, hasHorn: false };
   isTilting = false;
   onPress: (press: Press) => void = () => {};
   onLook: (dx: number, dy: number) => void = () => {};
@@ -81,6 +82,10 @@ export class DriveInput {
   centreTilt() { this.tiltMiddle = null; }
 
   private on = (...codes: string[]) => (codes.some((code) => this.held.has(code)) ? 1 : 0);
+
+  get hasHorn(): boolean {
+    return !this.isPaused && (this.on("KeyH") > 0 || this.touch.hasHorn || Boolean(this.padButtons[10]));
+  }
 
   private readPad(): { steer: number; gas: number; brake: number; handbrake: number } | null {
     const pad = navigator.getGamepads?.().find((one) => one?.connected && one.mapping === "standard");

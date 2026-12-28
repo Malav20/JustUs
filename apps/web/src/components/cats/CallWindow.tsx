@@ -6,7 +6,7 @@ import { withEmoji } from "@/lib/party";
 
 /** The others' faces, your own small one, and the buttons for mic and camera. Can be dragged.
  * On a phone it is only the face, and a tap makes it bigger and shows the buttons. */
-export function CallWindow({ call }: { call: Call }) {
+export function CallWindow({ call, icon = "🐾" }: { call: Call; icon?: string }) {
   const state = useSyncExternalStore(call.subscribe, call.read);
   const [place, setPlace] = useState({ x: 0, y: 0 });
   const [isSmall, setIsSmall] = useState(false);
@@ -51,7 +51,7 @@ export function CallWindow({ call }: { call: Call }) {
       >
         {!isSmall && people.map((person) => (
           <div key={person.id} className={`relative aspect-[4/3] border-2 ${person.isSpeaking ? "border-emerald-400" : "border-transparent"}`}>
-            {person.video ? <Face call={call} id={person.id} stream={person.video} /> : <p className="grid h-full place-items-center bg-slate-800 text-4xl" aria-hidden="true">{withEmoji(person.name).match(/\p{Emoji_Presentation}/u)?.[0] ?? "🐾"}</p>}
+            {person.video ? <Face call={call} id={person.id} stream={person.video} /> : <p className="grid h-full place-items-center bg-slate-800 text-4xl" aria-hidden="true">{withEmoji(person.name).match(/\p{Emoji_Presentation}/u)?.[0] ?? icon}</p>}
             {person.isFrozen && person.video && <p role="status" className="absolute left-2 top-1.5 rounded-full bg-slate-900/70 px-2 py-0.5 text-xs font-semibold">Picture is coming back…</p>}
             <p className="absolute bottom-1 left-2 text-sm font-semibold drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)] phone:text-[10px]">{withEmoji(person.name)}</p>
           </div>
