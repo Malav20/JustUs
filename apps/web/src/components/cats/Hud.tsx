@@ -5,6 +5,7 @@ import type { ScreenState } from "@/game/play/stage";
 import { PAIR_NAMES } from "@/game/play/together";
 import { countHearts, friendshipOf } from "@/game/rules/progress";
 import { Arrow } from "./Arrow";
+import { NoteCard } from "./NoteCard";
 import { PathCard } from "./PathCard";
 
 export const panel = "rounded-2xl bg-slate-900/60 text-white shadow-lg backdrop-blur-md";
@@ -15,6 +16,7 @@ interface HudProps {
   compass: { current: Compass | null };
   friendCompass: { current: Compass | null };
   pathCompass: { current: Compass | null };
+  noteCompass: { current: Compass | null };
   isTouch: boolean;
   onJournal: () => void;
   onPaths: () => void;
@@ -22,7 +24,7 @@ interface HudProps {
 }
 
 /** The goal and which way it is, where your partner is, what the paw button does, and good news. */
-export function Hud({ state, screen, compass, friendCompass, pathCompass, isTouch, onJournal, onPaths, onAnswer }: HudProps) {
+export function Hud({ state, screen, compass, friendCompass, pathCompass, noteCompass, isTouch, onJournal, onPaths, onAnswer }: HudProps) {
   const { goal, favours, action, toasts, popup } = state;
   const { partners, invite, asked, clock, cover, gauge } = screen;
   return (
@@ -39,6 +41,7 @@ export function Hud({ state, screen, compass, friendCompass, pathCompass, isTouc
           </span>
         </button>
         {screen.path && !screen.gauge && <PathCard path={screen.path} compass={pathCompass} onOpen={onPaths} />}
+        {screen.note && <NoteCard note={screen.note} compass={noteCompass} />}
         {partners.length > 0 && (
           <p className={`flex items-center gap-3 px-3.5 py-2 text-[15px] font-semibold ${panel}`}>
             <Arrow compass={friendCompass} color="fill-rose-300" />

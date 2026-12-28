@@ -1,4 +1,4 @@
-// What this device remembers of the game. Nothing goes to a server.
+// What this device remembers of the game. Only the notes go to a server as well, see game/net/mailbox.ts.
 
 import type { AnimalLook } from "@/game/animal/animal";
 import { findCoat } from "@/game/animal/coats";

@@ -5,6 +5,7 @@ import { findCoat } from "@/game/animal/coats";
 import { startGame, type Game } from "@/game/engine";
 import { startGallery } from "@/game/gallery";
 import { Call } from "@/game/net/call";
+import { Mailbox } from "@/game/net/mailbox";
 import { TabWire } from "@/game/net/wire";
 import { ownedOutfits } from "@/game/rules/outfits";
 import type { Marks } from "@/game/rules/progress";
@@ -86,6 +87,7 @@ export default function CatGame() {
       };
       // Frames of one page share their session, so for tests each gets an ID of its own
       const id = options.has("as") ? Math.random().toString(36).slice(2, 12) : tabId();
+      let mailbox: Mailbox | null = null;
       try {
         const game = await startGame(canvas.current, {
           look, id, today, marks,
@@ -97,11 +99,26 @@ export default function CatGame() {
           time: options.has("time") ? Number(options.get("time")) : null,
           onSave: (all) => { if (!isFresh) saveMarks(partyId, all); },
           records: isFresh ? new Map() : loadRecords(partyId),
-          onSaveRecords: (all) => { if (!isFresh) saveRecords(partyId, all); },
+          onSaveRecords: (all) => {
+            if (!isFresh) saveRecords(partyId, all);
+            mailbox?.keep();
+          },
           volume: loadVolume(),
         });
         if (isGone) return game.dispose();
-        stop = () => { setRunning(null); game.dispose(); };
+        // What was left for you while you were away, now and whenever you come back to this page
+        if (partyId && !isFresh) mailbox = new Mailbox({ partyId, person: whoAmI(), records: () => game.shared.all, onNews: (news) => game.shared.join(news), onTrouble: () => game.notes.tellOfTrouble() });
+        const lookForNotes = () => { if (!document.hidden) mailbox?.look(); };
+        lookForNotes();
+        document.addEventListener("visibilitychange", lookForNotes);
+        window.addEventListener("online", lookForNotes);
+        stop = () => {
+          document.removeEventListener("visibilitychange", lookForNotes);
+          window.removeEventListener("online", lookForNotes);
+          mailbox?.close();
+          setRunning(null);
+          game.dispose();
+        };
         setRunning({ game, look, settings, id, today });
       } catch (error) {
         console.error("The island could not start:", error);
@@ -308,7 +325,7 @@ function Screens({ running, isTouch, options }: { running: Running; isTouch: boo
     <>
       {/* Nothing in front of the stars: the goal is the first thing in there */}
       <div className={`contents ${screen.gazing ? "[&>*:first-child]:hidden" : ""}`}>
-      <Hud state={state} screen={screen} compass={quests.compass} friendCompass={game.friendCompass} pathCompass={game.pathCompass} isTouch={isTouch} onJournal={() => openJournal("story")} onPaths={() => openJournal("us")} onAnswer={(isYes) => game.together.answer(isYes)} />
+      <Hud state={state} screen={screen} compass={quests.compass} friendCompass={game.friendCompass} pathCompass={game.pathCompass} noteCompass={game.noteCompass} isTouch={isTouch} onJournal={() => openJournal("story")} onPaths={() => openJournal("us")} onAnswer={(isYes) => game.together.answer(isYes)} />
       </div>
       <div className="absolute right-[max(1rem,env(safe-area-inset-right))] top-[max(1rem,env(safe-area-inset-top))] flex gap-2">
         {isTouch && <button type="button" aria-label="Take a photo" onClick={(e) => { e.currentTarget.blur(); game.takePhoto(); }} className={round}>📸</button>}

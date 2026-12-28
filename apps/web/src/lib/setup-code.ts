@@ -43,7 +43,7 @@ export async function makeCode(partyId: string): Promise<string> {
 const MAX_TRIES = 10;
 const recentTries = new Map<string, { count: number; until: number }>();
 
-export function hasTriedTooOften(who: string): boolean {
+export function hasTriedTooOften(who: string, most = MAX_TRIES): boolean {
   const now = Date.now();
   recentTries.forEach((tries, key) => {
     if (tries.until < now) recentTries.delete(key);
@@ -51,5 +51,5 @@ export function hasTriedTooOften(who: string): boolean {
   const tries = recentTries.get(who) || { count: 0, until: now + CODE_LIFETIME_S * 1000 };
   tries.count++;
   recentTries.set(who, tries);
-  return tries.count > MAX_TRIES;
+  return tries.count > most;
 }

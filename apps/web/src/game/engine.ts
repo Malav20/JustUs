@@ -90,6 +90,8 @@ export interface Game {
   readonly friendCompass: { current: (Compass & { name: string }) | null };
   /** Which way your own path goes on, see play/paths.ts. */
   readonly pathCompass: { current: Compass | null };
+  /** Which way a note is that you haven't read, see play/notes.ts. */
+  readonly noteCompass: { current: Compass | null };
   /** Lets you walk, and connects you to the others. */
   enter(wire: Wire | null): void;
   setLook(look: AnimalLook): void;
@@ -345,7 +347,7 @@ export async function startGame(canvas: HTMLCanvasElement, options: GameOptions)
   });
 
   const game: Game = {
-    input, mouse, quests, sound, screen, shared, together, notes, home, meals, fire, stars, friendCompass, pathCompass: paths.compass,
+    input, mouse, quests, sound, screen, shared, together, notes, home, meals, fire, stars, friendCompass, pathCompass: paths.compass, noteCompass: notes.compass,
     enter(wire) {
       input.isPaused = false;
       if (!wire) return;

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { beside, besidePanel } from "./beside";
 import { findCoat } from "@/game/animal/coats";
 import type { Popup } from "@/game/play/quests";
+import { NOTE_ICONS } from "@/game/rules/letters";
 import { bookOf, findChapter } from "@/game/rules/story";
 import { findOutfit } from "@/game/rules/outfits";
 
@@ -80,8 +81,6 @@ function Letter({ chapterId, onClose }: { chapterId: string; onClose: () => void
     </div>
   );
 }
-
-const NOTE_ICONS = { letter: "💌", rose: "🌹", tulip: "🌷", heart: "❤️" };
 
 function Note({ popup, onClose, onTakeDown }: { popup: Extract<Popup, { kind: "note" }>; onClose: () => void; onTakeDown: (noteId: string) => void }) {
   useGoOn(onClose);

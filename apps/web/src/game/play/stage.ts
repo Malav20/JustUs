@@ -27,6 +27,14 @@ export interface PathView {
   partner: string | null;
 }
 
+/** A note that waits for you. The arrow is in play/notes.ts. */
+export interface NoteView {
+  icon: string;
+  title: string;
+  text: string;
+  more: number;
+}
+
 export interface ScreenState {
   partners: { id: string; name: string; isAway: boolean }[];
   records: Records;
@@ -49,6 +57,8 @@ export interface ScreenState {
   flying: { isPilot: boolean; isUp: boolean; metres: number } | null;
   /** Your own path, and how far your partner is on the other one. */
   path: PathView | null;
+  /** Your partner has left you something. */
+  note: NoteView | null;
   /** You are at the fire, with the recipes open. */
   isCooking: boolean;
   /** What is on the fire, and since when (performance.now). */
@@ -74,7 +84,7 @@ export interface ScreenState {
 }
 
 export const emptyScreen = (records: Records): ScreenState => ({
-  partners: [], records, invite: null, asked: null, pair: null, clock: null, cover: null, fishing: null, isHome: false, placing: null, gauge: null, flying: null, path: null, isCooking: false, cooking: null, fireside: null, effect: null, dream: null, gazing: null, dance: null, celebrations: [], photos: 0, flashes: 0,
+  partners: [], records, invite: null, asked: null, pair: null, clock: null, cover: null, fishing: null, isHome: false, placing: null, gauge: null, flying: null, path: null, note: null, isCooking: false, cooking: null, fireside: null, effect: null, dream: null, gazing: null, dance: null, celebrations: [], photos: 0, flashes: 0,
 });
 
 /** Changes that both of you can make, see rules/records.ts. */

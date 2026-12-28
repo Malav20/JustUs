@@ -1,16 +1,19 @@
 // Letters and flowers that you leave on the island for each other.
 
 import * as THREE from "three";
+import { tellOfNotes, unreadFor, wayToNote, type WayToNote } from "../rules/letters";
 import { NOTE_LENGTH, type NoteValue } from "../rules/records";
 import { groundHeight } from "../rules/terrain";
 import { Solids } from "../rules/solids";
 import { Builder, makeBuildingMaterials } from "../world/builder";
+import { Beacons } from "./beacon";
 import { freeItem } from "./item-shapes";
-import type { Offer } from "./quests";
+import type { Compass, Offer } from "./quests";
 import type { Frame, Part, Stage } from "./stage";
 
 const MOST_NOTES = 40;
 const REACH = 1.9;
+const CHECK_S = 0.4;
 
 const SHAPES: Record<NoteValue["kind"], (b: Builder) => void> = {
   letter(b) {
@@ -38,11 +41,23 @@ const SHAPES: Record<NoteValue["kind"], (b: Builder) => void> = {
 };
 
 export class Notes implements Part {
+  /** Which way the nearest note is that you haven't read. */
+  readonly compass: { current: Compass | null } = { current: null };
   private readonly materials = makeBuildingMaterials();
   private readonly objects = new Map<string, THREE.Object3D>();
+  private readonly beacons: Beacons;
+  private readonly beacon: THREE.Mesh;
   private notes: [string, NoteValue][] = [];
+  private way: WayToNote | null = null;
+  private untilCheck = 0;
+  private readonly told = new Set<string>();
+  /** Notes of yours that were read, to tell you once you are in. */
+  private readCount = 0;
 
   constructor(private readonly stage: Stage) {
+    this.beacons = new Beacons(stage.scene, "#7dd3fc");
+    this.beacon = this.beacons.put(new THREE.Vector3());
+    this.beacon.visible = false;
     stage.shared.watch(() => this.refresh());
     this.refresh();
   }
@@ -61,7 +76,7 @@ export class Notes implements Part {
       this.objects.delete(id);
     }
     for (const [id, note] of this.notes) {
-      if (this.isMine(note) && note.isRead && before.get(id) && !before.get(id)!.isRead) this.stage.quests.toast("💌", "Your note has been read");
+      if (this.isMine(note) && note.isRead && before.get(id) && !before.get(id)!.isRead) this.readCount++;
       if (this.objects.has(id)) continue;
       const b = new Builder(new Solids());
       SHAPES[note.kind](b);
@@ -70,6 +85,44 @@ export class Notes implements Part {
       this.stage.scene.add(object);
       this.objects.set(id, object);
     }
+    this.untilCheck = 0;
+  }
+
+  /** Says what is new, as soon as you are there to hear it. */
+  private tell() {
+    const { quests, sound, name, input } = this.stage;
+    if (input.isPaused) return;
+    if (this.readCount) quests.toast("💌", this.readCount > 1 ? `${this.readCount} of your notes have been read` : "Your note has been read");
+    this.readCount = 0;
+    const found = unreadFor(name, this.notes).filter(([id]) => !this.told.has(id));
+    if (!found.length) return;
+    found.forEach(([id]) => this.told.add(id));
+    quests.toast("💌", tellOfNotes(found.map(([, note]) => note)));
+    sound.play("letter");
+  }
+
+  private check() {
+    const { me, name, screen } = this.stage;
+    this.tell();
+    this.way = wayToNote(name, this.notes, me.position);
+    const { way } = this;
+    this.beacon.visible = way !== null;
+    if (way) this.beacon.position.set(way.note.x, way.note.y - 0.48, way.note.z);
+    const before = screen.read().note;
+    // The same words are no news
+    if (way && before && before.title === way.title && before.text === way.text && before.more === way.more) return;
+    screen.show({ note: way && { icon: way.icon, title: way.title, text: way.text, more: way.more } });
+  }
+
+  private aim() {
+    const { me, view } = this.stage;
+    if (!this.way) {
+      this.compass.current = null;
+      return;
+    }
+    const x = this.way.to.x - me.position.x, z = this.way.to.z - me.position.z;
+    const turn = view.yaw - Math.atan2(x, z);
+    this.compass.current = { turn: Math.atan2(Math.sin(turn), Math.cos(turn)), metres: Math.hypot(x, z) };
   }
 
   /** Puts a note down in front of you. */
@@ -89,7 +142,7 @@ export class Notes implements Part {
     });
     sound.play("letter");
     quests.sparkles.burst(x, me.position.y + 0.6, z, ["#ff9fb4", "#ffffff"], 18, 1.6);
-    quests.toast("💌", "Left it here. It's waiting to be found");
+    quests.toast("💌", "Left it here. An arrow will show the way to it");
   }
 
   takeDown(id: string) {
@@ -113,7 +166,20 @@ export class Notes implements Part {
     if (!isMine && !note.isRead) shared.change("note", id, { ...note, isRead: true });
   }
 
-  update({ seconds, camera }: Frame) {
+  /** The server can't be reached, so nobody else can see your notes for now. */
+  tellOfTrouble() {
+    this.stage.quests.toast("📮", "Your note is safe here, but couldn't be sent yet. It will try again");
+  }
+
+  update({ dt, seconds, camera }: Frame) {
+    this.untilCheck -= dt;
+    if (this.untilCheck < 0) {
+      this.untilCheck = CHECK_S;
+      this.check();
+    }
+    this.aim();
+    this.beacons.shimmer(seconds);
+    Beacons.thin(this.beacon, camera);
     for (const [id, note] of this.notes) {
       const object = this.objects.get(id)!;
       object.visible = camera.distanceTo(object.position) < 60;
@@ -124,6 +190,8 @@ export class Notes implements Part {
   }
 
   dispose() {
+    this.beacon.removeFromParent();
+    this.beacons.dispose();
     this.objects.forEach((object) => freeItem(object, this.materials));
     this.materials.plain.dispose();
     this.materials.glow.dispose();

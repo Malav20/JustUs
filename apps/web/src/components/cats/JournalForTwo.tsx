@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { listPhotos, throwAway, type Photo } from "@/game/album";
+import { NOTE_ICONS } from "@/game/rules/letters";
 import { whereIs } from "@/game/rules/places";
 import { listRecords } from "@/game/rules/records";
 import { nextOwnDay } from "@/game/rules/seasons";
@@ -9,7 +10,6 @@ import { MOST_SKIES, STARS, colorOf, readLines, type Line } from "@/game/rules/s
 import { heading, type JournalProps } from "./Journal";
 import { TwoPaths } from "./JournalPaths";
 
-const NOTE_ICONS = { letter: "💌", rose: "🌹", tulip: "🌷", heart: "❤️" };
 const DAY_ICONS = ["🎂", "💍", "💕", "✈️", "🎓", "🏡"];
 const MONTHS = Array.from({ length: 12 }, (_, i) => new Date(2028, i, 1).toLocaleDateString(undefined, { month: "long" }));
 

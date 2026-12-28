@@ -34,7 +34,7 @@ apps/web/public/party-overlay.js ──► iPad and Android apps load it from th
 - **The party ID** is 20 random characters, and it is the only key. Treat it like a password.
 - **`/api/code`** gives a six-digit code that stands for that ID for ten minutes, to set up another
   device. The server keeps it as the metadata of an empty LiveKit room, which only it can read.
-- **Nothing is saved in the database.** `/api/cleanup` runs daily (see `apps/web/vercel.json`) and deletes
+- **No tables are used in the database.** `/api/cleanup` runs daily (see `apps/web/vercel.json`) and deletes
   what versions before 2 left there. It also keeps Supabase awake, which pauses unused free projects.
 
 ## Paw Island
@@ -56,8 +56,11 @@ call. It runs in any browser and in the apps, and uses the party ID like the mov
 - **Two paths:** in `rules/adventures.ts` each adventure has a path for Lion, one for Strawberry, and a place
   where they meet. What they do there together is in `play/reunion.ts`.
 - **Progress stays on your devices.** What was done is a list of marks that only grows; notes, furniture and
-  special days are records where the latest change wins. Both are put together whenever you meet, so a
-  note reaches the other device the next time you are both on the island. Photos are kept in the browser.
+  special days are records where the latest change wins. Both are put together whenever you meet. Photos are
+  kept in the browser.
+- **Notes wait for whoever comes later.** `net/mailbox.ts` locks them on the device with a key made from the
+  party ID, and `/api/notes` keeps them in a private Supabase Storage bucket, `island-notes`, which it makes
+  by itself. It needs `SUPABASE_SERVICE_ROLE_KEY`. The server can't read them. An arrow leads to unread ones.
 - **To try it alone:** in development, `/cats?pair=1` shows two players side by side. More options are listed
   in `CatGame.tsx`.
 
