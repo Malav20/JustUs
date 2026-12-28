@@ -8,6 +8,7 @@
     "build:overlay": "node scripts/build-party-overlay.mjs",
     "start": "next start",
     "test": "node --test tests/*.test.mjs",
+    "test:drive": "node --no-warnings --test tests-drive/*.test.mjs",
     "cap": "cap"
   },
   "dependencies": {
@@ -17,6 +18,7 @@
     "@capacitor/ios": "^8.5.0",
     "@supabase/supabase-js": "^2.48.1",
     "clsx": "^2.1.1",
+    "jolt-physics": "1.1.2",
     "livekit-client": "^2.9.2",
     "livekit-server-sdk": "^2.10.0",
     "lucide-react": "^0.475.0",

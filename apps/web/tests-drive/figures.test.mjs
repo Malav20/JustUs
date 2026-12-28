@@ -1,0 +1,138 @@
+// Drives both cars and compares them with what makers and road tests publish.
+import assert from "node:assert/strict";
+import test from "node:test";
+import { CARS } from "../src/drive/rules/cars.ts";
+import { SURFACES } from "../src/drive/rules/surfaces.ts";
+import { STEP } from "../src/drive/physics/world.ts";
+import { track } from "./drive.mjs";
+
+const near = (real, wanted, share, what) => assert.ok(Math.abs(real - wanted) <= wanted * share, `${what}: ${real.toFixed(2)}, published ${wanted}`);
+const DEGREES = 180 / Math.PI;
+
+function brakeFrom(id, kmh, help, options) {
+  const { car, run } = track(id, options);
+  car.controls.help = help;
+  car.placeAt({ x: 0, y: 0, z: 0 }, 0, kmh / 3.6);
+  const from = car.position.z;
+  run(20, (c) => { c.brake = 1; }, () => car.speed < 0.2);
+  return car.position.z - from;
+}
+
+function circle(id, kmh, options) {
+  const { car, run } = track(id, options);
+  car.placeAt({ x: 0, y: 0, z: 0 }, 0, kmh / 3.6);
+  let sum = 0, count = 0, lean = 0;
+  run(8, (c, _, t) => {
+    c.steer = Math.min(1, t / 1.5);
+    c.gas = car.speed < kmh / 3.6 ? 0.55 : 0.1;
+    if (t < 4) return;
+    sum += (car.speed * Math.abs(car.spin.y)) / 9.81;
+    lean += Math.asin(car.side.y) * DEGREES;
+    count++;
+  });
+  return { grip: sum / count, lean: lean / count };
+}
+
+for (const { id, name, published, spec = CARS[id] } of Object.values(CARS)) {
+  test(`${name}: stands still and level`, () => {
+    const { car, run } = track(id);
+    run(3);
+    assert.ok(Math.abs(car.position.z) < 0.02 && Math.abs(car.position.y) < 0.01 && Math.abs(car.ahead.y) < 0.003);
+    near(car.wheels.reduce((sum, wheel) => sum + wheel.load, 0), spec.mass * 9.81, 0.02, "weight");
+    near((car.wheels[0].load + car.wheels[1].load) / (spec.mass * 9.81), spec.frontWeight, 0.02, "front weight");
+  });
+
+  test(`${name}: acceleration and top speed`, () => {
+    const { car, run } = track(id);
+    run(1, (c) => { c.gas = 1; c.brake = 1; });
+    assert.ok(Math.abs(car.position.z) < 0.3, "it waits on the brake");
+    const at = {};
+    run(80, (c, _, t) => {
+      c.brake = 0;
+      for (const kmh of [100, 200]) if (car.speed * 3.6 >= kmh) at[kmh] ??= t;
+    });
+    near(at[100], published.to100, 0.1, "0 to 100");
+    near(at[200], published.to200, 0.1, "0 to 200");
+    near(car.speed * 3.6, published.topSpeed, 0.04, "top speed");
+  });
+
+  test(`${name}: brakes, and better with ABS and on a dry road`, () => {
+    const dry = brakeFrom(id, 100, "sport");
+    near(dry, published.brake100, 0.08, "100 to 0");
+    assert.ok(brakeFrom(id, 100, "off") > dry * 1.05);
+    assert.ok(brakeFrom(id, 100, "sport", { wetness: 1 }) > dry * 1.25);
+    assert.ok(brakeFrom(id, 60, "sport", { surface: SURFACES.gravel }) < 45, "gravel stops it");
+  });
+
+  test(`${name}: grip in corners, and leans like a sports car`, () => {
+    for (const kmh of [60, 100]) {
+      const { grip, lean } = circle(id, kmh);
+      assert.ok(grip > 0.98 && grip < 1.14, `${grip.toFixed(2)} g at ${kmh}`);
+      // Also notices when Jolt's anti-roll bars change, see BAR_ERROR in car.ts
+      assert.ok(lean > 1.2 && lean < 2.6, `${lean.toFixed(2)} degrees at ${kmh}`);
+    }
+    assert.ok(circle(id, 60, { wetness: 1 }).grip < 0.85);
+  });
+
+  test(`${name}: somebody hammering the arrow keys at 130 km/h doesn't spin in Easy`, () => {
+    const { car, run } = track(id);
+    car.controls.help = "easy";
+    car.placeAt({ x: 0, y: 0, z: 0 }, 0, 36);
+    let worst = 0;
+    run(9, (c, _, t) => {
+      c.steer = Math.floor(t / 0.9) % 2 ? -1 : 1;
+      c.gas = 0.6;
+      worst = Math.max(worst, Math.abs(car.drift) * DEGREES);
+    });
+    assert.ok(worst < 14, `${worst.toFixed(1)} degrees`);
+    assert.ok(car.up.y > 0.97 && car.speed > 15);
+  });
+
+  test(`${name}: without help, too much gas on a wet road brings the rear round, and the handbrake always`, () => {
+    const slide = (help, handbrake) => {
+      const { car, run } = track(id, { wetness: handbrake ? 0 : 1 });
+      car.controls.help = help;
+      car.placeAt({ x: 0, y: 0, z: 0 }, 0, 16);
+      let worst = 0;
+      run(4, (c, _, t) => {
+        c.steer = 0.8;
+        c.gas = handbrake ? 0 : t > 0.8 ? 1 : 0.2;
+        c.handbrake = handbrake && t > 0.8 && t < 1.8 ? 1 : 0;
+        worst = Math.max(worst, Math.abs(car.drift) * DEGREES);
+      });
+      return worst;
+    };
+    assert.ok(slide("off", false) > slide("easy", false) + 3, `${slide("off", false).toFixed(0)} and ${slide("easy", false).toFixed(0)}`);
+    assert.ok(slide("sport", true) > 15, `handbrake: ${slide("sport", true).toFixed(0)}`);
+  });
+
+  test(`${name}: reverses, and goes forward again`, () => {
+    const { car, run } = track(id);
+    run(3, (c) => { c.brake = 1; });
+    assert.ok(car.gearbox.gear === -1 && car.speed < -3, `${car.speed}`);
+    run(5, (c) => { c.brake = 0; c.gas = 1; });
+    assert.ok(car.gearbox.gear > 0 && car.speed > 5);
+  });
+
+  test(`${name}: shifts by hand, but never so that the engine breaks`, () => {
+    const { car, run } = track(id);
+    car.placeAt({ x: 0, y: 0, z: 0 }, 0, 50);
+    car.controls.isManual = true;
+    const { gear } = car.gearbox;
+    assert.equal(car.gearbox.shiftBy(1, car.speed), true);
+    run(0.3, (c) => { c.gas = 0.5; });
+    assert.equal(car.gearbox.gear, gear + 1);
+    while (car.gearbox.shiftBy(-1, car.speed));
+    assert.ok(car.gearbox.rpmAt(car.speed) <= spec.engine.redline + 150);
+  });
+}
+
+test("drives the same however fast the screen is", () => {
+  const places = [30, 60, 144].map((rate) => {
+    const { car, world } = track("porsche");
+    Object.assign(car.controls, { gas: 0.8, steer: 0.2 });
+    for (let i = 0; i < rate * 4; i++) world.advance(1 / rate);
+    return car.position.clone();
+  });
+  assert.ok(places[0].distanceTo(places[1]) < 40 * STEP * 2 && places[2].distanceTo(places[1]) < 40 * STEP * 2, places.map((p) => p.toArray().map((x) => x.toFixed(2))).join(" | "));
+});
