@@ -8,6 +8,8 @@ export interface Shape {
   index: Uint32Array;
   /** Only strips: metres along the road, metres from its middle (right is positive), and half its width. */
   place?: Float32Array;
+  /** Which way the land faces. */
+  normals?: Float32Array;
 }
 
 const FINE = 4, COARSE = 16; // metres, near the roads and far from them
@@ -34,13 +36,19 @@ export function landShapes(ground: Ground): Shape[] {
   const tiles: Shape[] = [];
   for (let i0 = 0; i0 < zs.length - 1; i0 += TILE) for (let j0 = 0; j0 < xs.length - 1; j0 += TILE) {
     const [i1, j1] = [Math.min(zs.length - 1, i0 + TILE), Math.min(xs.length - 1, j0 + TILE)];
-    const wide = j1 - j0 + 1, positions: number[] = [], index: number[] = [];
-    for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) positions.push(xs[j], heights[i][j], zs[i]);
+    const wide = j1 - j0 + 1, positions: number[] = [], normals: number[] = [], index: number[] = [];
+    for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
+      positions.push(xs[j], heights[i][j], zs[i]);
+      // From the heights around it, across the edge of the tile too, or the edges would show
+      const [w, e, n, s] = [Math.max(0, j - 1), Math.min(xs.length - 1, j + 1), Math.max(0, i - 1), Math.min(zs.length - 1, i + 1)];
+      const nx = (heights[i][w] - heights[i][e]) / (xs[e] - xs[w]), nz = (heights[n][j] - heights[s][j]) / (zs[s] - zs[n]), long = Math.hypot(nx, 1, nz);
+      normals.push(nx / long, 1 / long, nz / long);
+    }
     for (let i = 0; i < i1 - i0; i++) for (let j = 0; j < wide - 1; j++) {
       const a = i * wide + j, b = a + 1, c = a + wide, d = c + 1;
       index.push(...((i + j) % 2 ? [a, c, b, b, c, d] : [a, c, d, a, d, b]));
     }
-    tiles.push({ positions: new Float32Array(positions), index: new Uint32Array(index) });
+    tiles.push({ positions: new Float32Array(positions), normals: new Float32Array(normals), index: new Uint32Array(index) });
   }
   return tiles;
 }
@@ -109,12 +117,17 @@ export const gravelShape = (ground: Ground, road: Road, side: 0 | 1): Shape => {
   });
 };
 
-export interface RailPost { x: number; y: number; z: number; heading: number }
+/** side: 0 left of the road, 1 right of it. i: the road's sample beside it. */
+export interface RailPost { x: number; y: number; z: number; heading: number; i: number; side: 0 | 1 }
 
-/** The rails beside a track: lines of points, with gaps where another road or an open area is. */
+/** The rails beside a track: lines of points, with gaps where there is a wall, another road or an open area. */
 export function railLines(ground: Ground, road: Road): RailPost[][] {
   const lines: RailPost[][] = [];
   if (road.kind !== "track") return lines;
+  const nearWall = (x: number, z: number) => (ground.place.walls ?? []).some(({ from: [ax, az], to: [bx, bz] }) => {
+    const t = Math.max(0, Math.min(1, ((x - ax) * (bx - ax) + (z - az) * (bz - az)) / ((bx - ax) ** 2 + (bz - az) ** 2)));
+    return Math.hypot(x - ax - (bx - ax) * t, z - az - (bz - az) * t) < 4;
+  });
   for (const side of [0, 1] as const) {
     let line: RailPost[] = [];
     const end = () => { if (line.length > 3) lines.push(line); line = []; };
@@ -126,8 +139,9 @@ export function railLines(ground: Ground, road: Road): RailPost[][] {
       const isFree = ground.outsidePads(x, z) > 24
         // The other arm of a bend, or a road that joins here
         && (!spot || Math.abs(spot.across) > out - 1.2)
-        && (!other || Math.abs(other.across) - other.half > 9);
-      if (isFree) line.push({ x, y: ground.heightAt(x, z), z, heading });
+        && (!other || Math.abs(other.across) - other.half > 9)
+        && !nearWall(x, z);
+      if (isFree) line.push({ x, y: ground.heightAt(x, z), z, heading, i, side });
       else end();
     }
     end();

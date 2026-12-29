@@ -1,27 +1,29 @@
 // Puts the land into the physics engine: ground, roads, kerbs, rails, and cones to knock over.
 
 import type Jolt from "jolt-physics/wasm";
-import { Quaternion, Vector3 } from "three";
+import { Euler, Quaternion } from "three";
 import type { Ground } from "../rules/ground.ts";
-import { conePlaces, kerbShape, landShapes, railLines, roadShape, type RailPost, type Shape } from "../rules/shapes.ts";
+import { furnish, type Solid, type Thing } from "../rules/trackside.ts";
+import { conePlaces, kerbShape, landShapes, railLines, roadShape, type Shape } from "../rules/shapes.ts";
 import type { PhysicsWorld } from "./world.ts";
 
-export const RAIL_HIGH = 0.78;
 export const CONE = { high: 0.5, wide: 0.3 };
 
 export interface LandShapes {
   land: Shape[];
   roads: Shape[];
   kerbs: Shape[];
-  rails: RailPost[][];
+  /** What stands along the roads, and what of it is solid. */
+  things: Thing[];
+  solids: Solid[];
 }
 
 export function makeShapes(ground: Ground): LandShapes {
   return {
+    ...furnish(ground, ground.roads.flatMap((road) => railLines(ground, road))),
     land: landShapes(ground),
     roads: ground.roads.map((road) => roadShape(ground, road)),
     kerbs: ground.roads.filter((road) => road.kind === "track").flatMap((road) => [kerbShape(ground, road, 0), kerbShape(ground, road, 1)]),
-    rails: ground.roads.flatMap((road) => railLines(ground, road)),
   };
 }
 
@@ -33,14 +35,8 @@ export class LandBodies {
   constructor(world: PhysicsWorld, ground: Ground, shapes: LandShapes) {
     this.world = world;
     for (const shape of [...shapes.land, ...shapes.roads, ...shapes.kerbs]) this.fixed.push(world.addMesh(shape, 0.7));
-    const from = new Vector3(), way = new Vector3(), ahead = new Vector3(0, 0, 1), turn = new Quaternion();
-    for (const line of shapes.rails) for (let i = 0; i < line.length - 1; i++) {
-      const [a, b] = [line[i], line[i + 1]];
-      way.set(b.x - a.x, b.y - a.y, b.z - a.z);
-      from.set(a.x + b.x, a.y + b.y, a.z + b.z).multiplyScalar(0.5);
-      turn.setFromUnitVectors(ahead, way.clone().normalize());
-      this.fixed.push(world.addBox({ x: 0.16, y: RAIL_HIGH + 0.4, z: way.length() + 0.1 }, { x: from.x, y: from.y + (RAIL_HIGH - 0.4) / 2, z: from.z }, turn, 0, 0.25));
-    }
+    const turn = new Quaternion(), way = new Euler(0, 0, 0, "YXZ");
+    for (const { x, y, z, heading, climb, size } of shapes.solids) this.fixed.push(world.addBox(size, { x, y, z }, turn.setFromEuler(way.set(-climb, heading, 0)), 0, 0.25));
     for (const { x, z } of conePlaces(ground)) {
       const start = { x, y: ground.heightAt(x, z) + CONE.high / 2 + 0.02, z };
       this.cones.push({ id: world.addBox({ x: CONE.wide, y: CONE.high, z: CONE.wide }, start, undefined, 3, 0.7), start });

@@ -25,14 +25,14 @@ function readCorners(shader: Shader) {
       #endif`);
 }
 
-const patched = <T extends THREE.Material>(material: T, key: string, change: (shader: Shader) => void): T => {
+export const patched = <T extends THREE.Material>(material: T, key: string, change: (shader: Shader) => void): T => {
   material.onBeforeCompile = (shader) => { readCorners(shader); change(shader); };
   material.customProgramCacheKey = () => key;
   return material;
 };
 
 /** Across, it gets rougher, and upwards more metallic. */
-function mixPicture(): THREE.DataTexture {
+export function mixPicture(): THREE.DataTexture {
   const size = 64, data = new Uint8Array(size * size * 4);
   for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) data.set([0, ((x + 0.5) / size) * 255, ((y + 0.5) / size) * 255, 255], (y * size + x) * 4);
   const picture = new THREE.DataTexture(data, size, size);

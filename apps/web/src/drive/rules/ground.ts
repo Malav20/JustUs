@@ -17,6 +17,12 @@ export interface Place {
   /** Where the roads are, and the land needs more detail: from and to. */
   fine: { x: [number, number]; z: [number, number] };
   hills(x: number, z: number): number;
+  /** Areas without trees. */
+  clearings?: { x: number; z: number; wide: number; deep: number }[];
+  /** Walls instead of rails: pieces of 4 metres. Their front is to the left of the way from here to there. */
+  walls?: { from: [x: number, z: number]; to: [x: number, z: number]; model: string }[];
+  /** Single things: a model, its place, which way its front turns. solid: metres wide, high and deep, and how far its middle is behind its place. */
+  things?: { model: string; x: number; z: number; heading: number; solid?: { wide: number; high: number; deep: number; behind: number } }[];
   /** Where cars start, one after the other. */
   starts: { x: number; z: number; heading: number }[];
 }

@@ -1,37 +1,22 @@
 // Draws the place: land, roads, kerbs, rails, cones and trees.
 
 import * as THREE from "three";
-import { CONE, RAIL_HIGH, type LandBodies, type LandShapes } from "../physics/land.ts";
+import { CONE, type LandBodies, type LandShapes } from "../physics/land.ts";
 import type { PhysicsWorld } from "../physics/world.ts";
 import type { Ground } from "../rules/ground.ts";
-import { gravelShape, type RailPost, type Shape } from "../rules/shapes.ts";
+import { gravelShape, type Shape } from "../rules/shapes.ts";
 import { GRASS_PAINT, GRAVEL_PAINT, KERB_PAINT, PAD_PAINT, groundMaterial, roadPaint, withLine, type GroundSet } from "./ground-look";
-import { Trees } from "./trees";
+import { Forest, type ForestQuality, type TreeModels } from "./forest";
+import { Props, type PropModels, type PropQuality } from "./props";
+import { plantForest } from "../rules/forest.ts";
 
-function toGeometry({ positions, index, place }: Shape): THREE.BufferGeometry {
+function toGeometry({ positions, index, place, normals }: Shape): THREE.BufferGeometry {
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
   geometry.setIndex(new THREE.BufferAttribute(index, 1));
   if (place) geometry.setAttribute("place", new THREE.BufferAttribute(place, 3));
-  geometry.computeVertexNormals();
-  return geometry;
-}
-
-/** The rail as it stands beside real tracks: a band of steel with two waves in it. */
-function railGeometry(line: RailPost[]): THREE.BufferGeometry {
-  const profile = [[0, -0.31], [0.05, -0.27], [0.08, -0.2], [0.05, -0.12], [0, -0.05], [0, 0.05], [0.05, 0.12], [0.08, 0.2], [0.05, 0.27], [0, 0.31]];
-  const positions: number[] = [], index: number[] = [];
-  line.forEach(({ x, y, z, heading }, i) => {
-    // The waves look to both sides, so that it is right from the road and from behind
-    for (const [out, up] of profile) positions.push(x - Math.cos(heading) * (out - 0.04), y + RAIL_HIGH - 0.33 + up, z + Math.sin(heading) * (out - 0.04));
-    if (!i) return;
-    const n = profile.length, a = (i - 1) * n, b = i * n;
-    for (let k = 0; k < n - 1; k++) index.push(a + k, a + k + 1, b + k + 1, a + k, b + k + 1, b + k);
-  });
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(positions), 3));
-  geometry.setIndex(index);
-  geometry.computeVertexNormals();
+  if (normals) geometry.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
+  else geometry.computeVertexNormals();
   return geometry;
 }
 
@@ -47,16 +32,17 @@ function coneGeometry(): THREE.BufferGeometry {
   return geometry;
 }
 
-export interface SceneryQuality { trees: number; hasTreeShadows: boolean }
+export interface SceneryQuality { forest: ForestQuality; props: PropQuality }
 
 export class Scenery {
   private readonly things: { dispose(): void }[] = [];
   private readonly meshes: THREE.Object3D[] = [];
   private readonly cones: THREE.InstancedMesh;
-  private readonly trees: Trees;
+  private readonly forest: Forest;
+  private readonly props: Props;
   private readonly matrix = new THREE.Matrix4();
 
-  constructor(scene: THREE.Scene, ground: Ground, shapes: LandShapes, pictures: GroundSet, private readonly bodies: LandBodies, private readonly physics: PhysicsWorld, quality: SceneryQuality) {
+  constructor(scene: THREE.Scene, ground: Ground, shapes: LandShapes, pictures: GroundSet, trees: TreeModels, props: PropModels, private readonly bodies: LandBodies, private readonly physics: PhysicsWorld, quality: SceneryQuality) {
     const add = (geometry: THREE.BufferGeometry, material: THREE.Material, order = 0) => {
       const mesh = new THREE.Mesh(geometry, material);
       mesh.receiveShadow = true;
@@ -70,16 +56,7 @@ export class Scenery {
     const keep = <T extends THREE.Material>(material: T): T => { this.things.push(material); return material; };
 
     const grass = keep(groundMaterial({ pictures: pictures.grass, size: 3.2, bumps: 0.9, paint: GRASS_PAINT }));
-    // Normals over the seams of the tiles come from the land itself, or the seams would show
-    for (const shape of shapes.land) {
-      const geometry = toGeometry(shape), { position, normal } = geometry.attributes, up = new THREE.Vector3();
-      for (let i = 0; i < position.count; i++) {
-        const x = position.getX(i), z = position.getZ(i);
-        up.set(ground.heightAt(x - 2, z) - ground.heightAt(x + 2, z), 4, ground.heightAt(x, z - 2) - ground.heightAt(x, z + 2)).normalize();
-        normal.setXYZ(i, up.x, up.y, up.z);
-      }
-      add(geometry, grass);
-    }
+    for (const shape of shapes.land) add(toGeometry(shape), grass);
 
     const gravel = keep(groundMaterial({ pictures: pictures.gravel, size: 2.2, bumps: 1.1, paint: GRAVEL_PAINT, hasPlace: true }, 1));
     for (const road of ground.roads) for (const side of [0, 1] as const) {
@@ -107,18 +84,6 @@ export class Scenery {
     const kerb = keep(groundMaterial({ pictures: pictures.concrete, size: 2, bumps: 0.4, paint: KERB_PAINT, hasPlace: true }, 3));
     for (const shape of shapes.kerbs) if (shape.index.length) add(toGeometry(shape), kerb, 4);
 
-    // ── rails ────────────────────────────────────────────────────────────────
-    const steel = keep(new THREE.MeshStandardMaterial({ color: 0x9a9fa3, metalness: 0.85, roughness: 0.42, side: THREE.DoubleSide }));
-    const posts = shapes.rails.flat();
-    for (const line of shapes.rails) add(railGeometry(line), steel).castShadow = true;
-    const postShape = new THREE.BoxGeometry(0.07, RAIL_HIGH + 0.3, 0.12);
-    const postMesh = new THREE.InstancedMesh(postShape, steel, posts.length);
-    posts.forEach(({ x, y, z, heading }, i) => postMesh.setMatrixAt(i, this.matrix.makeRotationY(heading).setPosition(x, y + RAIL_HIGH / 2 - 0.17, z)));
-    postMesh.computeBoundingSphere();
-    postMesh.castShadow = postMesh.receiveShadow = true;
-    this.meshes.push(postMesh);
-    this.things.push(postShape, postMesh);
-
     // ── cones ────────────────────────────────────────────────────────────────
     const coneShape = coneGeometry();
     this.cones = new THREE.InstancedMesh(coneShape, keep(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55 })), bodies.cones.length);
@@ -127,12 +92,14 @@ export class Scenery {
     this.meshes.push(this.cones);
     this.things.push(coneShape, this.cones);
 
-    this.trees = new Trees(ground, quality.trees);
-    scene.add(postMesh, this.cones, this.trees.group);
-    this.update();
+    this.forest = new Forest(trees, plantForest(ground), quality.forest);
+    this.props = new Props(props, shapes.things, quality.props);
+    scene.add(this.cones, this.forest.group, this.props.group);
   }
 
-  update() {
+  update(dt: number, camera: THREE.Camera) {
+    this.forest.update(dt, camera.position);
+    this.props.update(camera);
     const { physics, bodies, cones, matrix } = this;
     const at = new THREE.Vector3(), turn = new THREE.Quaternion(), size = new THREE.Vector3(1, CONE.high / 0.5, 1);
     bodies.cones.forEach(({ id }, i) => {
@@ -147,7 +114,8 @@ export class Scenery {
 
   dispose() {
     this.meshes.forEach((mesh) => mesh.removeFromParent());
-    this.trees.dispose();
+    this.forest.dispose();
+    this.props.dispose();
     this.things.forEach((thing) => thing.dispose());
   }
 }

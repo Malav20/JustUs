@@ -14,10 +14,12 @@ import { PhysicsWorld } from "./physics/world";
 import { makePicture, useToneCurve } from "./render/picture";
 import { findCar, type CarId } from "./rules/cars";
 import { Ground } from "./rules/ground";
-import { PROVING_GROUND } from "./rules/places";
+import { CIRCUIT } from "./rules/circuit";
 import { DriveSound } from "./sound/drive-sound";
 import { VIEWS, DriveCamera, type ViewId } from "./view/cameras";
+import { disposeTrees, loadTrees } from "./world/forest";
 import { loadPictures } from "./world/load";
+import { disposeProps, loadProps } from "./world/props";
 import { Scenery } from "./world/scenery";
 import { Sky } from "./world/sky";
 
@@ -82,13 +84,16 @@ export async function startDrive(canvas: HTMLCanvasElement, options: DriveOption
   renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.toneMappingExposure = 1.25;
   useToneCurve(renderer);
-  const quality = isPhone ? { shadowSize: 1536, shadowReach: 34, trees: 0.35, hasTreeShadows: false } : isTouch ? { shadowSize: 2048, shadowReach: 45, trees: 0.55, hasTreeShadows: true } : { shadowSize: 4096, shadowReach: 70, trees: 1, hasTreeShadows: true };
+  // near and mid: metres up to where trees are whole models, and light ones
+  const quality = isPhone ? { shadowSize: 1024, shadowReach: 60, forest: { share: 0.3, near: 0, mid: 55, isRich, hasShadows: false }, props: { near: 0, far: 260, hasShadows: false } }
+    : isTouch ? { shadowSize: 1536, shadowReach: 110, forest: { share: 0.55, near: 0, mid: 110, isRich, hasShadows: true }, props: { near: 12, far: 450, hasShadows: true } }
+      : { shadowSize: 3072, shadowReach: 210, forest: { share: 1, near: 55, mid: 190, isRich, hasShadows: true }, props: { near: 45, far: 800, hasShadows: true } };
 
   const loaded = { pictures: 0, cars: 0 }, sharpest = Math.min(isPhone ? 4 : 8, renderer.capabilities.getMaxAnisotropy());
   const progress = (what: keyof typeof loaded) => (share: number) => { loaded[what] = share; options.onProgress(loaded.pictures * 0.5 + loaded.cars * 0.3); };
-  const [physics, pictures, models] = await Promise.all([loadPhysics(), loadPictures({ isSmall: isPhone, sharpness: sharpest }, progress("pictures")), loadCars(isPhone ? "phone" : isTouch ? "tablet" : "pc", sharpest, progress("cars"))]);
+  const [physics, pictures, models, trees, props] = await Promise.all([loadPhysics(), loadPictures({ isSmall: isPhone, sharpness: sharpest }, progress("pictures")), loadCars(isPhone ? "phone" : isTouch ? "tablet" : "pc", sharpest, progress("cars")), loadTrees(isRich, sharpest), loadProps(isRich, sharpest)]);
   const pause = () => new Promise((done) => setTimeout(done, 0)); // lets the page breathe
-  const ground = new Ground(PROVING_GROUND);
+  const ground = new Ground(CIRCUIT);
   await pause();
   const shapes = makeShapes(ground);
   await pause();
@@ -98,7 +103,7 @@ export async function startDrive(canvas: HTMLCanvasElement, options: DriveOption
 
   const scene = new THREE.Scene();
   const sky = new Sky(renderer, scene, pictures.sky, quality);
-  const scenery = new Scenery(scene, ground, shapes, pictures.ground, land, physics, quality);
+  const scenery = new Scenery(scene, ground, shapes, pictures.ground, trees, props, land, physics, quality);
   const view = new DriveCamera();
   view.view = options.settings.view;
   const screen = new Store<DriveState>({ view: view.view, needsReset: false, friends: [], news: null });
@@ -210,7 +215,6 @@ export async function startDrive(canvas: HTMLCanvasElement, options: DriveOption
 
   const dash: Dash = { speed: 0, rpm: 800, redline: 7200, gear: 1, abs: false, traction: false, stability: false, gas: 0, brake: 0, steer: 0, x: 0, z: 0, heading: 0, friend: null };
   let shift = { x: 0, y: 0 }, brakeLight = 0, turnedOverFor = 0;
-  const focus = new THREE.Vector3();
 
   const frame = (dt: number) => {
     input.drive(dt, body.controls, body.speed, settings);
@@ -221,12 +225,10 @@ export async function startDrive(canvas: HTMLCanvasElement, options: DriveOption
     const isOnGround = body.wheels.some((wheel) => wheel.hasContact);
     brakeLight += ((body.controls.brake > 0.04 && isDriving ? 1 : 0) - brakeLight) * Math.min(1, dt * 22);
     car.update(poses, { lamps: 1, brake: brakeLight, isFlying: !isOnGround || body.up.y < 0.7 });
-    scenery.update();
     if (isDriving) view.update(dt, body, car, (x, z) => ground.heightAt(x, z));
     else view.orbit(dt, car.group.position, shift);
-    const ahead = isDriving ? quality.shadowReach * 0.62 : 0;
-    view.camera.getWorldDirection(focus).setY(0).normalize().multiplyScalar(ahead).add(car.group.position);
-    sky.update(focus);
+    view.camera.updateMatrixWorld();
+    scenery.update(dt, view.camera);
     drivers.update(dt, body, view.camera.position, input.hasHorn);
     stepAside();
     // Only a crash changes the speed this much in one step
@@ -296,6 +298,8 @@ export async function startDrive(canvas: HTMLCanvasElement, options: DriveOption
       disposeCars(models);
       body.dispose();
       scenery.dispose();
+      disposeTrees(trees);
+      disposeProps(props);
       land.dispose();
       sky.dispose();
       picture.dispose();

@@ -2,6 +2,7 @@
 // makes the picture).
 
 import * as THREE from "three";
+import { SunLight } from "three/addons/lights/SunLight.js";
 
 // These come from pictures.py
 const BRIGHTEST = 16, STEEP = 32;
@@ -36,12 +37,11 @@ const SKY = /* glsl */ `
 export class Sky {
   /** Towards the sun. */
   readonly sun = new THREE.Vector3();
-  readonly light = new THREE.DirectionalLight(0xfff1dc, 5.2);
+  readonly light = new SunLight(0xfff1dc, 5.2);
   readonly environment: THREE.Texture;
   private readonly dome: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial>;
   private readonly target: THREE.WebGLRenderTarget;
   private readonly picture: THREE.Texture;
-  private readonly around: number;
 
   constructor(renderer: THREE.WebGLRenderer, scene: THREE.Scene, picture: THREE.Texture, { shadowSize, shadowReach }: { shadowSize: number; shadowReach: number }) {
     picture.colorSpace = THREE.NoColorSpace;
@@ -62,17 +62,16 @@ export class Sky {
     scene.environment = this.environment;
     scene.fog = new THREE.FogExp2(HAZE, HAZE_DENSITY);
 
-    this.around = shadowReach;
+    // Two layers of shadows: a sharp one near the eye, and one as far as shadowReach
     const { shadow } = this.light;
+    this.light.position.copy(this.sun);
     this.light.castShadow = true;
     shadow.mapSize.setScalar(shadowSize);
-    shadow.camera.left = shadow.camera.bottom = -shadowReach;
-    shadow.camera.right = shadow.camera.top = shadowReach;
     shadow.camera.near = 1;
-    shadow.camera.far = 320;
-    shadow.bias = -0.0003;
-    shadow.normalBias = 0.035;
-    scene.add(this.light, this.light.target);
+    shadow.camera.far = shadowReach;
+    shadow.bias = -0.00025;
+    shadow.normalBias = 0.07;
+    scene.add(this.light);
   }
 
   /** What shiny things mirror: the sky above, and grass below. The sun comes from its own light. */
@@ -88,16 +87,6 @@ export class Sky {
     uniforms.uGround.value.copy(HAZE);
     uniforms.uSunShare.value = 1;
     return target;
-  }
-
-  /** Shadows are drawn around this place, in steps of whole pixels so that they don't crawl. */
-  update(middle: THREE.Vector3) {
-    const { light, sun, around } = this;
-    const pixel = (around * 2) / light.shadow.mapSize.x;
-    const right = new THREE.Vector3(0, 1, 0).cross(sun).normalize(), up = new THREE.Vector3().crossVectors(sun, right);
-    const a = Math.round(middle.dot(right) / pixel) * pixel, b = Math.round(middle.dot(up) / pixel) * pixel;
-    light.target.position.copy(right).multiplyScalar(a).addScaledVector(up, b).addScaledVector(sun, middle.dot(sun));
-    light.position.copy(light.target.position).addScaledVector(sun, 160);
   }
 
   dispose() {
