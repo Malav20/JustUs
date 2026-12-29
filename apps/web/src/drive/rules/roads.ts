@@ -34,6 +34,9 @@ export interface RoadSpot {
 export const SPACING = 2; // metres between two samples
 const CELL = 64; // a place further away than this from a road isn't found
 const KERB = 1.1;
+/** Asphalt beyond the white line of a race track, in metres, before the grass begins. */
+export const VERGE = 1.8;
+const LEVEL = 24; // samples to both sides over which a race track evens out its heights
 const LEAN = 14; // how much a bend leans: 14 times its curve, so 100 m radius gives 8 %
 const MOST_LEAN = 0.07;
 
@@ -100,6 +103,8 @@ export class Road {
       const mix = (j: number) => fine[k][j] + (fine[k + 1][j] - fine[k][j]) * t;
       [this.x[i], this.y[i], this.z[i], this.half[i], given[i]] = [mix(0), mix(1), mix(2), mix(3), mix(4)];
     }
+    // Going up and down as gently as a real race track: at 250 km/h, any quick change is a jump
+    if (this.kind === "track" && isClosed) this.y.set(this.blur(this.y, LEVEL));
     const spacing = this.spacing;
     for (let i = 0; i < this.count; i++) {
       const [a, b] = [this.step(i, -1), this.step(i, 1)];
@@ -110,8 +115,10 @@ export class Road {
       this.curve[i] = Math.atan2(Math.sin(turn), Math.cos(turn)) / (4 * spacing);
     }
     this.curve.set(this.blur(this.curve, 6));
-    const lean = this.blur(this.curve, 14);
-    for (let i = 0; i < this.count; i++) this.bank[i] = Number.isNaN(given[i]) ? Math.max(-MOST_LEAN, Math.min(MOST_LEAN, lean[i] * LEAN)) : Math.tan((given[i] * Math.PI) / 180) * Math.sign(lean[i] || 1);
+    // It leans little by little: a road that tips over quickly throws a fast car about
+    const leans = this.curve.map((curve) => Math.max(-MOST_LEAN, Math.min(MOST_LEAN, curve * LEAN)));
+    const lean = this.blur(leans, 20);
+    for (let i = 0; i < this.count; i++) this.bank[i] = Number.isNaN(given[i]) ? lean[i] : Math.tan((given[i] * Math.PI) / 180) * Math.sign(lean[i] || 1);
 
     this.kerb = [make(), make()];
     this.gravel = [make(), make()];
@@ -236,6 +243,7 @@ export class Road {
     if (out <= 0) return "road";
     const i = this.step(Math.round(along / this.spacing), 0);
     if (out < KERB && this.kerb[side][i] > 0.5) return "kerb";
+    if (this.kind === "track" && out < VERGE) return "road";
     const { from, to } = this.trapAt(i, side);
     return out > from && out < to ? "gravel" : null;
   }

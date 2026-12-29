@@ -1,7 +1,7 @@
 // The land: hills, with the roads laid into them. Every place has one height and one surface, the same
 // for the picture and for the wheels.
 
-import { Road, type RoadPlan, type RoadSpot } from "./roads.ts";
+import { Road, VERGE, type RoadPlan, type RoadSpot } from "./roads.ts";
 import { SURFACES, type Surface } from "./surfaces.ts";
 
 /** A flat paved area. */
@@ -30,6 +30,7 @@ export interface Place {
 }
 
 const BESIDE = 7; // the land goes on as flat as the road for this far
+const UNDER = 0.16; // how much lower it is under a road
 const SLOPE = 30; // and then needs this far to become a hill again
 const smooth = (t: number) => { const c = Math.max(0, Math.min(1, t)); return c * c * (3 - 2 * c); };
 
@@ -87,6 +88,15 @@ export class Ground {
       most = Math.max(most, share);
     }
     return all ? height + (sum / all - height) * most : height;
+  }
+
+  /** The land as it is drawn and driven on. It lies lower under the roads, so that no grass or earth comes
+   * through the asphalt where the land has fewer corners than the road. */
+  landAt(x: number, z: number): number {
+    const height = this.heightAt(x, z), road = this.nearest(x, z);
+    if (!road || this.outsidePads(x, z) < 5) return height;
+    const out = Math.abs(road.across) - road.half - (road.road.kind === "track" ? VERGE : 0);
+    return height - UNDER * (1 - smooth((out + 1) / 5));
   }
 
   surfaceAt(x: number, z: number): Surface {

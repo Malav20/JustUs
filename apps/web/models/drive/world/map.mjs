@@ -9,7 +9,7 @@ import path from "node:path";
 
 const RAW = process.argv[2], rules = path.resolve(import.meta.dirname, "../../../src/drive/rules");
 const use = (file) => import(pathToFileURL(`${rules}/${file}.ts`));
-const [{ CIRCUIT }, { Ground }, { landShapes, railLines }, { furnish }, { plantForest, TREE_NAMES }, { SURFACES }] = await Promise.all(["circuit", "ground", "shapes", "trackside", "forest", "surfaces"].map(use));
+const [{ CIRCUIT }, { Ground }, { landShapes, railLines }, { furnish }, { plantForest, TREE_NAMES }, { SURFACES }, { VERGE }] = await Promise.all(["circuit", "ground", "shapes", "trackside", "forest", "surfaces", "roads"].map(use));
 const ground = new Ground(CIRCUIT), { reach, fine } = CIRCUIT;
 
 const points = [], index = [];
@@ -30,7 +30,9 @@ const smooth = (a, b, v) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a
 for (let i = 0; i < deep; i++) for (let j = 0; j < wide; j++) {
   const x = fine.x[0] + (j + 0.5) * STEP, z = fine.z[0] + (i + 0.5) * STEP;
   const spot = ground.nearest(x, z), out = Math.min(ground.outsidePads(x, z), spot ? Math.abs(spot.across) - spot.half : 99);
-  if (out < 0.2 || (out < 25 && ground.surfaceAt(x, z) !== SURFACES.grass)) continue;
+  // The tufts lean and are wide, so they stand well away from the asphalt
+  const edge = spot && ground.roads.some((road) => road.kind === "track" && Math.abs(road.find(x, z)?.across ?? 99) < (road.find(x, z)?.half ?? 0) + VERGE + 0.9);
+  if (edge || out < 0.8 || (out < 25 && ground.surfaceAt(x, z) !== SURFACES.grass)) continue;
   grass[i * wide + j] = Math.round((0.13 + 0.62 * smooth(6, 24, out)) * 255);
 }
 save("map-grass.bin", [grass]);
@@ -38,7 +40,7 @@ save("map-grass.bin", [grass]);
 const CELLS = 1024, worn = new Uint8Array(CELLS * CELLS);
 for (let i = 0; i < CELLS; i++) for (let j = 0; j < CELLS; j++) {
   const x = ((j + 0.5) / CELLS * 2 - 1) * reach, z = ((i + 0.5) / CELLS * 2 - 1) * reach, spot = ground.nearest(x, z);
-  if (spot) worn[i * CELLS + j] = Math.round((1 - smooth(0.4, 4.6, Math.abs(spot.across) - spot.half)) * 255);
+  if (spot) worn[i * CELLS + j] = Math.round((1 - smooth(0.4, 4.6, Math.abs(spot.across) - spot.half - (spot.road.kind === "track" ? VERGE : 0))) * 255);
 }
 save("map-worn.bin", [worn]);
 fs.writeFileSync(`${RAW}/map.json`, JSON.stringify({ reach, trees: TREE_NAMES, grass: [wide, deep], things: furnish(ground, ground.roads.flatMap((road) => railLines(ground, road))).things }));

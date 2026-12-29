@@ -6,7 +6,7 @@ import type { Drive } from "@/drive/engine";
 import type { CarId } from "@/drive/rules/cars";
 import type { MySettings } from "./saved";
 
-const FULL_TURN = 115; // degrees that the wheel turns for all of the steering
+const FULL_TURN = 85; // degrees that the wheel turns for all of the steering
 
 /** Steering on the left, pedals on the right. With tilting, both thumbs are free for the pedals. A drag race
  * goes straight on, so there the lever takes the place of the wheel. */
@@ -81,7 +81,7 @@ function Wheel({ car, onSteer }: { car: CarId; onSteer: (steer: number | null) =
         held.current = { ...hold, x: e.clientX, y: e.clientY, turn: Math.max(-FULL_TURN, Math.min(FULL_TURN, turn)) };
         show(held.current.turn);
         const share = Math.abs(held.current.turn) / FULL_TURN;
-        onSteer(Math.sign(held.current.turn) * share ** 1.25); // finer around the middle
+        onSteer(Math.sign(held.current.turn) * share ** 1.1); // finer around the middle
       }}
       onPointerUp={end} onPointerCancel={end}
     >

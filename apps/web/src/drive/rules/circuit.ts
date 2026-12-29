@@ -39,7 +39,8 @@ const CORNERS: Corner[] = [
   { x: -668, z: 0, radius: 84, y: 0.6, width: 16 },
 ];
 
-const track = ([x, z, y, width]: number[]) => ({ x, z: z - MIDDLE, y, width });
+// The pit lane is level: it lies beside the straight, which is level too
+const level = ([x, z, width]: number[]) => ({ x, z: z - MIDDLE, y: 0, width, bank: 0 });
 
 const STANDS = 17, GARAGES = 9, EAST = Math.PI / 2;
 const row = <T>(count: number, make: (i: number) => T): T[] => Array.from({ length: count }, (_, i) => make(i));
@@ -64,9 +65,9 @@ export const CIRCUIT: Place = {
     },
     {
       id: "pits", kind: "street", isClosed: false, width: 11,
-      points: [[-400, 4, 0, 5], [-350, 8, 0, 6], [-290, 21, 0, 8], [-230, 26, 0], [-100, 26, 0], [40, 26, 0], [170, 26, 0], [260, 26, 0], [310, 20, 0.6, 8], [360, 10, 1.1, 6], [400, 5, 1.6, 5]].map(track),
+      points: [[-400, 4, 5], [-350, 8, 6], [-290, 21, 8], [-230, 26], [-100, 26], [40, 26], [170, 26], [260, 26], [310, 20, 8], [360, 10, 6], [400, 5, 5]].map(level),
     },
-    { id: "paddock", kind: "street", isClosed: false, width: 10, points: [[250, 26, 0], [262, 52, 0], [250, 84, 0], [226, 100, 0]].map(track) },
+    { id: "paddock", kind: "street", isClosed: false, width: 10, points: [[250, 26], [262, 52], [250, 84], [226, 100]].map(level) },
   ],
   walls: [
     { from: [430, -11.6 - MIDDLE], to: [-430, -11.6 - MIDDLE], model: "wall" },

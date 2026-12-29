@@ -1,7 +1,7 @@
 // The land, roads, kerbs and rails as triangles. The picture draws them and the wheels roll on them.
 
 import type { Ground } from "./ground.ts";
-import type { Road } from "./roads.ts";
+import { VERGE, type Road } from "./roads.ts";
 
 export interface Shape {
   positions: Float32Array;
@@ -32,7 +32,7 @@ function lines(reach: number, from: number, to: number): number[] {
 export function landShapes(ground: Ground): Shape[] {
   const { reach, fine } = ground.place;
   const xs = lines(reach, fine.x[0], fine.x[1]), zs = lines(reach, fine.z[0], fine.z[1]);
-  const heights = zs.map((z) => xs.map((x) => ground.heightAt(x, z)));
+  const heights = zs.map((z) => xs.map((x) => ground.landAt(x, z)));
   const tiles: Shape[] = [];
   for (let i0 = 0; i0 < zs.length - 1; i0 += TILE) for (let j0 = 0; j0 < xs.length - 1; j0 += TILE) {
     const [i1, j1] = [Math.min(zs.length - 1, i0 + TILE), Math.min(xs.length - 1, j0 + TILE)];
@@ -66,6 +66,12 @@ interface Strip {
 export function stripShape(ground: Ground, road: Road, { profile, isOn, on }: Strip): Shape {
   const positions: number[] = [], place: number[] = [], index: number[] = [];
   const rows = road.isClosed ? road.count + 1 : road.count;
+  // Where a road joins a race track, it goes underneath: the track has no edges across it
+  const [main] = ground.roads;
+  const under = (x: number, z: number) => {
+    const spot = road.kind === "track" ? null : main.find(x, z);
+    return spot && main.kind === "track" && Math.abs(spot.across) < spot.half + VERGE ? spot.height - 0.03 : Infinity;
+  };
   let before = -1;
   for (let k = 0; k < rows; k++) {
     const i = road.step(k, 0), along = k * road.spacing;
@@ -76,7 +82,7 @@ export function stripShape(ground: Ground, road: Road, { profile, isOn, on }: St
     const points = profile(i), first = positions.length / 3;
     for (const [across, lift] of points) {
       const { x, y, z } = road.at(i * road.spacing, across);
-      positions.push(x, (on === "road" ? y : ground.heightAt(x, z)) + lift, z);
+      positions.push(x, (on === "road" ? Math.min(y, under(x, z)) : ground.heightAt(x, z)) + lift, z);
       place.push(along, across, road.half[i]);
     }
     if (before >= 0) for (let j = 0; j < points.length - 1; j++) {
@@ -91,7 +97,16 @@ export function stripShape(ground: Ground, road: Road, { profile, isOn, on }: St
 const ROAD_LIFT = 0.02;
 
 export const roadShape = (ground: Ground, road: Road): Shape =>
-  stripShape(ground, road, { on: "road", profile: (i) => [-1, -0.75, -0.4, 0, 0.4, 0.75, 1].map((share) => [share * road.half[i], ROAD_LIFT]) });
+  stripShape(ground, road, {
+    on: "road",
+    profile: (i) => {
+      const points = [-1, -0.75, -0.4, 0, 0.4, 0.75, 1].map((share): [number, number] => [share * road.half[i], ROAD_LIFT]);
+      if (road.kind !== "track") return points;
+      // A race track goes on beyond its white lines, and its edge goes down into the ground
+      const wide = road.half[i] + VERGE;
+      return [[-wide - 0.25, -0.2], [-wide, ROAD_LIFT], ...points, [wide, ROAD_LIFT], [wide + 0.25, -0.2]];
+    },
+  });
 
 export const kerbShape = (ground: Ground, road: Road, side: 0 | 1): Shape => {
   const sign = side ? 1 : -1;
@@ -99,7 +114,7 @@ export const kerbShape = (ground: Ground, road: Road, side: 0 | 1): Shape => {
     on: "road", isOn: (i) => road.kerb[side][i] > 0.1,
     profile: (i) => {
       const high = Math.min(1, road.kerb[side][i] * 1.5);
-      const points = [[-0.02, 0.02], [0.18, 0.045], [0.6, 0.06], [1.0, 0.05], [1.12, -0.03]].map(([out, lift]): [number, number] => [sign * (road.half[i] + out), ROAD_LIFT + (lift - 0.02) * high]);
+      const points = [[-0.02, 0.02], [0.25, 0.035], [0.6, 0.045], [0.95, 0.035], [1.12, 0.01]].map(([out, lift]): [number, number] => [sign * (road.half[i] + out), ROAD_LIFT + (lift - 0.02) * high]);
       return side ? points : points.reverse();
     },
   });

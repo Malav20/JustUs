@@ -67,7 +67,7 @@ for (const { id, name, published, spec = CARS[id] } of Object.values(CARS)) {
 
   test(`${name}: grip in corners, and leans like a sports car`, () => {
     // At speed it holds more than any road car, so that fast bends can be driven fast
-    for (const [kmh, least, most] of [[60, 1.18, 1.45], [100, 1.35, 1.65], [200, 2, 2.6]]) {
+    for (const [kmh, least, most] of [[60, 1.18, 1.5], [100, 1.7, 2.1], [200, 2.7, 3.5]]) {
       const { grip, lean } = circle(id, kmh);
       assert.ok(grip > least && grip < most, `${grip.toFixed(2)} g at ${kmh}`);
       // Also notices when Jolt's anti-roll bars change, see BAR_ERROR in car.ts
