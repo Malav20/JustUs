@@ -194,11 +194,22 @@ class Model:
                 spots, ways = spots[::-1], ways[::-1]
             self.quad(*spots, look, step=step, normals=ways)
 
+    def grid(self, points, look, is_closed=False):
+        """A smooth skin over rows of points. Its outside is where both directions turn against the clock."""
+        p = np.asarray(points, float)
+        du = np.gradient(p, axis=1) if not is_closed else np.roll(p, -1, 1) - np.roll(p, 1, 1)
+        way = np.cross(du, np.gradient(p, axis=0))
+        way /= np.linalg.norm(way, axis=2, keepdims=True) + 1e-9
+        for i in range(len(p) - 1):
+            for j in range(p.shape[1] - 1):
+                spots = [(i, j), (i, j + 1), (i + 1, j + 1), (i + 1, j)]
+                self.quad(*(p[s] for s in spots), look, step=9, normals=[way[s] for s in spots])
+
     def rows(self):
         return {kind: np.concatenate(list_) for kind, list_ in self.parts.items()}
 
 
-def measure(parts, reach=2.5, has_ground=True, clear=("fence", "glass"), samples=48, neighbours=()):
+def measure(parts, reach=2.5, has_ground=True, clear=("fence", "glass", "cloth", "screen"), samples=48, neighbours=()):
     """Fills in how much light from around reaches each corner, with Cycles. neighbours: other places of the same
     model that also cover it."""
     for thing in list(bpy.data.objects):

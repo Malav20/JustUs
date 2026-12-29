@@ -76,6 +76,11 @@ for i in range(18):
 put("truck0", 0, 1546, 1100, 260, "#e8e8e6", [slash("#c8102e", 0.0, 0.1), slash("#1b1f3a", 0.13, 0.04), ("JUST US RACING", HEAVY, 0.33, "#1b1f3a", 0.61, 0.5)])
 put("truck1", 0, 1806, 1100, 242, "#12151c", [slash("#0f8a6c", 0.0, 0.1), slash("#f6e3b4", 0.13, 0.04), ("PAW ISLAND MOTORSPORT", HEAVY, 0.25, "#f6e3b4", 0.6, 0.5)])
 put("tower", 1100, 1546, 700, 200, "#1b1f3a", [("RACE CONTROL", WIDE, 0.5, "#ffffff", 0.5, 0.5)])
+put("flag0", 1100, 1146, 300, 200, "#f2f1ec", [heart("#c8102e", 0.5, 0.5, 0.7)])
+put("flag1", 1400, 1146, 300, 200, "#0f5c4a", [paw("#f6e3b4", 0.5, 0.48, 0.8)])
+put("flag2", 1700, 1146, 300, 200, "#f4f4f0", [lambda pen, w, h: [pen.rectangle([w * i / 6, h * j / 4, w * (i + 1) / 6, h * (j + 1) / 4], "#101010") for i in range(6) for j in range(4) if (i + j) % 2]])
+put("screen", 1100, 1756, 940, 288, "#070b16", [slash("#c8102e", 0.0, 0.03), ("LIVE", HEAVY, 0.16, "#ff3b4e", 0.11, 0.16), ("JUST US GRAND PRIX", HEAVY, 0.2, "#ffffff", 0.57, 0.17),
+    ("1  PORSCHE 911", WIDE, 0.19, "#ffd24a", 0.33, 0.47), ("LEADER", WIDE, 0.16, "#ffffff", 0.84, 0.47), ("2  BMW M4", WIDE, 0.19, "#ffffff", 0.265, 0.75), ("+0.214", WIDE, 0.18, "#8fd4ff", 0.84, 0.75)])
 sheet.save(f"{RAW}/signs.png")
 json.dump(places, open(f"{RAW}/signs.json", "w"))
 print(len(places), "signs")

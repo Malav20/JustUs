@@ -1,4 +1,4 @@
-// The race circuit: a good 4 km through a wooded valley, driven clockwise and made for overtaking. A long
+// The race circuit: 3.6 km through a wooded valley, driven clockwise and made for overtaking. A long
 // straight with the pits and the stand, a climb to a ridge, a second straight down to a hairpin, fast esses
 // through the valley, and a quick last corner.
 
@@ -78,12 +78,20 @@ export const CIRCUIT: Place = {
     // Seen from the track, the first garage is on the left
     ...row(GARAGES, (i) => ({ model: `pits${i}`, x: 100 - i * 12, z: 41 - MIDDLE, heading: 2 * EAST, solid: { wide: 12, high: 8, deep: 1.2, behind: 12.6 } })),
     { model: "tower", x: 111.5, z: 41 - MIDDLE, heading: 2 * EAST, solid: { wide: 9, high: 15, deep: 9, behind: 6 } },
+    ...row(STANDS, (i) => ({ model: `crowd${(i * 2 + (i >> 2)) % 3}`, x: -146 + i * 12, z: -13.4 - MIDDLE, heading: 0 })),
+    ...row(9, (i) => ({ model: `flag${i % 3}`, x: -152 + i * 25.5, z: -26.6 - MIDDLE, heading: 0.35 })),
+    ...row(6, (i) => ({ model: `flag${(i + 1) % 3}`, x: 271, z: 58 + i * 9 - MIDDLE, heading: 0.35 })),
+    { model: "screen", x: -40, z: 37 - MIDDLE, heading: 2 * EAST, solid: { wide: 10.4, high: 6, deep: 3, behind: 1.3 } },
+    // The teams, behind their tents
+    ...row(9, (i) => ({ model: `truck${(i >> 1) % 2}`, x: -149 + i * 7, z: 118 - MIDDLE, heading: 0, solid: { wide: 2.6, high: 4, deep: 16, behind: 1.2 } })),
+    ...row(6, (i) => ({ model: "tent", x: 70 + i * 7, z: 148 - MIDDLE, heading: 2 * EAST })),
     { model: "gantry", x: 92, z: -MIDDLE, heading: EAST },
     { model: "pit-board", x: -262, z: 32 - MIDDLE, heading: 2 * EAST },
     ...row(12, (i) => ({ model: `truck${i % 2}`, x: 128 + i * 6.4, z: 122 - MIDDLE, heading: 0, solid: { wide: 2.6, high: 4, deep: 16, behind: 1.2 } })),
     ...row(9, (i) => ({ model: "tent", x: -150 + i * 7, z: 86 - MIDDLE, heading: 0 })),
     ...row(8, (i) => ({ model: "mast", x: -140 + i * 48, z: (i % 2 ? 158 : 79) - MIDDLE, heading: 0, solid: { wide: 0.9, high: 6, deep: 0.9, behind: 0 } })),
   ],
+  over: [{ model: "arch", along: 1660 }, { model: "bridge", along: 2010 }, { model: "arch", along: 2905 }],
   // In the pit lane, one behind the other
   starts: [0, 1, 2, 3].map((i) => ({ x: 60 - i * 9, z: 24 - MIDDLE, heading: Math.PI / 2 })),
 };

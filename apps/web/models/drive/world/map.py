@@ -16,7 +16,7 @@ import kit
 
 RAW, TARGET = sys.argv[sys.argv.index("--") + 1:]
 SIZE = 2048
-SUN = (math.radians(47.9), math.radians(214.2))  # as in src/drive/world/sky.ts
+SUN = (math.radians(24), math.radians(229.5))  # as in src/drive/world/sky.ts
 about = json.load(open(f"{RAW}/map.json"))
 reach = about["reach"]
 scene = kit.start((64, 64))

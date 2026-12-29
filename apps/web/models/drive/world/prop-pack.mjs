@@ -7,7 +7,7 @@ import { makeGlb } from "../glb.mjs";
 import { WIDTH, shape } from "../pack.mjs";
 
 const [, , RAW, TARGET] = process.argv;
-const PICTURES = ["signs", "concrete", "sheet", "fence"], SCALE = 24;
+const PICTURES = ["signs", "concrete", "sheet", "fence", "cloth", "screen"], SCALE = 24;
 const names = [...new Set(fs.readdirSync(RAW).filter((file) => /^prop-.*-near\.json$/.test(file)).map((file) => file.slice(5, -10)))];
 const about = {}, meshes = [];
 for (const name of names) for (const level of ["near", "far"]) {

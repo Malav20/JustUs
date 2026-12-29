@@ -8,6 +8,7 @@ import { SunLight } from "three/addons/lights/SunLight.js";
 const BRIGHTEST = 16, STEEP = 32;
 const BELOW = 6; // degrees below the horizon that are in the picture
 const SUN = { up: 24, around: 229.5 };
+const HILLS = { low: -1, high: 13 }; // degrees that the picture of the mountains covers
 const DEGREE = Math.PI / 180;
 
 /** The colour of the haze at the horizon. Far things fade into it. */
@@ -16,7 +17,8 @@ const HAZE_DENSITY = 0.00055;
 
 const SKY = /* glsl */ `
   varying vec3 vWay;
-  uniform sampler2D uSky;
+  uniform sampler2D uSky, uHills;
+  uniform float uCalm;
   uniform vec3 uHaze, uGround, uSun;
   uniform float uSunShare;
   void main() {
@@ -29,6 +31,14 @@ const SKY = /* glsl */ `
     // The sun: small and far brighter than anything else
     float toSun = dot(way, uSun);
     light += vec3(1.0, 0.93, 0.8) * (smoothstep(0.99995, 0.99999, toSun) * 90.0 + pow(max(toSun, 0.0), 900.0) * 1.6) * uSunShare;
+    // The mountains (models/drive/world/mountains.py)
+    float rise = (up - ${HILLS.low.toFixed(1)}) / ${(HILLS.high - HILLS.low).toFixed(1)};
+    if (rise > 0.0 && rise < 1.0) {
+      vec4 hill = textureLod(uHills, vec2(at.x, rise), 0.0);
+      light = mix(light, hill.rgb * hill.rgb * 2.0, hill.a);
+    }
+    // The light in the shade: also from clouds and land beyond the photo, so less blue
+    light = mix(light, vec3(dot(light, vec3(0.2126, 0.7152, 0.0722))) * vec3(1.03, 1.0, 0.94), uCalm);
     gl_FragColor = vec4(mix(light, uGround, 1.0 - smoothstep(-2.5, -0.2, up)), 1.0);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
@@ -43,17 +53,20 @@ export class Sky {
   readonly environment: THREE.Texture;
   private readonly dome: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial>;
   private readonly target: THREE.WebGLRenderTarget;
-  private readonly picture: THREE.Texture;
+  private readonly pictures: THREE.Texture[];
 
-  constructor(renderer: THREE.WebGLRenderer, scene: THREE.Scene, picture: THREE.Texture, { shadowSize, shadowReach }: { shadowSize: number; shadowReach: number }) {
-    picture.colorSpace = THREE.NoColorSpace;
-    picture.generateMipmaps = false;
-    picture.minFilter = THREE.LinearFilter;
-    picture.wrapS = THREE.RepeatWrapping;
-    this.picture = picture;
+  constructor(renderer: THREE.WebGLRenderer, scene: THREE.Scene, { picture, mountains }: { picture: THREE.Texture; mountains: THREE.Texture }, { shadowSize, shadowReach }: { shadowSize: number; shadowReach: number }) {
+    this.pictures = [picture, mountains];
+    for (const one of this.pictures) {
+      one.colorSpace = THREE.NoColorSpace;
+      one.generateMipmaps = false;
+      one.minFilter = THREE.LinearFilter;
+      one.wrapS = THREE.RepeatWrapping;
+      one.wrapT = THREE.ClampToEdgeWrapping;
+    }
     this.sun.set(Math.cos(SUN.up * DEGREE) * Math.cos(SUN.around * DEGREE), Math.sin(SUN.up * DEGREE), Math.cos(SUN.up * DEGREE) * Math.sin(SUN.around * DEGREE));
     this.dome = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 32), new THREE.ShaderMaterial({
-      uniforms: { uSky: { value: picture }, uHaze: { value: HAZE }, uGround: { value: HAZE.clone() }, uSun: { value: this.sun }, uSunShare: { value: 1 } },
+      uniforms: { uSky: { value: picture }, uHills: { value: mountains }, uHaze: { value: HAZE }, uGround: { value: HAZE.clone() }, uSun: { value: this.sun }, uSunShare: { value: 1 }, uCalm: { value: 0 } },
       vertexShader: "varying vec3 vWay;\nvoid main() { vWay = position; vec4 at = projectionMatrix * vec4(mat3(viewMatrix) * position, 1.0); gl_Position = at.xyww; }",
       fragmentShader: SKY, side: THREE.BackSide, depthWrite: false,
     }));
@@ -62,6 +75,7 @@ export class Sky {
     this.environment = (this.target = this.makeEnvironment(renderer)).texture;
     scene.add(this.dome);
     scene.environment = this.environment;
+    scene.environmentIntensity = 1.95; // the photo is darker than its sun
     scene.fog = new THREE.FogExp2(HAZE, HAZE_DENSITY);
 
     // Two layers of shadows: a sharp one near the eye, and one as far as shadowReach
@@ -83,19 +97,26 @@ export class Sky {
     room.add(this.dome);
     uniforms.uGround.value.setRGB(0.13, 0.15, 0.1);
     uniforms.uSunShare.value = 0;
+    uniforms.uCalm.value = 0.5;
     const maker = new THREE.PMREMGenerator(renderer);
     const target = maker.fromScene(room, 0, 0.1, 10);
     maker.dispose();
     uniforms.uGround.value.copy(HAZE);
     uniforms.uSunShare.value = 1;
+    uniforms.uCalm.value = 0;
     return target;
+  }
+
+  /** For mirrors: the sun's own light already shines there. */
+  showSun(isShown: boolean) {
+    this.dome.material.uniforms.uSunShare.value = isShown ? 1 : 0;
   }
 
   dispose() {
     this.dome.geometry.dispose();
     this.dome.material.dispose();
     this.target.dispose();
-    this.picture.dispose();
+    this.pictures.forEach((one) => one.dispose());
     this.light.dispose();
   }
 }

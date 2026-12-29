@@ -6,7 +6,7 @@ import { Contact } from "@/game/render/contact";
 import { Glow } from "@/game/render/glow";
 import { TONE_CURVE } from "@/game/render/tone";
 import { translate } from "@/game/render/translate";
-import { Finish } from "./finish";
+import { Finish, type Motion } from "./finish";
 
 export interface Picture {
   /** In points of the screen; ratio is the pixels for each. */
@@ -14,8 +14,8 @@ export interface Picture {
   setExtras(hasExtras: boolean): void;
   /** Gets everything ready for the first picture, without the page standing still. */
   prepare(): Promise<void>;
-  /** speed: how much the edges blur, from 0 to 1. */
-  render(speed: number): void;
+  /** motion: what moves by itself, for the blur. */
+  render(motion: Motion): void;
   dispose(): void;
 }
 
@@ -28,7 +28,7 @@ export function useToneCurve(renderer: THREE.WebGLRenderer) {
   renderer.toneMapping = THREE.CustomToneMapping;
 }
 
-export function makePicture(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera, isRich: boolean): Picture {
+export function makePicture(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera, sun: THREE.Vector3, isRich: boolean): Picture {
   const setSize = (width: number, height: number, ratio: number) => {
     renderer.setPixelRatio(ratio);
     renderer.setSize(width, height, false);
@@ -56,17 +56,18 @@ export function makePicture(renderer: THREE.WebGLRenderer, scene: THREE.Scene, c
       world.setSize(size.x, size.y);
       contact.setSize(size.x, size.y);
       glow.setSize(size.x, size.y);
+      finish.setSize(size.x, size.y);
     },
     setExtras(hasExtras) { hasContact = hasExtras; },
     prepare: () => translate(renderer, [{ what: scene, camera, target: world }, ...contact.jobs(), ...glow.jobs(), ...finish.jobs()]),
-    render(speed) {
+    render(motion) {
       renderer.info.reset();
       renderer.setRenderTarget(world);
       renderer.render(scene, camera);
       contactShare += ((hasContact ? 1 : 0) - contactShare) * 0.06;
       if (contactShare > 0.02) contact.draw(renderer, world.depthTexture!, camera);
       glow.draw(renderer, world.texture, 1.3);
-      finish.draw(renderer, { picture: world.texture, glow: glow.texture, contact: contact.texture, contactShare: contactShare > 0.02 ? contactShare : 0, speed: speed * 0.05 });
+      finish.draw(renderer, camera, sun, motion, { picture: world.texture, depth: world.depthTexture!, glow: glow.texture, contact: contact.texture, contactShare: contactShare > 0.02 ? contactShare : 0 });
       renderer.setRenderTarget(null);
     },
     dispose() {

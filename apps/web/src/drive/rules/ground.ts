@@ -23,6 +23,8 @@ export interface Place {
   walls?: { from: [x: number, z: number]; to: [x: number, z: number]; model: string }[];
   /** Single things: a model, its place, which way its front turns. solid: metres wide, high and deep, and how far its middle is behind its place. */
   things?: { model: string; x: number; z: number; heading: number; solid?: { wide: number; high: number; deep: number; behind: number } }[];
+  /** What spans the main road, and where along it. */
+  over?: { model: string; along: number }[];
   /** Where cars start, one after the other. */
   starts: { x: number; z: number; heading: number }[];
 }

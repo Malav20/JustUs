@@ -45,6 +45,8 @@ export function furnish(ground: Ground, rails: RailPost[][]): { things: Thing[];
     if (deep > 0.75) things.push(piece("tyres", a, b, isLeft, 0.62));
     const hasFence = deep > 0.4 && !isPost;
     if (hasFence) things.push(piece("fence", a, b, isLeft, -0.75));
+    // People at the fence
+    if (hasFence && k % 8 === 4) { const place = piece("fans0", a, b, isLeft, -2.9); things.push({ ...place, model: `fans${(k >> 3) % 2}`, y: ground.heightAt(place.x, place.z), heading: place.heading + Math.PI / 2, long: 1, climb: 0 }); }
     if (isPost) things.push({ ...piece("post", a, b, isLeft, -1.1), long: 1, climb: 0 });
     // Boards in groups of the same brand, on the outside of bends and at the ends of straights
     else if (deep > 0.15 && deep <= 0.75 || (deep <= 0.15 && k % 40 > 27 && Math.abs(road.curve[a.i]) < 1 / 300)) things.push(piece(`ad${Math.floor(boards++ / 3) % 6}`, a, b, isLeft, -0.35));
@@ -67,6 +69,11 @@ export function furnish(ground: Ground, rails: RailPost[][]): { things: Thing[];
     const y = ground.heightAt(x, z);
     things.push({ model, x, y, z, heading });
     if (solid) solids.push({ x: x - Math.sin(heading) * solid.behind, y: y + solid.high / 2, z: z - Math.cos(heading) * solid.behind, heading, climb: 0, size: { x: solid.wide, y: solid.high, z: solid.deep } });
+  }
+  // Over the track: a bridge for people, and half a giant tyre
+  for (const { model, along } of ground.place.over ?? []) {
+    const at = road.at(along);
+    things.push({ model, x: at.x, y: at.y, z: at.z, heading: at.heading });
   }
   for (const { along, side } of corners(road)) for (const metres of [150, 100, 50]) {
     const at = road.at(along - metres), half = road.half[road.step(Math.round((along - metres) / road.spacing), 0)] + 3.4;

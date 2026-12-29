@@ -11,6 +11,7 @@ import { Drivers } from "./net/drivers";
 import { CarBody, type Help } from "./physics/car";
 import { LandBodies, makeShapes } from "./physics/land";
 import { PhysicsWorld } from "./physics/world";
+import { Mirror } from "./render/mirror";
 import { makePicture, useToneCurve } from "./render/picture";
 import { findCar, type CarId } from "./rules/cars";
 import { Ground } from "./rules/ground";
@@ -118,7 +119,22 @@ export async function startDrive(canvas: HTMLCanvasElement, options: DriveOption
   const starts = ground.place.starts;
   let start = starts[parseInt(options.id.slice(0, 4), 36) % starts.length];
   let choice = options.choice;
-  let car = new CarView(findCar(choice.car), models, choice.paint, isRich);
+  const mirror = isRich && renderer.extensions.has("EXT_color_buffer_float") ? new Mirror(renderer, scene, {
+    before(camera) {
+      camera.updateMatrixWorld();
+      car.group.visible = false;
+      tyres.setShown(false);
+      sky.showSun(false);
+      scenery.readyForMirror(camera);
+    },
+    after() {
+      car.group.visible = true;
+      tyres.setShown(true);
+      sky.showSun(true);
+      scenery.readyForMirror(null);
+    },
+  }) : null;
+  let car = new CarView(findCar(choice.car), models, choice.paint, isRich, mirror?.live);
   const standAt = () => ({ x: start.x, y: ground.heightAt(start.x, start.z) + 0.02, z: start.z });
   let body = new CarBody(physics, car.spec, standAt(), start.heading);
   let poses = newPoses();
@@ -146,7 +162,7 @@ export async function startDrive(canvas: HTMLCanvasElement, options: DriveOption
       const heading = isDriving ? Math.atan2(body.ahead.x, body.ahead.z) : start.heading;
       car.dispose();
       body.dispose();
-      car = new CarView(findCar(next.car), models, next.paint, isRich);
+      car = new CarView(findCar(next.car), models, next.paint, isRich, mirror?.live);
       body = new CarBody(physics, car.spec, place, heading);
       drivers.makeWay();
       poses = newPoses();
@@ -204,7 +220,7 @@ export async function startDrive(canvas: HTMLCanvasElement, options: DriveOption
   // ── the picture on the screen ─────────────────────────────────────────────
   const most = isPhone ? 1.1e6 : isTouch ? 4.2e6 : 9.5e6; // pixels
   const sharpness = new Sharpness(() => devicePixelRatio, () => Math.sqrt(most / Math.max(1, canvas.clientWidth * canvas.clientHeight)), isRich);
-  const picture = makePicture(renderer, scene, view.camera, isRich);
+  const picture = makePicture(renderer, scene, view.camera, sky.sun, isRich);
   const resize = () => {
     const { clientWidth: width, clientHeight: height } = canvas;
     picture.setSize(width, height, sharpness.current);
@@ -230,6 +246,7 @@ export async function startDrive(canvas: HTMLCanvasElement, options: DriveOption
     if (isDriving) view.update(dt, body, car, (x, z) => ground.heightAt(x, z));
     else view.orbit(dt, car.group.position, shift);
     view.camera.updateMatrixWorld();
+    mirror?.update(car.group.position, body.up);
     scenery.update(dt, view.camera);
     drivers.update(dt, body, view.camera.position, input.hasHorn);
     tyres.update(dt, body, drivers.all.values(), view.camera);
@@ -267,7 +284,8 @@ export async function startDrive(canvas: HTMLCanvasElement, options: DriveOption
     const dt = Math.max(0, Math.min(0.1, timer.getDelta()));
     if (sharpness.measure(timer.getDelta())) resize();
     frame(dt);
-    picture.render(isDriving ? Math.max(0, Math.min(1, (dash.speed - 90) / 200)) : 0);
+    const friend = drivers.nearest(body.position)?.driver;
+    picture.render({ dt, cars: [car.moving("me"), ...(friend ? [friend.view.moving(friend.id)] : [])], wheels: car.turningWheels(poses) });
   });
 
   const game = {
@@ -300,6 +318,7 @@ export async function startDrive(canvas: HTMLCanvasElement, options: DriveOption
       car.dispose();
       disposeCars(models);
       body.dispose();
+      mirror?.dispose();
       tyres.dispose();
       scenery.dispose();
       disposeTrees(trees);

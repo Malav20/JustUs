@@ -67,6 +67,7 @@ export class Props {
   private readonly batches: Batch[] = [];
   private readonly frustum = new THREE.Frustum();
   private readonly matrix = new THREE.Matrix4();
+  private readonly time = { value: 0 };
 
   constructor({ shapes, scale, about, pictures }: PropModels, things: Thing[], quality: PropQuality) {
     const mix = mixPicture(), looks = new Map<string, THREE.Material>();
@@ -74,6 +75,11 @@ export class Props {
     const make = (kind: string): THREE.Material => {
       const map = pictures.get(kind) ?? null, normalMap = pictures.get(`${kind}-slope`) ?? null;
       if (kind === "fence") return new THREE.MeshStandardMaterial({ map, roughness: 0.45, metalness: 0.5, transparent: true, depthWrite: false });
+      if (kind === "cloth") return this.waving(new THREE.MeshStandardMaterial({ ...plain, map: pictures.get("signs") ?? null, roughness: 0.8, side: THREE.DoubleSide }), scale);
+      if (kind === "screen") {
+        const picture = pictures.get("signs") ?? null;
+        return new THREE.MeshStandardMaterial({ map: picture, color: 0x222222, emissive: 0xffffff, emissiveMap: picture, emissiveIntensity: 1.5, roughness: 0.3 });
+      }
       if (kind === "signs") return patched(new THREE.MeshStandardMaterial({ ...plain, map, roughness: 0.42 }), "world picture", () => {});
       if (kind === "concrete") return patched(new THREE.MeshStandardMaterial({ ...plain, map, normalMap, roughness: 0.85 }), "world picture", () => {});
       if (kind === "sheet") return patched(new THREE.MeshStandardMaterial({ ...plain, map, normalMap, roughness: 0.45, metalness: 0.55 }), "world picture", () => {});
@@ -94,7 +100,7 @@ export class Props {
         const mesh = new THREE.InstancedMesh(geometry, look(kind), spots.length);
         mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
         mesh.frustumCulled = false;
-        mesh.castShadow = quality.hasShadows && kind !== "fence" && level === "far";
+        mesh.castShadow = quality.hasShadows && kind !== "fence" && level === "far" && !model.startsWith("crowd");
         if (mesh.castShadow) {
           mesh.onBeforeShadow = () => { mesh.count = count.all; };
           mesh.onAfterShadow = () => { mesh.count = count.far; };
@@ -105,12 +111,28 @@ export class Props {
         this.things.push(mesh);
         return mesh;
       });
-      this.batches.push({ spots, near: meshes("near"), far: meshes("far"), count, nearTo: quality.near > 0 ? quality.near + reach * 3 : 0, farTo: quality.far * Math.min(1.6, 0.35 + reach / 8) });
+      // A crowd is large, but made of small things: it doesn't need the fine model from as far away
+      this.batches.push({ spots, near: meshes("near"), far: meshes("far"), count, nearTo: model.startsWith("crowd") ? Math.max(0, quality.near - 18) : quality.near > 0 ? quality.near + reach * 3 : 0, farTo: quality.far * Math.min(1.6, 0.35 + reach / 8) });
     }
     this.things.push(mix, ...looks.values());
   }
 
-  update(camera: THREE.Camera) {
+  /** Flags in the wind: still at the pole, and more the further away from it. */
+  private waving<T extends THREE.Material>(material: T, scale: number): T {
+    return patched(material, "world cloth", (shader) => {
+      shader.uniforms.uTime = this.time;
+      shader.vertexShader = `uniform float uTime;\n${shader.vertexShader}`.replace("#include <begin_vertex>", /* glsl */ `
+        #include <begin_vertex>
+        float out0 = position.x * ${scale.toFixed(3)}, phase = instanceMatrix[3].x * 0.7 + instanceMatrix[3].z * 0.4;
+        float wave = sin(uTime * 7.0 - out0 * 3.1 + phase) * 0.6 + sin(uTime * 4.3 - out0 * 1.7 + position.y * ${(scale * 1.3).toFixed(3)} + phase * 2.0) * 0.4;
+        transformed.z += wave * out0 * ${(0.13 / scale).toFixed(5)};
+        transformed.y -= out0 * out0 * ${(0.035 / scale).toFixed(5)};
+        vNormal = normalize(normalMatrix * mat3(instanceMatrix) * vec3(-cos(uTime * 7.0 - out0 * 3.1 + phase) * 0.45, 0.0, 1.0));`);
+    });
+  }
+
+  update(camera: THREE.Camera, dt = 0) {
+    this.time.value += dt;
     this.frustum.setFromProjectionMatrix(this.matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     const eye = camera.position;
     for (const { spots, near, far, count, nearTo, farTo } of this.batches) {

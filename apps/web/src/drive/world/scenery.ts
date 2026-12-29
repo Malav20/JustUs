@@ -105,7 +105,7 @@ export class Scenery {
 
   update(dt: number, camera: THREE.Camera) {
     this.forest.update(dt, camera);
-    this.props.update(camera);
+    this.props.update(camera, dt);
     this.grass?.update(dt);
     const { physics, bodies, cones, matrix } = this;
     const at = new THREE.Vector3(), turn = new THREE.Quaternion(), size = new THREE.Vector3(1, CONE.high / 0.5, 1);
@@ -117,6 +117,13 @@ export class Scenery {
       cones.setMatrixAt(i, matrix.compose(at, turn, size));
     });
     cones.instanceMatrix.needsUpdate = true;
+  }
+
+  /** For a view from the car, that its paint mirrors. */
+  readyForMirror(camera: THREE.Camera | null) {
+    this.forest.showPhotos(!!camera);
+    if (this.grass) this.grass.group.visible = !camera;
+    if (camera) this.props.update(camera);
   }
 
   dispose() {

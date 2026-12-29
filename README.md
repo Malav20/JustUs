@@ -68,7 +68,7 @@ call. It runs in any browser and in the apps, and uses the party ID like the mov
 ## Drive
 
 `/drive` is a car simulator for two: a Porsche 911 Turbo S and a BMW M4 Competition, in the same party and
-video call as everything else. So far there is a race circuit of 3.8 km in the woods.
+video call as everything else. So far there is a race circuit of 3.6 km between woods and mountains.
 
 - **`src/drive/rules/`** has what can be tested without a browser: the cars in numbers, roads, messages, and
   where the other car is at this moment. A road is described once; its surface, its look and the ground under
@@ -85,6 +85,8 @@ video call as everything else. So far there is a race circuit of 3.8 km in the w
   (CC BY 4.0) and a [BMW M4](https://freesound.org/people/Andreabarata/sounds/335345/) at idle by Andreabarata (CC0).
   `models/drive/engine-sounds.py` makes one run through all engine speeds of each, and `public/drive/engine-voice.js` plays them
   in step with the engine. The originals aren't in the repository.
+- **Only on computers** (`src/drive/render/`): live reflections in paint, windows and mirrors, blur of what moves, rays of the
+  sun and contact shadows. Phones and tablets draw the same place with fewer and simpler trees, people and grass.
 - **Full screen** (`components/drive/fullscreen.ts`) comes with the tap on Drive. An iPhone doesn't allow it, so there
   the game offers to be added to the Home Screen.
 - **To try it alone:** in development, `/drive?pair=1` shows two players side by side, `/drive?touch` the controls of a
@@ -94,7 +96,7 @@ video call as everything else. So far there is a race circuit of 3.8 km in the w
   by Ricy (CC BY-NC 4.0, so **not for commercial use**), both changed. `models/drive/car.py` takes them apart in Blender,
   `car-pack.mjs` and `car-pictures.py` make the files in `public/drive/cars`. The originals aren't in the repository.
 - **Ground and sky** are CC0 pictures from [Poly Haven](https://polyhaven.com): asphalt_track, leafy_grass, gravel_floor_02,
-  concrete_floor_worn_001 and kloofendal_48d_partly_cloudy_puresky. `models/drive/pictures.py` prepares them.
+  concrete_floor_worn_001 and table_mountain_1_puresky. `models/drive/pictures.py` prepares them.
 - **The circuit** is one description, `rules/circuit.ts`. The road, kerbs, gravel, walls, rails, stands, signs (`rules/trackside.ts`)
   and the woods (`rules/forest.ts`) follow from it, for the picture and for the physics. `tests-drive/circuit.test.mjs`
   drives a lap with both cars and into the barriers.
@@ -104,6 +106,7 @@ video call as everything else. So far there is a race circuit of 3.8 km in the w
   - things at the track: `signs.py`, `props.py`, `prop-pack.mjs`, `prop-pictures.py`
   - light on the land, and grass: `map.mjs`, `map.py`, `grass.py`, `map-pictures.py`. **Run these four again after every
     change to the circuit, the land or the woods**, or shadows stay where trees no longer are.
+  - the mountains on the horizon: `mountains.py`, `mountain-picture.py`; tyre smoke: `smoke.py`, `smoke-picture.py`
   - the steering wheels for iPad and phone: `../steering.py`, `../steering-pictures.py`
 - **Their photos** are CC0: pine_bark, jolcham_oak_bark_01, forrest_ground_03, concrete_wall_009, corrugated_iron_02 and
   clean_asphalt from Poly Haven, and LeafSet005/010/016/019/026 and Foliage001/002/006 from [ambientCG](https://ambientcg.com).

@@ -34,5 +34,12 @@ for (let i = 0; i < deep; i++) for (let j = 0; j < wide; j++) {
   grass[i * wide + j] = Math.round((0.13 + 0.62 * smooth(6, 24, out)) * 255);
 }
 save("map-grass.bin", [grass]);
+// Where wheels and mowers wear the grass away, right beside the roads
+const CELLS = 1024, worn = new Uint8Array(CELLS * CELLS);
+for (let i = 0; i < CELLS; i++) for (let j = 0; j < CELLS; j++) {
+  const x = ((j + 0.5) / CELLS * 2 - 1) * reach, z = ((i + 0.5) / CELLS * 2 - 1) * reach, spot = ground.nearest(x, z);
+  if (spot) worn[i * CELLS + j] = Math.round((1 - smooth(0.4, 4.6, Math.abs(spot.across) - spot.half)) * 255);
+}
+save("map-worn.bin", [worn]);
 fs.writeFileSync(`${RAW}/map.json`, JSON.stringify({ reach, trees: TREE_NAMES, grass: [wide, deep], things: furnish(ground, ground.roads.flatMap((road) => railLines(ground, road))).things }));
 console.log(count, "points", grass.filter(Boolean).length / grass.length);

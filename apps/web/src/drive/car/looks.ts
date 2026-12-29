@@ -5,6 +5,7 @@
 // rough and how metallic it is.
 
 import * as THREE from "three";
+import { addMirror, type Live } from "../render/mirror";
 import type { CarModel } from "./models";
 
 export interface CarColors { uFlakes: { value: number }; uLamps: { value: number }; uBrake: { value: number }; uInside: { value: number } }
@@ -42,9 +43,10 @@ export function mixPicture(): THREE.DataTexture {
 }
 
 /** Clear things: what they mirror is added in full, however little of them there is. */
-function clear(options: THREE.MeshStandardMaterialParameters, colors: CarColors, key: string, inside: number): THREE.MeshStandardMaterial {
+function clear(options: THREE.MeshStandardMaterialParameters, colors: CarColors, key: string, inside: number, live: Live | null): THREE.MeshStandardMaterial {
   const material = new THREE.MeshStandardMaterial({ metalness: 0, transparent: true, depthWrite: false, premultipliedAlpha: true, vertexColors: true, ...options });
-  return patched(material, `clear ${key}`, (shader) => {
+  return patched(material, `clear ${key} ${!!live}`, (shader) => {
+    if (live) addMirror(shader, live);
     shader.uniforms.uInside = colors.uInside;
     shader.fragmentShader = `uniform float uInside;\n${shader.fragmentShader}`
       .replace("#include <opaque_fragment>", /* glsl */ `
@@ -68,12 +70,13 @@ const GRAINS: Record<string, { rough: number; metal?: number; color?: string; sl
 };
 const CARBON = { porsche: { rough: 1, roughMap: "carbon" }, bmw: { rough: 0.3, color: "carbon" } };
 
-export function makeLooks(id: "porsche" | "bmw", { pictures }: CarModel, colors: CarColors, isRich: boolean): CarLooks {
+export function makeLooks(id: "porsche" | "bmw", { pictures }: CarModel, colors: CarColors, isRich: boolean, live: Live | null): CarLooks {
   const made = new Map<string, THREE.Material>(), mix = mixPicture();
   const paint = isRich
     ? new THREE.MeshPhysicalMaterial({ roughness: 0.5, clearcoat: 1, clearcoatRoughness: 0.025, vertexColors: true, side: THREE.DoubleSide })
     : new THREE.MeshStandardMaterial({ roughness: 0.16, vertexColors: true, side: THREE.DoubleSide });
-  patched(paint, `paint ${isRich}`, (shader) => {
+  patched(paint, `paint ${isRich} ${!!live}`, (shader) => {
+    if (live) addMirror(shader, live);
     shader.uniforms.uFlakes = colors.uFlakes;
     shader.vertexShader = `varying vec3 vSpot;\n${shader.vertexShader}`.replace("#include <begin_vertex>", "#include <begin_vertex>\nvSpot = position;");
     // Flakes in the paint, up close
@@ -84,15 +87,16 @@ export function makeLooks(id: "porsche" | "bmw", { pictures }: CarModel, colors:
   });
 
   /** From the driver's seat the eyes get used to the dark in there. */
-  const cabin = (material: THREE.Material, key: string, isCabin: boolean) => patched(material, `${key} ${isCabin}`, (shader) => {
+  const cabin = (material: THREE.Material, key: string, isCabin: boolean, mirrors: Live | null = null) => patched(material, `${key} ${isCabin} ${!!mirrors}`, (shader) => {
+    if (mirrors) addMirror(shader, mirrors);
     if (!isCabin) return;
     shader.uniforms.uInside = colors.uInside;
-    shader.fragmentShader = `uniform float uInside;\n${shader.fragmentShader}`.replace("#include <opaque_fragment>", "outgoingLight *= 1.0 + 1.6 * uInside;\n#include <opaque_fragment>");
+    shader.fragmentShader = `uniform float uInside;\n${shader.fragmentShader}`.replace("#include <opaque_fragment>", "outgoingLight *= 1.0 + 1.6 * uInside * smoothstep(0.1, 0.3, roughnessFactor);\n#include <opaque_fragment>");
   });
 
   const make = (kind: string, isCabin: boolean): THREE.Material => {
-    if (kind === "glass") return clear({ color: 0x0a0e0d, opacity: 0.5, roughness: 0.04, side: THREE.DoubleSide }, colors, "glass", 0.05);
-    if (kind === "lens") return clear({ color: 0x07080a, opacity: 0.13, roughness: 0.05 }, colors, "lens", 0.1);
+    if (kind === "glass") return clear({ color: 0x0a0e0d, opacity: 0.5, roughness: 0.04, side: THREE.DoubleSide }, colors, "glass", 0.05, live);
+    if (kind === "lens") return clear({ color: 0x07080a, opacity: 0.13, roughness: 0.05 }, colors, "lens", 0.1, live);
     const plain = { vertexColors: true, side: THREE.DoubleSide, envMapIntensity: isCabin ? 0.7 : 1 } as const;
     if (kind === "lamp") {
       const material = new THREE.MeshStandardMaterial({ ...plain, roughness: 0.4, emissive: 0xffffff });
@@ -124,7 +128,7 @@ export function makeLooks(id: "porsche" | "bmw", { pictures }: CarModel, colors:
       material.normalScale.setScalar(steep);
       return cabin(material, "grain", isCabin);
     }
-    return cabin(new THREE.MeshStandardMaterial({ ...plain, roughness: 1, metalness: 1, roughnessMap: mix, metalnessMap: mix }), "trim", isCabin);
+    return cabin(new THREE.MeshStandardMaterial({ ...plain, roughness: 1, metalness: 1, roughnessMap: mix, metalnessMap: mix }), "trim", isCabin, live);
   };
   return {
     paint,

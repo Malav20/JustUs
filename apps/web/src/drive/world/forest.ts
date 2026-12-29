@@ -131,6 +131,8 @@ export class Forest {
   private readonly things: { dispose(): void }[] = [];
   private readonly groups: Record<Level | "shadow", Group[]>;
   private readonly time = { value: 0 };
+  /** 1: photos everywhere, for mirrors. */
+  private readonly photos = { value: 0 };
   private readonly matrices: Float32Array;
   private readonly colors: Float32Array;
   private readonly trees: Tree[];
@@ -146,7 +148,7 @@ export class Forest {
     this.trees = trees.filter(({ own }) => own < quality.share);
     this.highest = TREE_NAMES.map((name) => models.about[name].high);
     const { shapes, pictures, about, scale } = models, { near, mid, isRich } = quality;
-    const wide = near * 0.18, far = mid * 0.14;
+    const wide = near * 0.18, far = mid * 0.05;
     const fades: Record<Level, Fade> = { near: { from: null, to: [near - wide, near] }, mid: { from: near > 0 ? [near - wide, near] : null, to: [mid - far, mid] } };
 
     // ── near and mid ─────────────────────────────────────────────────────────
@@ -198,14 +200,17 @@ export class Forest {
     const n = this.trees.length, matrix = new THREE.Matrix4(), color = new THREE.Color(), up = new THREE.Vector3(0, 1, 0), turned = new THREE.Quaternion();
     this.matrices = new Float32Array(n * 16);
     this.colors = new Float32Array(n * 3);
-    const spots = new Float32Array(n * 4), more = new Float32Array(n * 3);
+    const spots = new Float32Array(n * 4), more = new Float32Array(n * 4);
     this.trees.forEach(({ x, y, z, kind, size, turn, own }, i) => {
-      const s = size * scale;
-      matrix.compose(new THREE.Vector3(x, y, z), turned.setFromAxisAngle(up, turn), new THREE.Vector3(s, s, s)).toArray(this.matrices, i * 16);
-      const mood = (own * 7.31) % 1, light = 0.5 + 0.36 * ((own * 3.77) % 1);
+      // Some are slim, some broad
+      const s = size * scale, broad = 0.84 + 0.36 * ((own * 5.93) % 1);
+      matrix.compose(new THREE.Vector3(x, y, z), turned.setFromAxisAngle(up, turn), new THREE.Vector3(s * broad, s, s * broad)).toArray(this.matrices, i * 16);
+      // Neighbours have a similar tone, as they stand on the same ground
+      const area = 0.5 + 0.25 * Math.sin(x * 0.021 + z * 0.013) + 0.25 * Math.sin(z * 0.034 - x * 0.017 + 1.3);
+      const mood = 0.55 * ((own * 7.31) % 1) + 0.45 * area, light = 0.44 + 0.3 * ((own * 3.77) % 1) + 0.16 * area;
       color.setRGB(light * (0.92 + 0.32 * mood), light * 0.95, light * (0.92 - 0.2 * mood)).toArray(this.colors, i * 3);
       spots.set([x, y, z, size * about[TREE_NAMES[kind]].frame], i * 4);
-      more.set([turn, kind, i], i * 3);
+      more.set([turn, kind, i, broad], i * 4);
     });
 
     // ── far ──────────────────────────────────────────────────────────────────
@@ -214,22 +219,23 @@ export class Forest {
     card.setAttribute("normal", new THREE.BufferAttribute(new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]), 3));
     card.setIndex([0, 1, 2, 0, 2, 3]);
     card.setAttribute("spot", new THREE.InstancedBufferAttribute(spots, 4));
-    card.setAttribute("more", new THREE.InstancedBufferAttribute(more, 3));
+    card.setAttribute("more", new THREE.InstancedBufferAttribute(more, 4));
     card.setAttribute("tint", new THREE.InstancedBufferAttribute(this.colors, 3));
     card.instanceCount = n;
     const photo = new THREE.MeshStandardMaterial({ roughness: 0.8, alphaTest: 0.4, envMapIntensity: 0.9 });
     photo.onBeforeCompile = (shader) => {
-      Object.assign(shader.uniforms, { uFar: { value: pictures.far }, uWay: { value: pictures["far-way"] } });
-      shader.vertexShader = `attribute vec4 spot;\nattribute vec3 more, tint;\nvarying vec2 vFade, vAt;\nvarying vec3 vTint;\nvarying float vTurn;\n${shader.vertexShader}`.replace("#include <begin_vertex>", /* glsl */ `
+      Object.assign(shader.uniforms, { uPhotos: this.photos, uFar: { value: pictures.far }, uWay: { value: pictures["far-way"] } });
+      shader.vertexShader = `uniform float uPhotos;\nattribute vec4 spot;\nattribute vec4 more;\nattribute vec3 tint;\nvarying vec2 vFade, vAt;\nvarying vec3 vTint;\nvarying float vTurn;\n${shader.vertexShader}`.replace("#include <begin_vertex>", /* glsl */ `
         vec3 toEye = cameraPosition - spot.xyz;
         vec2 away = normalize(toEye.xz);
         // The photo leans back a little when you look from above, so that it doesn't get thin
         float side = mod(floor((atan(away.x, away.y) - more.x) / 0.78539816 + 0.5), 8.0);
-        vec3 transformed = spot.xyz + vec3(away.y, 0.0, -away.x) * position.x * spot.w + vec3(0.0, position.y * spot.w, 0.0);
+        vec3 transformed = spot.xyz + vec3(away.y, 0.0, -away.x) * position.x * spot.w * more.w + vec3(0.0, position.y * spot.w, 0.0);
         vAt = vec2((side + position.x + 0.5) / 8.0, (more.y + 1.0 - position.y) / 6.0);
         vTint = tint;
         vTurn = more.x;
         ${fadeOf({ from: [mid - far, mid], to: null }, "length(toEye)")}
+        vFade.x = max(vFade.x, uPhotos);
         if (vFade.x <= 0.0) transformed = vec3(0.0, -1e4, 0.0);`);
       shader.fragmentShader = `uniform sampler2D uFar, uWay;\nvarying vec2 vFade, vAt;\nvarying vec3 vTint;\nvarying float vTurn;\n${shader.fragmentShader}`
         .replace("#include <map_fragment>", `${DITHER}\nvec4 seen = texture2D(uFar, vAt);\ndiffuseColor = vec4(seen.rgb * vTint, seen.a);`)
@@ -273,6 +279,12 @@ export class Forest {
       if (d < shadows && frustum.intersectsSphere(sphere)) groups.shadow[kind].add(this.matrices, i * 16, this.colors, i * 3);
     }
     all.forEach((group) => group.end());
+  }
+
+  /** Mirrors only show the photos of the trees, but all of them. */
+  showPhotos(isOn: boolean) {
+    this.photos.value = isOn ? 1 : 0;
+    for (const { meshes } of [...this.groups.near, ...this.groups.mid]) for (const mesh of meshes) mesh.layers.set(isOn ? 1 : 0);
   }
 
   dispose() {

@@ -108,19 +108,19 @@ def spruce(seed, high, is_near):
     return tree
 
 
-def broadleaf(kind, seed, high, is_near, wide=0.36, crown=0.24, stems=1):
+def broadleaf(kind, seed, high, is_near, wide=0.36, crown=0.24, stems=1, fine=1.0):
     """A trunk that splits into branches, and these into twigs that carry the sprays."""
     tree = Tree(seed)
     r = tree.roll
     middle = Vector((0, high * (crown + 1) / 2, 0))
     half = Vector((high * wide, high * (1 - crown) / 2, high * wide))
-    lumps = [(Vector((r.gauss(0, 1), r.gauss(0, 1), r.gauss(0, 1))).normalized(), r.uniform(0.74, 1.12)) for _ in range(15)]
+    lumps = [(Vector((r.gauss(0, 1), r.gauss(0, 1), r.gauss(0, 1))).normalized(), r.uniform(0.6, 1.24)) for _ in range(19)]
 
     def edge(way):
         """How far the crown goes that way from its middle. Uneven, as each big branch has its own cloud of leaves."""
         w = way.normalized()
         size = 1 / math.sqrt((w.x / half.x) ** 2 + (w.y / half.y) ** 2 + (w.z / half.z) ** 2)
-        share = [(math.exp(6 * w.dot(l)), s) for l, s in lumps]
+        share = [(math.exp(9 * w.dot(l)), s) for l, s in lumps]
         return size * sum(a * s for a, s in share) / sum(a for a, _ in share)
 
     for stem in range(stems):
@@ -149,7 +149,7 @@ def broadleaf(kind, seed, high, is_near, wide=0.36, crown=0.24, stems=1):
             curve = lambda s: start + way * (long * s) + UP * (long * 0.13 * s * s) + Vector((math.sin(s * 5 + k), 0, math.cos(s * 4 + k))) * long * 0.05 * s
             thick = base * 0.46 * (1 - 0.55 * t)
             tree.tube([curve(s / bits) for s in range(bits + 1)], [thick * (1 - 0.8 * s / bits) + 0.008 for s in range(bits + 1)], 5 if is_near else 3)
-            twigs = 12 if is_near else 5
+            twigs = round((12 if is_near else 5) / fine)
             for j in range(twigs):
                 s = 0.30 + 0.70 * (j + r.random() * 0.8) / twigs
                 at = curve(min(1, s))
@@ -157,7 +157,7 @@ def broadleaf(kind, seed, high, is_near, wide=0.36, crown=0.24, stems=1):
                 around = way.cross(UP).normalized()
                 off = (around * math.cos(b) + around.cross(way) * math.sin(b)) * (1.0 if s < 0.9 else 0.4)
                 go = (way * r.uniform(0.35, 0.9) + off + UP * 0.2).normalized()
-                size = high * (0.175 if is_near else 0.27) * r.uniform(0.75, 1.15) * (0.75 + 0.25 * s)
+                size = high * (0.175 if is_near else 0.27) * fine * r.uniform(0.75, 1.15) * (0.75 + 0.25 * s)
                 for n in range(2 if is_near else 1):
                     flat = (UP * r.uniform(0.4, 1) + Vector((r.uniform(-1, 1), 0, r.uniform(-1, 1))) * 0.9).normalized()
                     if n:
@@ -168,8 +168,8 @@ def broadleaf(kind, seed, high, is_near, wide=0.36, crown=0.24, stems=1):
 
 KINDS = {
     "spruce-a": lambda near: spruce(3, 19, near), "spruce-b": lambda near: spruce(17, 14, near),
-    "beech-a": lambda near: broadleaf("beech", 5, 15, near), "beech-b": lambda near: broadleaf("beech", 23, 12, near, 0.42, 0.18),
-    "oak-a": lambda near: broadleaf("oak", 9, 13, near, 0.46, 0.2),
+    "beech-a": lambda near: broadleaf("beech", 5, 17, near, 0.31, 0.09), "beech-b": lambda near: broadleaf("beech", 23, 13, near, 0.4, 0.07),
+    "oak-a": lambda near: broadleaf("oak", 9, 14, near, 0.47, 0.1, 1, 0.6),
     "bush-a": lambda near: broadleaf("beech", 37, 2.6, near, 0.6, 0.0, 4),
 }
 

@@ -60,6 +60,11 @@ export class TyreMarks {
     this.smoke.update(dt, camera);
   }
 
+  setShown(isShown: boolean) {
+    if (!isShown) this.smoke.mesh.visible = this.skids.mesh.visible = false;
+    else this.skids.mesh.visible = true; // the smoke shows itself again
+  }
+
   dispose() {
     this.smoke.dispose();
     this.skids.dispose();

@@ -15,7 +15,7 @@ gray = lambda a: Image.fromarray(np.clip(a * 255, 0, 255).astype(np.uint8))
 sun = gray(1 - (1 - data["sun"]) * 0.92).filter(ImageFilter.GaussianBlur(0.6))
 sun.save(f"{TARGET}/land-sun.webp", quality=70, method=6)
 half = lambda a: gray(a).filter(ImageFilter.GaussianBlur(0.8)).resize((1024, 1024), Image.BOX)
-Image.merge("RGB", (half(data["sky"]), half(data["floor"]), Image.new("L", (1024, 1024), 0))).save(f"{TARGET}/land-more.webp", quality=88, method=6)
+Image.merge("RGB", (half(data["sky"]), half(data["floor"]), Image.frombytes("L", (1024, 1024), open(f"{RAW}/map-worn.bin", "rb").read()))).save(f"{TARGET}/land-more.webp", quality=88, method=6)
 wide, deep = json.load(open(f"{RAW}/map.json"))["grass"]
 Image.frombytes("L", (wide, deep), open(f"{RAW}/map-grass.bin", "rb").read()).save(f"{TARGET}/land-grass.webp", quality=60, method=6)
 

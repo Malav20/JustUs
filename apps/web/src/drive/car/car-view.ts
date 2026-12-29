@@ -3,6 +3,8 @@
 import * as THREE from "three";
 import { findPaint, type CarSpec } from "../rules/cars.ts";
 import { makeColors, makeLooks, type CarLooks } from "./looks";
+import type { Moving, TurningWheel } from "../render/finish";
+import type { Live } from "../render/mirror";
 import type { CarModel, CarModels } from "./models";
 
 export interface WheelPose { spin: number; height: number; steer: number }
@@ -21,9 +23,9 @@ export class CarView {
   private readonly axis: THREE.Vector3;
   private readonly shade: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
 
-  constructor(readonly spec: CarSpec, models: CarModels, paint: string, isRich: boolean) {
+  constructor(readonly spec: CarSpec, models: CarModels, paint: string, isRich: boolean, live: Live | null = null) {
     const model = (this.model = models[spec.id]), { about } = model;
-    this.looks = makeLooks(spec.id, model, this.colors, isRich);
+    this.looks = makeLooks(spec.id, model, this.colors, isRich, live);
     const put = (place: string, to: THREE.Object3D) => {
       for (const { kind, geometry } of model.parts.get(place) ?? []) {
         const mesh = new THREE.Mesh(geometry, this.looks.of(kind, place));
@@ -89,6 +91,16 @@ export class CarView {
   /** Where the eyes are, seen from the car. */
   get eyes(): { x: number; y: number; z: number } {
     return this.model.about.eyes;
+  }
+
+  /** For the blur of what moves. */
+  moving(id: string): Moving {
+    const { width, length, height, wheelbase, frontOverhang } = this.spec;
+    return { id, matrix: this.group.matrixWorld, half: new THREE.Vector3(width / 2 + 0.12, height / 2 + 0.05, length / 2 + 0.08), middle: new THREE.Vector3(0, height / 2 + 0.07, wheelbase / 2 + frontOverhang - length / 2) };
+  }
+
+  turningWheels(poses: WheelPose[]): TurningWheel[] {
+    return this.wheels.map(({ hub: { position: { x, y, z } } }, i) => ({ x, y, z, steer: poses[i].steer, spin: poses[i].spin, radius: this.spec[i < 2 ? "front" : "rear"].tyreRadius * 0.985 }));
   }
 
   /** Metres from the middle of the car's place to its rear axle, forwards. */

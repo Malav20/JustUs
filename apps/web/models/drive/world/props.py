@@ -404,6 +404,8 @@ def post(near):
         m.quad(b, a, d, c, WHITE)
     m.box((0.12, 0.7, 0.9), DARK, -0.12, 1.75, 0, 0.02)
     m.box((0.02, 0.6, 0.8), Look("#0b2a12", 0.2), -0.05, 1.8, 0)
+    with m.at(-0.75, 0.42, -0.35, 90):
+        person(m, random.Random(5), near, False, 0, "#e2560f")
     if near:
         with m.at(-0.4, 0.42, 0.9):
             m.spin([(0, 0), (0.08, 0), (0.08, 0.42), (0.05, 0.5), (0.02, 0.52), (0.02, 0.58)], RED, 12)
@@ -506,6 +508,159 @@ def pit_board(near):
     return m
 
 
+# ── people, flags and what they look at ───────────────────────────────────────
+
+SKIN = ["#e3b594", "#c98f6a", "#9a6242", "#5f3b28", "#f0c8a8", "#b87a55"]
+HAIR = ["#1a1411", "#3a2618", "#6b4a2c", "#a77f49", "#17181c", "#7d7a76"]
+SHIRTS = ["#b01822", "#b01822", "#1d2f6f", "#e4e4e0", "#e4e4e0", "#1b1d22", "#5d6470", "#e0a100", "#4f86b8", "#0f6b54", "#c96f8c", "#8a8d90", "#d8c9a8", "#e2560f"]
+TROUSERS = ["#24304a", "#24304a", "#17191e", "#6a6f76", "#8d8068", "#3a4658"]
+
+
+def person(m, r, near, sits, cheer=0.0, shirt=None):
+    """Stands or sits at the origin and looks to +z. Sitting, the origin is the seat."""
+    cloth, skin, legs = Look(shirt or r.choice(SHIRTS), 0.85), Look(r.choice(SKIN), 0.6), Look(r.choice(TROUSERS), 0.9)
+    size, hip = r.uniform(0.92, 1.06), 0.0 if sits else 0.86
+    s, n = lambda *p: tuple(v * size for v in p), 6 if near else 4
+    lean = r.uniform(-0.03, 0.12) if sits else r.uniform(-0.03, 0.04)
+    top = (r.uniform(-0.03, 0.03), hip + 0.52, lean)
+    if near:
+        m.tube([s(0, hip - 0.06, 0), s(0, hip + 0.12, 0.01), s(top[0] * 0.7, hip + 0.38, lean * 0.8), s(*top)], [0.15 * size, 0.155 * size, 0.18 * size, 0.07 * size], cloth, n)
+    else:
+        m.box((0.36 * size, 0.55 * size, 0.2 * size), cloth, 0, hip * size, lean * 0.6, step=9, skip="-y -z")
+    head = (top[0], hip + 0.69, lean + 0.03)
+    if near:
+        for low, high, look in ((-0.13, 0.03, skin), (0.02, 0.125, Look(r.choice(HAIR + SHIRTS[:5]), 0.8))):
+            ring = [(max(0.004, 0.105 * math.sqrt(max(0, 1 - (h / 0.13) ** 2))), h) for h in np.linspace(low, high, 3)]
+            with m.at(*s(*head)):
+                m.spin([(a * size, b * size) for a, b in ring], look, 6)
+    else:
+        m.box((0.19 * size, 0.13 * size, 0.2 * size), skin, head[0], (head[1] - 0.12) * size, head[2], step=9, skip="-y -z")
+        m.box((0.2 * size, 0.1 * size, 0.21 * size), Look(r.choice(HAIR), 0.8), head[0], (head[1] + 0.01) * size, head[2] - 0.01, step=9, skip="-y -z")
+    for side in (1, -1):
+        shoulder = (side * 0.2, hip + 0.45, lean)
+        up = r.random() < cheer
+        if up:
+            elbow, hand = (side * 0.3, hip + 0.68, lean + 0.06), (side * r.uniform(0.12, 0.34), hip + r.uniform(0.9, 1.02), lean + 0.1)
+        elif sits:
+            elbow, hand = (side * 0.27, hip + 0.2, lean + 0.05), (side * 0.12, hip + 0.12, 0.32)
+        else:
+            elbow, hand = (side * 0.27, hip + 0.2, lean - 0.03), (side * 0.24, hip - 0.05, lean + 0.1)
+        if near or up:
+            m.tube([s(*shoulder), s(*elbow)], 0.05 * size, cloth, 4 if near else 3)
+            m.tube([s(*elbow), s(*hand)], 0.036 * size, skin, 4 if near else 3)
+        knee = (side * 0.11, hip + 0.02, 0.4) if sits else (side * 0.1, 0.45, 0.03)
+        foot = (side * 0.12, -0.42, 0.42) if sits else (side * 0.12, 0.03, 0)
+        if near:
+            m.tube([s(side * 0.09, hip, 0.02), s(*knee), s(*foot)], [0.085 * size, 0.065 * size, 0.045 * size], legs, 4)
+            m.box((0.09, 0.07, 0.25), DARK, foot[0] * size, (foot[1] - 0.03) * size, foot[2] + 0.06, step=9)
+        else:
+            m.quad(*[s(*p) for p in ((knee[0] - 0.07, foot[1], foot[2]), (knee[0] + 0.07, foot[1], foot[2]), (knee[0] + 0.07, knee[1], knee[2]), (knee[0] - 0.07, knee[1], knee[2]))], legs, step=9)
+
+
+def crowd(number):
+    """The people on one piece of the stand."""
+    def make(near):
+        m, r = Model(), random.Random(100 + number)
+        for i in range(13):
+            for j in range(21):
+                full = 0.86 - 0.03 * abs(i - 5) if number != 2 else 0.6
+                if r.random() > full:
+                    r.random()
+                    continue
+                person_r = random.Random(number * 10000 + i * 100 + j)
+                stands = person_r.random() < 0.14
+                with m.at(-5.25 + j * 0.5, 1.7 + i * 0.42 + (0 if stands else 0.47), -i * 0.82 - 0.2 - (0.12 if stands else 0.4), person_r.uniform(-14, 14)):
+                    person(m, person_r, near, not stands, 0.5 if stands else 0.07)
+        return m
+    return make
+
+
+def fans(number):
+    """A few people at the fence, with folding chairs."""
+    def make(near):
+        m, r = Model(), random.Random(40 + number)
+        for k in range(9):
+            with m.at(-4.4 + k * 1.1 + r.uniform(-0.35, 0.35), 0, r.uniform(-1.3, 1.0), r.uniform(-28, 28)):
+                if k % 4 == 2:
+                    m.box((0.5, 0.04, 0.45), BLUE, 0, 0.42, 0, step=9)
+                    m.box((0.5, 0.5, 0.03), BLUE, 0, 0.45, -0.24, step=9)
+                    for x in (-0.23, 0.23):
+                        m.tube([(x, 0, 0.2), (x, 0.9, -0.25)], 0.012, ZINC, 4)
+                        m.tube([(x, 0, -0.22), (x, 0.43, 0.2)], 0.012, ZINC, 4)
+                    with m.at(0, 0.48, 0):
+                        person(m, r, near, True, 0.1)
+                else:
+                    person(m, r, near, False, 0.22)
+        return m
+    return make
+
+
+def flag(number):
+    """The cloth starts at the pole and hangs to +x; the game lets it wave."""
+    def make(near):
+        m = Model()
+        m.box((0.5, 0.25, 0.5), CONCRETE, 0, -0.1, 0, 0.02)
+        m.tube([(0, 0, 0), (0, 9.4, 0)], [0.06, 0.035], WHITE, 8 if near else 4, step=5)
+        m.spin([(0.0, 9.52), (0.06, 9.46), (0.0, 9.4)], ZINC, 8)
+        cloth = Look("#ffffff", 0.8, 0, "cloth")
+        x0, y0, x1, y1 = SIGNS[f"flag{number}"]
+        m.quad((0.05, 7.5, 0), (2.85, 7.5, 0), (2.85, 9.35, 0), (0.05, 9.35, 0), cloth, [(x0, y0), (x1, y0), (x1, y1), (x0, y1)], 0.24 if near else 0.7)
+        return m
+    return make
+
+
+def screen(near):
+    """A large screen beside the track, that people on the stand look at."""
+    m = Model()
+    for x in (-4.6, 4.6):
+        m.box((0.4, 5.0, 0.5), STEEL, x, -0.2, -0.5, 0.02, step=2)
+        m.tube([(x, 4.4, -0.6), (x, 0, -2.6)], 0.1, STEEL, 8 if near else 4)
+        m.box((1.2, 0.5, 3.4), CONCRETE, x, -0.2, -1.4, 0.03)
+    m.box((12.4, 4.1, 0.5), DARK, 0, 4.4, -0.3, 0.04, step=2, skip="+z")
+    bright = Look("#ffffff", 0.3, 0, "screen")
+    x0, y0, x1, y1 = SIGNS["screen"]
+    m.quad((-6.1, 4.55, -0.04), (6.1, 4.55, -0.04), (6.1, 8.35, -0.04), (-6.1, 8.35, -0.04), bright, [(x0, y0), (x1, y0), (x1, y1), (x0, y1)], 9)
+    for a, b in ((4.4, 0.15), (8.35, 0.15)):
+        m.box((12.4, b, 0.5), DARK, 0, a, -0.25)
+    for x in (-6.15, 6.15):
+        m.box((0.1, 4.1, 0.5), DARK, x, 4.4, -0.25)
+    return m
+
+
+def arch(near):
+    """Half a giant tyre over the track. x runs across it."""
+    m = Model()
+    inner, outer, low, deep, n = 13.4, 15.9, -5.2, 1.6, 40 if near else 20
+    turn = lambda k: math.radians(20 + 140 * k / n)
+    ring = lambda r, k, z: (r * math.cos(turn(k)), low + r * math.sin(turn(k)), z)
+    round_, yellow = Look("#191a1d", 0.75), Look("#e8b400", 0.5)
+    for k in range(n):
+        out = [np.array((math.cos(turn(k + i)), math.sin(turn(k + i)), 0)) for i in (0, 1)]
+        m.quad(ring(outer, k, deep), ring(outer, k, -deep), ring(outer, k + 1, -deep), ring(outer, k + 1, deep), round_, step=2, normals=[out[0], out[0], out[1], out[1]])
+        m.quad(ring(inner, k, -deep), ring(inner, k, deep), ring(inner, k + 1, deep), ring(inner, k + 1, -deep), round_, step=2, normals=[-out[0], -out[0], -out[1], -out[1]])
+        for a, b, look in ((inner, inner + 0.3, round_), (inner + 0.3, inner + 0.5, yellow), (inner + 0.5, outer - 0.5, round_), (outer - 0.5, outer - 0.3, yellow), (outer - 0.3, outer, round_)):
+            m.quad(ring(a, k, deep), ring(b, k, deep), ring(b, k + 1, deep), ring(a, k + 1, deep), look, step=2)
+            m.quad(ring(b, k, -deep), ring(a, k, -deep), ring(a, k + 1, -deep), ring(b, k + 1, -deep), look, step=2)
+        if near and k % 1 == 0:
+            with m.at(0, low, 0, 0, 0, 0):
+                for z in (-1.1, 0, 1.1):
+                    a = turn(k + 0.5)
+                    m.box((0.12, 0.12, 0.7), DARK, (outer + 0.02) * math.cos(a), (outer + 0.02) * math.sin(a) - 0.06, z, step=9)
+    # The letters follow the bend, on both sides
+    for side in (1, -1):
+        for name, middle in (("ad3", 90), ("ad3", 52), ("ad3", 128)):
+            x0, y0, x1, y1 = SIGNS[name]
+            pieces, r0, r1, span = 10, inner + 0.55, outer - 0.55, 29
+            for i in range(pieces):
+                a = [math.radians(middle + side * span * (0.5 - (i + e) / pieces)) for e in (0, 1)]
+                p = [(r * math.cos(t), low + r * math.sin(t), side * (deep + 0.02)) for r, t in ((r0, a[0]), (r0, a[1]), (r1, a[1]), (r1, a[0]))]
+                u = [x0 + (x1 - x0) * (i + e) / pieces for e in (0, 1)]
+                m.quad(*p, sign, [(u[0], y0), (u[1], y0), (u[1], y1), (u[0], y1)], 9)
+    for x in (-1, 1):
+        m.box((3.6, 0.9, 4.2), CONCRETE, x * 14.2, -0.5, 0, 0.05, step=1.5)
+    return m
+
+
 along = [(0, 0, 4), (0, 0, -4)]
 beside = [(12, 0, 0), (-12, 0, 0)]
 MODELS = {
@@ -513,6 +668,8 @@ MODELS = {
     **{f"ad{i}": (hoarding(i), 0.8, []) for i in range(6)}, **{f"m{t}": (marker(t), 0.8, []) for t in ("150", "100", "50")},
     "stand": (stand, 5.0, beside), **{f"pits{i}": (garage(i * 2), 5.0, beside) for i in range(9)}, "tower": (tower, 5.0, []), "gantry": (gantry, 1.5, []), "bridge": (bridge, 2.0, []),
     "post": (post, 1.2, []), "mast": (mast, 1.2, []), "truck0": (truck(0), 1.6, []), "truck1": (truck(1), 1.6, []), "tent": (tent, 2.5, []), "pit-board": (pit_board, 0.8, []),
+    **{f"crowd{i}": (crowd(i), 0.6, []) for i in range(3)}, **{f"fans{i}": (fans(i), 0.6, []) for i in range(2)}, **{f"flag{i}": (flag(i), 0.8, []) for i in range(3)},
+    "screen": (screen, 1.5, []), "arch": (arch, 2.0, []),
 }
 
 if __name__ == "__main__":

@@ -74,8 +74,15 @@ export const GRASS_PAINT = /* glsl */ `
   float woods = texture2D(uLandMore, landAt(vSpot)).g;
   woods = smoothstep(0.25, 0.75, woods + 0.45 * (softNoise(spot * 0.7) * 0.6 + softNoise(spot * 2.9) * 0.4) - 0.2);
   vec3 litter = mix(texture2D(uWoods, spot / 2.7).rgb, texture2D(uWoods, spot.yx / 13.0).rgb, isFar * 0.75) * vec3(0.36, 0.34, 0.3);
+  // In the sun of the afternoon it would glow orange
+  litter = mix(litter, vec3(dot(litter, vec3(0.3, 0.55, 0.15))) * vec3(1.0, 0.95, 0.8), 0.5);
   litter = mix(litter, vec3(0.05, 0.075, 0.018), 0.65 * smoothstep(0.45, 0.8, softNoise(spot * 0.31 + 9.0) * 0.6 + softNoise(spot * 1.3) * 0.4));
-  ground = mix(ground, litter, woods);`;
+  ground = mix(ground, litter, woods);
+  // Beside the road the grass is worn away: bare earth with small stones
+  float bare = texture2D(uLandMore, landAt(vSpot)).b;
+  bare = smoothstep(0.42, 0.72, bare + 0.5 * (softNoise(spot * 0.9) * 0.5 + softNoise(spot * 4.3) * 0.5) - 0.25);
+  vec3 earth = vec3(0.125, 0.105, 0.078) * (0.55 + 0.6 * softNoise(spot * 6.0) + 0.5 * softNoise(spot * 31.0) * (1.0 - isFar));
+  ground = mix(ground, earth, bare * 0.85);`;
 
 export const GRAVEL_PAINT = /* glsl */ `
   // Raked, with an uneven edge
@@ -93,19 +100,58 @@ export const PAD_PAINT = `${WORN}
   float seam = smoothstep(5.96, 5.985, max(slab.x, slab.y));
   ground *= 1.0 - 0.45 * seam;`;
 
+/** What racing leaves on the asphalt: rubber where the cars drive, crumbs beside it, black marks, joints
+ * between lanes that were laid one after the other, and cracks filled with tar. */
+const RACED = /* glsl */ `
+  float along = vPlace.x, fromLine = across - vLine;
+  // Laid in lanes and in pieces: none has quite the same tone
+  float lane = floor(across / 4.9 + 0.5), piece = floor(along / 143.0 + hash21(vec2(lane, 3.0)));
+  float tone = hash21(vec2(lane * 7.0 + 1.0, piece + 0.5));
+  ground *= 0.88 + 0.22 * tone;
+  float toLane = abs(abs(fract(across / 4.9 + 0.5) - 0.5) - 0.5) * 4.9;
+  float joint = 1.0 - smoothstep(0.012, 0.03 + fine, toLane + 0.02 * (softNoise(vec2(along * 1.3, lane)) - 0.5));
+  // Tar in the joints and in cracks across the road, dark and smooth
+  float wander = (softNoise(vec2(across * 0.6, 3.0)) - 0.5) * 1.6 + (softNoise(vec2(across * 4.0, 8.0)) - 0.5) * 0.25;
+  float toCrack = abs(fract((along + wander) / 37.0) - 0.5) * 37.0 - 6.0 * hash21(vec2(floor((along + wander) / 37.0), lane));
+  float tar = (1.0 - smoothstep(0.015, 0.03 + max(fwidth(along), 0.004), abs(toCrack))) * step(0.55, hash21(vec2(floor((along + wander) / 37.0), lane + 11.0))) * (1.0 - isFar);
+  tar = max(tar * 0.8, joint * 0.5 * (1.0 - 0.8 * isFar));
+  // Rubber: a wide dark band, and in it the two tracks of the wheels
+  float band = exp(-fromLine * fromLine / 7.0);
+  float tracks = exp(-pow((abs(fromLine) - 0.82) / 0.42, 2.0));
+  float grainy = 0.75 + 0.5 * softNoise(vec2(across * 5.0, along * 0.06));
+  float rubber = clamp((0.34 * band + 0.24 * tracks) * grainy, 0.0, 0.75);
+  // Black marks of single cars, each with its own place, length and strength
+  float marks = 0.0;
+  for (int i = 0; i < 3; i++) {
+    float n = float(i), long0 = 31.0 + n * 14.0, row = floor(along / long0 + n * 0.37), at = fract(along / long0 + n * 0.37);
+    vec4 dice = vec4(hash21(vec2(row, n + 1.0)), hash21(vec2(row, n + 9.0)), hash21(vec2(row, n + 17.0)), hash21(vec2(row, n + 25.0)));
+    if (dice.x > 0.62) continue;
+    float middle = (dice.y - 0.5) * 5.2 + vLine * 0.9 + (dice.z - 0.5) * 2.6 * at * at;
+    float side = abs(abs(across - middle) - 0.8);
+    float mark = (1.0 - smoothstep(0.1, 0.13 + fine, side)) * smoothstep(0.02, 0.2, at) * (1.0 - smoothstep(0.35 + 0.55 * dice.w, 0.4 + 0.6 * dice.w, at));
+    marks = max(marks, mark * (0.25 + 0.5 * dice.w) * (0.6 + 0.5 * softNoise(vec2(across * 24.0, along * 0.9))) / (1.0 + fine * 5.0));
+  }
+  rubber = max(rubber, marks);
+  ground = mix(ground, vec3(0.017, 0.017, 0.018), rubber);
+  ground = mix(ground, vec3(0.012), tar * 0.8);
+  rough = mix(rough, 0.52, rubber) - 0.3 * tar;
+  shape.rg = mix(shape.rg, vec2(0.5), clamp(rubber * 0.55 + tar, 0.0, 1.0));
+  // Crumbs of rubber and dust lie where nobody drives
+  float off = smoothstep(2.6, 5.5, abs(fromLine)), crumb = step(0.965, hash21(floor(spot * 42.0))) * (1.0 - smoothstep(0.004, 0.014, fwidth(spot.x) + fwidth(spot.y)));
+  ground = mix(ground, vec3(0.02), crumb * off * 0.7);
+  ground = mix(ground, vec3(0.17, 0.15, 0.125), off * 0.22 * softNoise(spot * 0.4));`;
+
 /** place: metres along, metres across, half the width. aLine is where the cars drive. */
 export const roadPaint = (isTrack: boolean, start = -1) => `${WORN}
+  ground = mix(vec3(dot(ground, vec3(0.3, 0.5, 0.2))), ground, 0.45) * vec3(0.98, 1.0, 1.05);
   float across = vPlace.y, half0 = vPlace.z, edge = half0 - abs(across);
   float fine = max(fwidth(across), 0.004);
   float worn = smoothstep(0.16, 0.42, softNoise(spot * 3.1) * 0.5 + softNoise(spot * 11.0) * 0.5);
-  ${isTrack ? /* glsl */ `
-  float line = exp(-pow((across - vLine) / 2.1, 2.0));
-  ground *= 1.0 - line * (0.30 + 0.12 * softNoise(vec2(across * 6.0, vPlace.x * 0.08)));
-  rough -= 0.10 * line;` : /* glsl */ `
+  ${isTrack ? RACED : /* glsl */ `
   float dash = (1.0 - smoothstep(0.075, 0.075 + fine, abs(across))) * step(fract(vPlace.x / 9.0), 0.45);
-  ground = mix(ground, vec3(0.62), dash * worn);`}
+  ground = mix(ground, vec3(0.62), dash * worn);
   float seam = 1.0 - smoothstep(0.0, 0.025 + fine, abs(across - 0.12));
-  ground *= 1.0 - 0.35 * seam * (1.0 - isFar);
+  ground *= 1.0 - 0.35 * seam * (1.0 - isFar);`}
   float white = smoothstep(0.2 - fine, 0.2, edge) * (1.0 - smoothstep(0.36, 0.36 + fine, edge));
   ground = mix(ground, vec3(0.66, 0.66, 0.63), white * (0.35 + 0.65 * worn));
   ${start < 0 ? "" : /* glsl */ `
@@ -126,15 +172,28 @@ export const roadPaint = (isTrack: boolean, start = -1) => `${WORN}
       white = max(white, box);
     }
   }`}
-  rough = mix(rough, 0.6, white);`;
+  rough = mix(rough, 0.6, white);
+  // Earth and dust that wheels brought back from the grass
+  float dirt = (1.0 - smoothstep(0.02, 0.5, edge + 0.42 * (softNoise(spot * 1.7) - 0.5) + 0.2 * (softNoise(spot * 7.0) - 0.5)));
+  ground = mix(ground, vec3(0.105, 0.085, 0.055) * (0.6 + 0.8 * softNoise(spot * 19.0)), dirt * 0.85);
+  rough = mix(rough, 1.0, dirt);`;
 
 export const KERB_PAINT = /* glsl */ `
   float block = fract(vPlace.x / 2.4), wide = fwidth(vPlace.x / 2.4);
   float isRed = smoothstep(0.5 - wide, 0.5, block) * (1.0 - smoothstep(1.0 - wide, 1.0, block));
   float dirt = softNoise(spot * 2.3) * 0.6 + softNoise(spot * 9.0) * 0.4;
   float shade = dot(ground, vec3(1.15));
-  ground = mix(vec3(0.62, 0.61, 0.58), vec3(0.42, 0.028, 0.022), isRed) * (0.55 + 0.5 * shade + 0.3 * dirt);
-  rough = 0.5 + 0.25 * dirt;`;
+  vec3 bare = ground * 1.05;
+  vec3 coat = mix(vec3(0.66, 0.655, 0.63), vec3(0.46, 0.022, 0.018), isRed) * (0.62 + 0.42 * shade + 0.2 * dirt);
+  // The coat of paint is chipped, more so where wheels run over it
+  float chips = smoothstep(0.60, 0.72, softNoise(spot * 5.0) * 0.45 + softNoise(spot * 21.0) * 0.55);
+  ground = mix(coat, bare, chips * (1.0 - 0.6 * isFar));
+  // Rubber, smeared along it
+  float smear = softNoise(vec2(vPlace.y * 9.0, vPlace.x * 0.35)) * 0.6 + softNoise(vec2(vPlace.y * 27.0, vPlace.x * 0.9)) * 0.4;
+  float black = smoothstep(0.42, 0.8, smear) * (0.35 + 0.4 * softNoise(vec2(vPlace.x * 0.05, 4.0)));
+  ground = mix(ground, vec3(0.022), black);
+  ground = mix(ground, vec3(0.12, 0.1, 0.07), 0.3 * smoothstep(0.55, 0.9, dirt));
+  rough = 0.42 + 0.3 * dirt + 0.2 * chips;`;
 
 /** The line the cars drive needs a number of its own at every corner of the mesh. */
 export function withLine(material: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial {
