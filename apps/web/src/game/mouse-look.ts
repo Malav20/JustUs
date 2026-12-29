@@ -1,14 +1,17 @@
 // The mouse turns the camera by itself, without a button held down. The browser hides the pointer
 // and hands over its movements ("pointer lock"). Esc always gives the pointer back: the browser
-// sees to that. A menu gets the pointer too, and looking around goes on when it closes.
+// sees to that. A menu gets the pointer too, and looking around goes on when it closes. Paw Island
+// and the car game both use it.
 
-import type { Input } from "./input";
 import { Store } from "@/call/store";
+
+/** What the mouse steers. */
+export interface Looker { isLooking: boolean; readonly isPaused: boolean; look(dx: number, dy: number): void }
 
 export interface MouseState {
   /** Not on touch screens. */
   canLook: boolean;
-  /** Switched on by the player. It then starts with a click on the island. */
+  /** Switched on by the player. It then starts with a click on the picture. */
   isWanted: boolean;
   /** The pointer is hidden, and the mouse turns the camera. */
   isLooking: boolean;
@@ -27,7 +30,7 @@ export class MouseLook {
   private freedAt = -Infinity;
   private readonly listeners = new AbortController();
 
-  constructor(private readonly canvas: HTMLCanvasElement, private readonly input: Input, hasMouse: boolean, isWanted: boolean) {
+  constructor(private readonly canvas: HTMLCanvasElement, private readonly input: Looker, hasMouse: boolean, isWanted: boolean) {
     this.state = new Store<MouseState>({ canLook: hasMouse && "requestPointerLock" in canvas, isWanted, isLooking: false, isRefused: false });
     if (!this.state.read().canLook) return;
     const { signal } = this.listeners;
@@ -59,6 +62,12 @@ export class MouseLook {
     if (isLooking) document.exitPointerLock();
     else this.start();
     return !isLooking;
+  }
+
+  /** Starts looking around without a click on the picture: right after another click. */
+  begin() {
+    const { canLook, isWanted, isLooking } = this.state.read();
+    if (canLook && isWanted && !isLooking && !this.hasMenu) this.start();
   }
 
   /** Something to click on has opened or closed. */

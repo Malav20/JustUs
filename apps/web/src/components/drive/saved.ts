@@ -10,6 +10,7 @@ import { findOurName } from "@/lib/party";
 const CAR = "justus_drive_car";
 const SETTINGS = "justus_drive_settings";
 const BESTS = "justus_drive_bests";
+const MOUSE_LOOK = "justus_drive_mouse_look";
 const HOME_HINT = "justus_drive_home_hint";
 
 export type Steering = "thumb" | "tilt";
@@ -36,6 +37,10 @@ export function loadDriving(isTouch: boolean): MySettings {
   };
 }
 export const saveDriving = (settings: MySettings) => write(SETTINGS, settings);
+
+/** Whether the mouse turns the camera by itself. Usually yes. */
+export const loadMouseLook = () => read(MOUSE_LOOK) !== false;
+export const saveMouseLook = (isOn: boolean) => write(MOUSE_LOOK, isOn);
 
 export const hasSeenHomeHint = () => read(HOME_HINT) === true;
 export const rememberHomeHint = () => write(HOME_HINT, true);

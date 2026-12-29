@@ -80,7 +80,7 @@ const Volume = ({ label, value, onChange }: { label: string; value: number; onCh
   </label>
 );
 
-const KEYS = [["↑ ↓ ← → or W A S D", "Drive"], ["Space", "Handbrake"], ["Q / E", "Gear down / up"], ["C", "Next view"], ["B", "Look back"], ["R", "Back to the road"], ["T", "Races"], ["M", "Map"], ["H", "Horn"], ["F", "Full screen"]];
+const KEYS = [["↑ ↓ ← → or W A S D", "Drive"], ["Space", "Handbrake"], ["Q / E", "Gear down / up"], ["C", "Next view"], ["B", "Look back"], ["R", "Back to the road"], ["L", "Mouse pointer: hide / show"], ["T", "Races"], ["M", "Map"], ["H", "Horn"], ["F", "Full screen"]];
 
 export const Keys = () => (
   <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">

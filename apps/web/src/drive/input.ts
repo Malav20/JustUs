@@ -11,9 +11,9 @@ export interface TouchWishes {
   hasHorn: boolean;
 }
 
-export type Press = "camera" | "reset" | "gear-up" | "gear-down" | "fullscreen" | "menu" | "events" | "map" | "yes" | "no" | "shift";
+export type Press = "camera" | "reset" | "gear-up" | "gear-down" | "fullscreen" | "menu" | "events" | "map" | "mouse" | "yes" | "no" | "shift";
 
-const KEYS: Record<string, Press> = { KeyC: "camera", KeyR: "reset", KeyE: "gear-up", KeyQ: "gear-down", KeyF: "fullscreen", Escape: "menu", KeyT: "events", KeyM: "map", KeyY: "yes", KeyN: "no", Space: "shift" };
+const KEYS: Record<string, Press> = { KeyC: "camera", KeyR: "reset", KeyE: "gear-up", KeyQ: "gear-down", KeyF: "fullscreen", Escape: "menu", KeyT: "events", KeyM: "map", KeyL: "mouse", KeyY: "yes", KeyN: "no", Space: "shift" };
 const PAD: Record<number, Press> = { 3: "camera", 1: "reset", 5: "gear-up", 4: "gear-down", 9: "menu", 8: "events", 0: "shift" };
 // The number pad's arrows, without Num Lock, count as arrows too
 const nameOf = (e: KeyboardEvent) => (e.key.startsWith("Arrow") ? e.key : e.code);
@@ -31,6 +31,8 @@ export class DriveInput {
   onPress: (press: Press) => void = () => {};
   onLook: (dx: number, dy: number) => void = () => {};
   isLookingBack = false;
+  /** The mouse turns the camera without a button held down (see mouse-look.ts). */
+  isLooking = false;
   private readonly held = new Set<string>();
   private readonly listeners = new AbortController();
   private steer = 0;
@@ -80,6 +82,8 @@ export class DriveInput {
       this.tilt = (Math.atan2(Math.sin(turned), Math.cos(turned)) * 180) / Math.PI;
     }, { signal });
   }
+
+  look(dx: number, dy: number) { this.onLook(dx, dy); }
 
   /** The way it is held now is straight ahead. */
   centreTilt() { this.tiltMiddle = null; }

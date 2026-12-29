@@ -2,6 +2,7 @@
 
 import * as THREE from "three";
 import { Store } from "@/call/store";
+import { MouseLook } from "@/game/mouse-look";
 import { Sharpness } from "@/game/rules/sharpness";
 import type { Wire } from "@/call/wire";
 import { CarView, newPoses } from "./car/car-view";
@@ -36,6 +37,8 @@ export interface DriveOptions {
   id: string;
   choice: CarChoice;
   settings: DriveSettings;
+  /** Whether the mouse turns the camera without holding a button. */
+  isMouseLook: boolean;
   isTouch: boolean;
   isPhone: boolean;
   volume: number;
@@ -61,6 +64,7 @@ export interface Dash { speed: number; rpm: number; redline: number; gear: numbe
 
 export interface Drive {
   readonly input: DriveInput;
+  readonly mouse: MouseLook;
   readonly screen: Store<DriveState>;
   readonly dash: Dash;
   readonly ground: Ground;
@@ -130,7 +134,7 @@ export async function startDrive(canvas: HTMLCanvasElement, options: DriveOption
   const view = new DriveCamera();
   view.view = options.settings.view;
   const screen = new Store<DriveState>({ view: view.view, needsReset: false, friends: [], news: null });
-  const input = new DriveInput(canvas);
+  const input = new DriveInput(canvas), mouse = new MouseLook(canvas, input, !isTouch, options.isMouseLook);
   let settings = options.settings;
   options.onProgress(0.95);
 
@@ -346,7 +350,7 @@ export async function startDrive(canvas: HTMLCanvasElement, options: DriveOption
   });
 
   const game = {
-    input, screen, dash, ground, choose, reset, events: play,
+    input, mouse, screen, dash, ground, choose, reset, events: play,
     onPress: (_press: Press) => {},
     change(next: DriveSettings) {
       if (next.view !== view.view) changeView(next.view);
@@ -370,6 +374,7 @@ export async function startDrive(canvas: HTMLCanvasElement, options: DriveOption
       timer.dispose();
       resizer.disconnect();
       input.dispose();
+      mouse.dispose();
       sound.dispose();
       play.dispose();
       drivers.dispose();
