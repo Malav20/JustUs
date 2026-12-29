@@ -127,6 +127,17 @@ export function MobileWatchParty() {
             <span className="block text-sm text-emerald-50">Explore an island together, as cat or dog</span>
           </span>
         </Link>
+        {/* Not a Link: each 3D game needs a page of its own, see DriveGame.tsx */}
+        <a
+          href="/drive"
+          className="w-full min-h-[84px] flex items-center gap-4 px-5 rounded-2xl bg-gradient-to-r from-slate-700 to-red-800 hover:from-slate-600 hover:to-red-700 border border-white/15 text-left transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-300"
+        >
+          <span aria-hidden="true" className="w-12 h-12 shrink-0 rounded-xl flex items-center justify-center bg-white/20 text-2xl">🏁</span>
+          <span>
+            <span className="block text-xl font-bold text-white">Drive</span>
+            <span className="block text-sm text-slate-100">A 911 or an M4, on the road together</span>
+          </span>
+        </a>
 
         <section className="rounded-2xl bg-[#12141F] border border-white/15 p-5 space-y-4">
           <h2 className="text-base font-bold text-white">{settings.partyId ? "Other devices" : "Set up once"}</h2>

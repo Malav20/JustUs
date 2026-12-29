@@ -25,7 +25,7 @@ const recordsKey = (partyId: string | null) => `${progressKey(partyId)}_records`
 let player = "";
 export const playAs = (name: string) => { player = name ? `${name}:` : ""; };
 
-function read(key: string): unknown {
+export function read(key: string): unknown {
   try {
     return JSON.parse(localStorage.getItem(player + key) || "null");
   } catch {
@@ -33,7 +33,7 @@ function read(key: string): unknown {
   }
 }
 
-function write(key: string, value: unknown) {
+export function write(key: string, value: unknown) {
   try {
     localStorage.setItem(player + key, JSON.stringify(value));
   } catch {} // private browsing or a full disk: the game still works

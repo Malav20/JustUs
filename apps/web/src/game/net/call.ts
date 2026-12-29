@@ -32,7 +32,7 @@ export interface CallState {
   problem: string | null;
 }
 
-const TOPIC = "paw";
+const ISLAND = "paw"; // the topic of each game keeps their messages apart
 const HELP_TOPIC = "paw-call"; // between the calls themselves
 const LOST_MS = 10000; // the library tries to get a lost line back; after this we start afresh
 const AWAY_MS = 15000;
@@ -87,7 +87,7 @@ export class Call extends Store<CallState> implements Wire {
   private readonly encoder = new TextEncoder();
   private readonly decoder = new TextDecoder();
 
-  constructor(private readonly partyId: string, private readonly myId: string, private readonly myName: string) {
+  constructor(private readonly partyId: string, private readonly myId: string, private readonly myName: string, private readonly topic = ISLAND) {
     super({ status: "off", people: [], myVideo: null, isMicOn: true, isCamOn: true, needsTap: false, problem: null });
     this.camera = new Camera({
       kit: () => this.kit,
@@ -122,7 +122,7 @@ export class Call extends Store<CallState> implements Wire {
   send(text: string, isReliable: boolean) {
     const { room } = this;
     if (room?.state !== "connected") return;
-    room.localParticipant.publishData(this.encoder.encode(text), { reliable: isReliable, topic: TOPIC }).catch(() => {});
+    room.localParticipant.publishData(this.encoder.encode(text), { reliable: isReliable, topic: this.topic }).catch(() => {});
   }
 
   // ── joining and leaving ───────────────────────────────────────────────────
@@ -301,7 +301,7 @@ export class Call extends Store<CallState> implements Wire {
     room.on(RoomEvent.DataReceived, (data, participant, _kind, topic) => {
       if (!isMine() || !participant) return;
       this.heardAt = performance.now();
-      if (topic === TOPIC) this.onText(participant.identity, this.decoder.decode(data));
+      if (topic === this.topic) this.onText(participant.identity, this.decoder.decode(data));
       else if (topic === HELP_TOPIC && this.decoder.decode(data) === "camera") this.camera.answerRequest();
     });
     room.on(RoomEvent.Disconnected, (reason) => {

@@ -89,6 +89,14 @@ function LandingPageContent() {
               <span>🐾</span>
               <span>Play Paw Island</span>
             </Link>
+            {/* Not a Link: each 3D game needs a page of its own, see DriveGame.tsx */}
+            <a
+              href="/drive"
+              className="px-6 py-3 bg-gradient-to-r from-slate-100 to-slate-300 hover:from-white hover:to-slate-200 text-slate-950 font-bold text-sm rounded-xl shadow-lg shadow-black/20 transition-all flex items-center gap-2"
+            >
+              <span>🏁</span>
+              <span>Drive</span>
+            </a>
             <Link
               href="/downloads"
               className="px-5 py-3 bg-white/5 hover:bg-white/10 text-slate-200 font-semibold text-sm rounded-xl border border-white/10 transition-all flex items-center gap-2"
