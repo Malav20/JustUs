@@ -2,8 +2,8 @@
 // for many reasons and don't start it again by themselves.
 
 import type { RemoteTrackPublication, RemoteVideoTrack } from "livekit-client";
-import { PictureWatch } from "../rules/picture-watch";
-import { inTime } from "./patience";
+import { inTime } from "./patience.ts";
+import { PictureWatch } from "./picture-watch.ts";
 
 export interface PicturesHost {
   /** The camera of everybody who is in the call. */
@@ -29,7 +29,11 @@ export class Pictures {
   private readonly faces = new Map<string, Face>();
   private readonly watches = new Map<string, PictureWatch>();
 
-  constructor(private readonly host: PicturesHost) {}
+  private readonly host: PicturesHost;
+
+  constructor(host: PicturesHost) {
+    this.host = host;
+  }
 
   /** This element shows somebody's picture. Returns how to let go of it. */
   mount(id: string, element: HTMLVideoElement): () => void {
@@ -87,7 +91,7 @@ export class Pictures {
     const cure = watch.check({ now: performance.now() / 1000, shown: face ? shownBy(face) : decoded, decoded, bytes });
     this.host.onFrozen(id, watch.isFrozen);
     if (!cure) return;
-    console.warn(`[Paw Island] A picture stands still: ${cure}`);
+    console.warn(`[JustUS] A picture stands still: ${cure}`);
     const isOnlyPaused = cure === "play" && face?.element.paused && face.element.srcObject;
     if (isOnlyPaused) play(face.element);
     else if ((cure === "play" || cure === "renew") && face && track) {

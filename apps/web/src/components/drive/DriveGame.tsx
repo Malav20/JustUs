@@ -2,15 +2,16 @@
 
 import { Flag, Maximize, Menu as MenuIcon, RotateCcw, Video } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { ShaderChunk } from "three";
-import { CallWindow } from "@/components/cats/CallWindow";
-import { lastParty, loadCallVolume, playAs, rememberParty, saveCallVolume, tabId, whoAmI } from "@/components/cats/saved";
+import type { Line } from "@/call/call";
+import { callVolume as loadCallVolume, callerId, setCallVolume as saveCallVolume, startCall, useMyCall } from "@/call/my-call";
+import { TabWire } from "@/call/wire";
+import { CallWindow } from "@/components/call/CallWindow";
+import { lastParty, playAs, rememberParty, whoAmI } from "@/components/cats/saved";
 import { TurnPhone } from "@/components/cats/TurnPhone";
 import { startDrive, type CarChoice, type Drive } from "@/drive/engine";
 import { mayTilt } from "@/drive/input";
 import { findCar } from "@/drive/rules/cars";
-import { Call } from "@/game/net/call";
-import { TabWire } from "@/game/net/wire";
+import { needsFreshPage } from "@/components/fresh-page";
 import { askExtension, loadSettings, saveSettings, withEmoji, type PartySettings } from "@/lib/party";
 import { Dashboard } from "./Dashboard";
 import { Asking, EventsPanel, Results } from "./EventsPanel";
@@ -45,8 +46,7 @@ export default function DriveGame() {
 
   useEffect(() => {
     if (!options || isPair) return;
-    // Paw Island changes how 3D things are drawn, for the whole page. Then this game needs a fresh one
-    if (ShaderChunk.fog_vertex.includes("vAir")) return window.location.reload();
+    if (needsFreshPage("drive")) return window.location.reload();
     let isGone = false, stop = () => {};
     (async () => {
       playAs(options.get("as") || "");
@@ -60,7 +60,7 @@ export default function DriveGame() {
       await new Promise((done) => setTimeout(done, 60));
       if (isGone || !canvas.current) return;
       rememberParty(party);
-      const id = options.has("as") ? Math.random().toString(36).slice(2, 12) : tabId();
+      const id = options.has("as") ? Math.random().toString(36).slice(2, 12) : callerId();
       const mine = loadCar(party.name), choice = options.has("car") ? { ...mine, car: findCar(options.get("car")!).id } : mine;
       const settings = loadDriving(touch);
       try {
@@ -117,7 +117,8 @@ function Screens({ running, isTouch, options }: { running: Running; isTouch: boo
   const [choice, setChoice] = useState(running.choice);
   const [settings, setSettings] = useState(running.settings);
   const [wants, setWants] = useState({ isMicOn: true, isCamOn: true });
-  const [call, setCall] = useState<Call | null>(null);
+  const { call, state: talk, isOn: isCalling } = useMyCall();
+  const [line, setLine] = useState<Line | null>(null);
   const [callVolume, setCallVolume] = useState(loadCallVolume);
   const [hasEntered, setHasEntered] = useState(false);
   const [isMenu, setIsMenu] = useState(false);
@@ -159,14 +160,14 @@ function Screens({ running, isTouch, options }: { running: Running; isTouch: boo
       return;
     }
     if (!withCall || !party.partyId) return drive.enter(null, who);
-    const line = new Call(party.partyId, id, name.trim(), "drive");
-    line.setVolume(callVolume);
-    drive.enter(line, who);
-    line.join(wants);
-    setCall(line);
-  }, [full, settings, change, name, options, party, id, drive, callVolume, wants]);
+    const wire = startCall({ partyId: party.partyId, name }, wants).line("drive");
+    drive.enter(wire, who);
+    wire.start();
+    setLine(wire);
+  }, [full, settings, change, name, options, party, id, drive, wants]);
   useEffect(() => { if (options.has("local") || options.has("in")) enter(false); }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => () => call?.leave(), [call]);
+  useEffect(() => () => line?.close(), [line]); // the call itself goes on
+  const callWindow = call && talk.status !== "off" && <CallWindow call={call} icon="🏁" />;
 
   const openMenu = useCallback((isOpen: boolean) => {
     setIsMenu(isOpen);
@@ -208,7 +209,11 @@ function Screens({ running, isTouch, options }: { running: Running; isTouch: boo
   }, [hasEntered]);
 
   if (!hasEntered) {
-    return <Garage drive={drive} name={name} onName={setName} choice={choice} onChoice={choose} hasParty={Boolean(party.partyId)} needsIcon={isTouch && !full.isPossible && !full.isApp} wants={wants} onWants={setWants} onEnter={enter} />;
+    return <>{callWindow}<Garage drive={drive} name={name} onName={setName} choice={choice} onChoice={choose} hasParty={Boolean(party.partyId)} needsIcon={isTouch && !full.isPossible && !full.isApp} wants={isCalling ? talk : wants} isCalling={isCalling} onEnter={enter} onWants={(next) => {
+      if (!isCalling) return setWants(next);
+      if (next.isMicOn !== talk.isMicOn) call?.toggleMic();
+      if (next.isCamOn !== talk.isCamOn) call?.toggleCamera();
+    }} /></>;
   }
   // Safari on an iPad keeps its own × in that corner
   const isPanel = isMenu || isEvents, isDrag = play.mode === "drag" && play.phase !== "done";
@@ -234,12 +239,12 @@ function Screens({ running, isTouch, options }: { running: Running; isTouch: boo
         <button type="button" onClick={() => drive.reset()} className="absolute left-1/2 top-1/3 min-h-[52px] -translate-x-1/2 rounded-xl bg-white px-6 text-lg font-bold text-slate-950 shadow-xl">Back to the road{isTouch ? "" : " (R)"}</button>
       )}
       {hasHelp && !isTouch && !isPanel && play.mode === "free" && <div className="pointer-events-none absolute bottom-[16.5rem] left-5 rounded-2xl bg-slate-950/60 p-4 text-white backdrop-blur-sm"><Keys /></div>}
-      {call && <CallWindow call={call} icon="🏁" />}
+      {callWindow}
       {isEvents && <EventsPanel drive={drive} state={play} friends={screen.friends} onClose={() => openEvents(false)} />}
       {isMenu && (
         <Menu
           settings={settings} onSettings={change} choice={choice} onChoice={choose} isTouch={isTouch}
-          callVolume={call ? callVolume : null} onCallVolume={(volume) => { setCallVolume(volume); saveCallVolume(volume); call?.setVolume(volume); }}
+          callVolume={isCalling ? callVolume : null} onCallVolume={(volume) => { setCallVolume(volume); saveCallVolume(volume); }}
           onReset={() => { drive.reset(); openMenu(false); }} onClose={() => openMenu(false)}
         />
       )}

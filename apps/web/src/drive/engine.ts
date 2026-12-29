@@ -1,9 +1,9 @@
 // Runs the car game: physics, your car, the others, the camera and the picture.
 
 import * as THREE from "three";
-import { Store } from "@/game/store";
+import { Store } from "@/call/store";
 import { Sharpness } from "@/game/rules/sharpness";
-import type { Wire } from "@/game/net/wire";
+import type { Wire } from "@/call/wire";
 import { CarView, newPoses } from "./car/car-view";
 import { disposeCars, loadCars } from "./car/models";
 import { DriveInput, type Press } from "./input";

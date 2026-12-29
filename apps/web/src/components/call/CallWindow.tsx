@@ -1,12 +1,15 @@
 "use client";
 
+import { PhoneOff } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import type { Call } from "@/game/net/call";
+import type { Call } from "@/call/call";
+import { takeCallBack } from "@/call/my-call";
 import { withEmoji } from "@/lib/party";
 
 /** The others' faces, your own small one, and the buttons for mic and camera. Can be dragged.
- * On a phone it is only the face, and a tap makes it bigger and shows the buttons. */
-export function CallWindow({ call, icon = "🐾" }: { call: Call; icon?: string }) {
+ * On a phone it is only the face, and a tap makes it bigger and shows the buttons.
+ * onEnd: with a button to hang up. The games leave it out, because they talk over the call. */
+export function CallWindow({ call, icon = "🐾", onEnd }: { call: Call; icon?: string; onEnd?: () => void }) {
   const state = useSyncExternalStore(call.subscribe, call.read);
   const [place, setPlace] = useState({ x: 0, y: 0 });
   const [isSmall, setIsSmall] = useState(false);
@@ -65,7 +68,7 @@ export function CallWindow({ call, icon = "🐾" }: { call: Call; icon?: string 
         {!isBig && !isMicOn && <span aria-label="Your microphone is off" className="absolute right-1 top-1 hidden rounded-full bg-rose-600 px-1 text-xs phone:block">🔇</span>}
       </div>
       {needsTap && <button type="button" onClick={() => call.allowSound()} className="min-h-[44px] w-full bg-amber-400 px-3 text-sm font-bold text-slate-900">Tap to hear each other</button>}
-      {status === "elsewhere" && <button type="button" onClick={() => call.join({ isMicOn, isCamOn })} className="min-h-[44px] w-full bg-amber-400 px-3 text-sm font-bold text-slate-900">Use this one instead</button>}
+      {status === "elsewhere" && <button type="button" onClick={takeCallBack} className="min-h-[44px] w-full bg-amber-400 px-3 text-sm font-bold text-slate-900">Use this one instead</button>}
       {problem && (
         <p className="flex items-start gap-2 bg-rose-900/70 px-3 py-2 text-sm">
           <span className="flex-1">{problem}</span>
@@ -76,13 +79,14 @@ export function CallWindow({ call, icon = "🐾" }: { call: Call; icon?: string 
         <button type="button" aria-pressed={isMicOn} aria-label={isMicOn ? "Turn the microphone off" : "Turn the microphone on"} onClick={() => call.toggleMic()} className={`${button} ${isMicOn ? "bg-white/15" : "bg-rose-600"}`}>{isMicOn ? "🎙️" : "🔇"}</button>
         <button type="button" aria-pressed={isCamOn} aria-label={isCamOn ? "Turn the camera off" : "Turn the camera on"} onClick={() => call.toggleCamera()} className={`${button} ${isCamOn ? "bg-white/15" : "bg-rose-600"}`}>{isCamOn ? "📷" : "🚫"}</button>
         <button type="button" aria-label={isSmall ? "Show the faces" : "Hide the faces"} onClick={() => setIsSmall(!isSmall)} className={`${button} bg-white/15`}>{isSmall ? "🔼" : "🔽"}</button>
+        {onEnd && <button type="button" aria-label="End the call" onClick={onEnd} className={`${button} bg-rose-600`}><PhoneOff size={20} aria-hidden="true" /></button>}
       </div>
     </div>
   );
 }
 
 /** id: whose picture it is, or null for mine. */
-function Face({ call, id, stream }: { call: Call; id: string | null; stream: MediaStream }) {
+export function Face({ call, id, stream }: { call: Call; id: string | null; stream: MediaStream }) {
   const video = useRef<HTMLVideoElement>(null);
   useEffect(() => {
     if (!video.current) return;

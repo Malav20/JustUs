@@ -1114,7 +1114,7 @@ function shouldSeek(currentTime, targetTime, threshold = SYNC.EVENT_SEEK_THRESHO
 
   function makeVideo(css, parent) {
     const video = makeElement("video", css, parent);
-    video.muted = true; // sound goes through call-audio.js
+    video.muted = true; // the sound comes separately, see src/call/voices.ts
     video.playsInline = true;
     for (const [name, value] of [["playsinline", ""], ["webkit-playsinline", ""], ["x-webkit-airplay", "deny"], ["disablepictureinpicture", ""], ["controlslist", "nodownload nofullscreen noremoteplayback"]]) {
       video.setAttribute(name, value);
@@ -1203,7 +1203,7 @@ function shouldSeek(currentTime, targetTime, threshold = SYNC.EVENT_SEEK_THRESHO
   let isDraggingSlider = false;
   let lastTouchedAt = 0;     // the window
   let lastActivityAt = 0;    // anywhere on the page
-  const tileNodes = new Map(); // id → { box, video, note, label, track }
+  const tileNodes = new Map(); // id → { box, video, note, label, track, unmount }
 
   const isChatVisible = () => isPanelOpen && !control("chat-page").hidden;
 
@@ -1257,20 +1257,20 @@ function shouldSeek(currentTime, targetTime, threshold = SYNC.EVENT_SEEK_THRESHO
     renderStage();
     controlsHost.style.display = areControlsOpen ? "block" : "none";
 
-    const canCall = isVideoCallActive || isLkConnecting;
-    const hasOthers = otherMembers().length > 0;
-    control("hear").hidden = !isSoundBlocked;
-    control("start-call").hidden = canCall || !isCallOff || !hasOthers;
+    const canCall = isCalling();
+    const isElsewhereInCall = call.read().status === "elsewhere";
+    control("hear").hidden = !canCall || !call.read().needsTap;
+    control("start-call").hidden = canCall || !(isCallOff || isElsewhereInCall);
     const party = partyMovie();
     const isElsewhere = Boolean(party) && !isSameVideo(party.url, movieUrl());
     control("to-movie").hidden = !isElsewhere;
     if (isElsewhere) setText(control("to-movie"), `Go to ${labelOf(party.id)}'s movie`);
-    setIcon(control("mic"), isMicEnabled ? "mic" : "micOff");
-    control("mic").setAttribute("aria-label", isMicEnabled ? "Turn mic off" : "Turn mic on");
-    control("mic").classList.toggle("off", !isMicEnabled);
-    setIcon(control("cam"), isCamEnabled ? "cam" : "camOff");
-    control("cam").setAttribute("aria-label", isCamEnabled ? "Turn camera off" : "Turn camera on");
-    control("cam").classList.toggle("off", !isCamEnabled);
+    setIcon(control("mic"), isMicOn() ? "mic" : "micOff");
+    control("mic").setAttribute("aria-label", isMicOn() ? "Turn mic off" : "Turn mic on");
+    control("mic").classList.toggle("off", !isMicOn());
+    setIcon(control("cam"), isCamOn() ? "cam" : "camOff");
+    control("cam").setAttribute("aria-label", isCamOn() ? "Turn camera off" : "Turn camera on");
+    control("cam").classList.toggle("off", !isCamOn());
     control("mic").hidden = control("cam").hidden = control("end").hidden = !canCall;
     control("flip").hidden = !canCall || !(IS_IOS || IS_ANDROID);
     setBadge(control("chat-badge"), unreadCount);
@@ -1299,34 +1299,40 @@ function shouldSeek(currentTime, targetTime, threshold = SYNC.EVENT_SEEK_THRESHO
   function stageMessage() {
     if (isCallOff) return "You left the call";
     if (!isConnected) return isUnreachable ? "Can't reach JustUS. Trying again…" : "Connecting…";
+    const { status } = call.read();
+    if (status === "elsewhere") return "You're in the call in another tab";
+    if (status === "retrying") return "The call didn't connect. Trying again…";
     if (!otherMembers().length) return `Waiting for ${partnerOf(myName) || "others"} to join`;
-    if (callFailures) return "The call didn't connect. Trying again…";
-    return isVideoCallActive ? "Waiting for others in the call" : "Connecting the call…";
+    return status === "on" ? "Waiting for others in the call" : "Connecting the call…";
   }
 
   function renderStage() {
+    const { people } = call.read();
     for (const [id, node] of tileNodes) {
-      if (callPeople.has(id)) continue;
+      if (people.some((person) => person.id === id)) continue;
+      node.unmount();
       node.video.srcObject = null;
       node.box.remove();
       tileNodes.delete(id);
     }
-    for (const [id, person] of callPeople) {
+    for (const person of people) {
+      const { id } = person;
+      const track = person.video?.getVideoTracks()[0] || null;
       const node = tileNodes.get(id) || makeTile(id);
       const member = members.find((m) => m.id === id);
       setText(node.label, member ? labelOf(id) : withEmoji(person.name));
-      if (node.track !== person.track) {
-        node.track = person.track;
-        if (person.track) setVideoSrc(node.video, new MediaStream([person.track]));
+      if (node.track !== track) {
+        node.track = track;
+        if (track) setVideoSrc(node.video, new MediaStream([track]));
         else node.video.srcObject = null;
       }
-      const hasPicture = Boolean(person.track) && member?.cam !== false;
+      const hasPicture = Boolean(track) && member?.cam !== false;
       node.video.style.visibility = hasPicture ? "visible" : "hidden";
       node.note.style.display = hasPicture ? "none" : "flex";
-      setText(node.note, member?.cam === false ? "Camera off" : "Starting camera…");
+      setText(node.note, member?.cam ? "Starting camera…" : "Camera off");
     }
 
-    const count = callPeople.size;
+    const count = people.length;
     const layout = tileLayout(count);
     const width = Math.min(layout.width, window.innerWidth - 24);
     panel.style.width = `${width}px`;
@@ -1343,16 +1349,17 @@ function shouldSeek(currentTime, targetTime, threshold = SYNC.EVENT_SEEK_THRESHO
     const video = makeVideo("position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block;background:#0D0F1A;", box);
     const note = makeElement("div", "position:absolute;inset:0;display:none;align-items:center;justify-content:center;color:#A3B0C2;font-size:12px;font-weight:600;", box);
     const label = makeElement("div", "position:absolute;right:6px;bottom:6px;max-width:calc(100% - 12px);box-sizing:border-box;padding:2px 8px;border-radius:8px;background:rgba(9,10,20,0.72);color:#F1F5F9;font-size:12px;font-weight:600;line-height:1.5;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;", box);
-    const node = { box, video, note, label, track: null };
+    const node = { box, video, note, label, track: null, unmount: call.mountPicture(id, video) };
     tileNodes.set(id, node);
     return node;
   }
 
   function renderOwnCamera() {
-    const track = isCamEnabled ? localCameraStream?.getVideoTracks()[0] : null;
+    const { myVideo } = call.read();
+    const track = isCamOn() ? myVideo?.getVideoTracks()[0] : null;
     if (track?.readyState !== "live") {
       ownVideo.style.display = "none";
-      if (!localCameraStream) ownVideo.srcObject = null;
+      if (!myVideo) ownVideo.srcObject = null;
       return;
     }
     if (ownVideo.srcObject?.getVideoTracks()[0] !== track) setVideoSrc(ownVideo, new MediaStream([track]));
@@ -1480,13 +1487,13 @@ function shouldSeek(currentTime, targetTime, threshold = SYNC.EVENT_SEEK_THRESHO
 
   // ── buttons ───────────────────────────────────────────────────────────────
   const onTap = (id, handler) =>
-    bindOverlayTap(control(id), () => { lastTouchedAt = Date.now(); unlockCallAudio(); handler(); });
-  onTap("hear", allowSound);
+    bindOverlayTap(control(id), () => { lastTouchedAt = Date.now(); call.voices.unlock(); handler(); });
+  onTap("hear", () => call.allowSound());
   onTap("start-call", restartCall);
   onTap("to-movie", goToPartyMovie);
-  onTap("mic", toggleMic);
-  onTap("cam", toggleCam);
-  onTap("flip", flipCamera);
+  onTap("mic", () => call.toggleMic());
+  onTap("cam", () => call.toggleCamera());
+  onTap("flip", () => call.flipCamera());
   onTap("end", endCall);
   onTap("open-chat", () => openChat(true));
   onTap("close-chat", () => openChat(false));
@@ -1497,7 +1504,7 @@ function shouldSeek(currentTime, targetTime, threshold = SYNC.EVENT_SEEK_THRESHO
 
   bindOverlayTap(floating.getElementById("pill-home"), goHome);
   bindOverlayTap(floating.getElementById("pill-go"), () => {
-    unlockCallAudio();
+    call.voices.unlock();
     if (!partyId) openPage(HOME_URL);
     else if (isInParty()) showPanel(true);
     else enterParty();
@@ -1549,34 +1556,1511 @@ function shouldSeek(currentTime, targetTime, threshold = SYNC.EVENT_SEEK_THRESHO
     playTiles();
   }
   document.addEventListener("fullscreenchange", ensureMounted);
-  // ─── Call audio: microphone, the others' voices, and volume balance ─────────
+  // The call, from apps/web/src/call
+  const { Call } = (() => {
+  // ── src/call/patience.ts
+  const { inTime } = (() => {
+/** An answer, or undefined if it fails or takes too long. A dead connection may never answer. */
+function inTime   (answer            , seconds        )                         {
+  return Promise.race([answer.catch(() => undefined), new Promise           ((done) => setTimeout(done, seconds * 1000, undefined))]);
+}
+return { inTime };
+  })();
+
+  // ── src/call/store.ts
+  const { Store } = (() => {
+/** Something the screens show. It announces every change, and React reads it. */
+class Store                   {
+                   watchers = new Set            ();
+
+          state   ;
+
+  constructor(state   ) {
+    this.state = state;
+  }
+
+           read = () => this.state;
+
+           subscribe = (watcher            ) => {
+    this.watchers.add(watcher);
+    return () => { this.watchers.delete(watcher); };
+  };
+
+  show(changes            ) {
+    if (Object.entries(changes).every(([key, value]) => this.state[key           ] === value)) return;
+    this.state = { ...this.state, ...changes };
+    this.watchers.forEach((watcher) => watcher());
+  }
+}
+return { Store };
+  })();
+
+  // ── src/call/sound-mode.ts
+  const { tellApp, listenToApp, setPageSound } = (() => {
+// The sound of an iPad or iPhone. In "talk" mode, Apple plays everything else quieter, so it is only
+// on while the microphone is. The app has a say in it as well: see SceneDelegate.swift.
+
+/** What the iPad app reports: the device's volume from 0 to 1, and whether it plays into somebody's ears. */
+
+function tellApp(name        , message        ) {
+  try { (window             ).webkit?.messageHandlers?.[name]?.postMessage(message); } catch {}
+}
+
+function listenToApp(onSound                           ) {
+  (window             ).__JUSTUS_ON_AUDIO_STATE__ = (state) => onSound({ volume: Math.max(0, Math.min(1, Number(state?.volume) || 0)), headphones: Boolean(state?.headphones) });
+  tellApp("callAudio", { action: "ready" });
+}
+
+function setPageSound(mode           , last           ) {
+  if (mode === last) return;
+  if (mode === "talk") tellApp("prepareCallAudio", {});
+  try {
+    const session = (navigator                                                   ).audioSession;
+    if (session) {
+      session.type = mode === "talk" ? "play-and-record" : "playback";
+      // "auto" keeps whatever is current, so it has to follow "playback"
+      if (mode === "idle") session.type = "auto";
+    }
+  } catch {}
+  if (last === "talk") tellApp("callAudio", { action: "release" });
+}
+return { tellApp, listenToApp, setPageSound };
+  })();
+
+  // ── src/call/picture-watch.ts
+  const { PictureWatch } = (() => {
+// Notices when somebody's picture has frozen, and says what to try next. It starts with what is
+// quick and can't be seen, and only ends with a new connection.
+
+/** Numbers that only grow while everything is fine. */
+
+/**
+ * play: start the video again, which iPads stop whenever the sound changes. If it isn't stopped, renew it.
+ * renew: hand it the picture anew. again: ask the server for it again.
+ * ask: let the other device start its camera again. rejoin: come back with a new connection.
+ */
+
+const FROZEN_S = 2.6;
+const HEALTHY_S = 8; // after that a cure has worked
+const WAITS_S = [2.2, 3, 4, 5, 7, 10, 15, 30];
+
+const NOT_SHOWN         = ["play", "renew", "again", "renew", "ask", "rejoin"];
+const NOT_UNPACKED         = ["again", "ask", "again", "rejoin"];
+const NOT_ARRIVING         = ["ask", "again", "ask", "rejoin"];
+
+class PictureWatch {
+          last              = null;
+          shownAt = 0;
+          decodedAt = 0;
+          bytesAt = 0;
+          tries = 0;
+          triedAt = -Infinity;
+
+  /** Whether somebody has to wait for the picture right now. */
+  get isFrozen()          {
+    return this.tries > 0;
+  }
+
+  /** Whether the line brings something, even if it can't be seen. */
+  get isArriving()          {
+    return this.last !== null && this.last.now - this.bytesAt < FROZEN_S;
+  }
+
+  /** After a break, such as a hidden page or a camera that was off. */
+  reset() {
+    this.last = null;
+    this.tries = 0;
+    this.triedAt = -Infinity;
+  }
+
+  /** Call it about once a second. */
+  check(look      )              {
+    const { last } = this;
+    this.last = look;
+    const { now } = look;
+    if (!last) {
+      this.shownAt = this.decodedAt = this.bytesAt = now;
+      return null;
+    }
+    // A new connection counts from the start again, so every change is a sign of life
+    if (look.shown !== last.shown) this.shownAt = now;
+    if (look.decoded !== last.decoded) this.decodedAt = now;
+    if (look.bytes !== last.bytes) this.bytesAt = now;
+    if (now - this.shownAt < FROZEN_S) {
+      if (now - this.triedAt > HEALTHY_S) this.tries = 0;
+      return null;
+    }
+    if (now - this.triedAt < WAITS_S[Math.min(this.tries, WAITS_S.length) - 1]) return null;
+    const cures = now - this.decodedAt < FROZEN_S ? NOT_SHOWN : now - this.bytesAt < FROZEN_S ? NOT_UNPACKED : NOT_ARRIVING;
+    const cure = cures[Math.min(this.tries, cures.length - 1)];
+    this.tries++;
+    this.triedAt = now;
+    return cure;
+  }
+}
+return { PictureWatch };
+  })();
+
+  // ── src/call/pictures.ts
+  const { Pictures } = (() => {
+// The others' pictures: keeps each of them moving. Browsers, and iPads most of all, stop a video
+// for many reasons and don't start it again by themselves.
+
+const play = (element                  ) => { element.play().catch(() => {}); };
+
+/** Not every browser counts the pictures of a call. Then a clock that goes on has to do. */
+const shownBy = ({ element, shown }      ) => shown || (element.paused ? 0 : element.currentTime);
+
+class Pictures {
+                   faces = new Map              ();
+                   watches = new Map                      ();
+
+                   host              ;
+
+  constructor(host              ) {
+    this.host = host;
+  }
+
+  /** This element shows somebody's picture. Returns how to let go of it. */
+  mount(id        , element                  )             {
+    const face       = { element, shown: 0 };
+    this.faces.set(id, face);
+    const stop = new AbortController();
+    // Whatever has stopped it: go on
+    for (const type of ["pause", "canplay", "loadeddata"]) element.addEventListener(type, () => { if (element.paused) play(element); }, { signal: stop.signal });
+    let handle = 0;
+    if ("requestVideoFrameCallback" in element) {
+      const count = () => {
+        face.shown++;
+        handle = element.requestVideoFrameCallback(count);
+      };
+      handle = element.requestVideoFrameCallback(count);
+    }
+    if (element.srcObject) play(element);
+    return () => {
+      stop.abort();
+      if (handle) element.cancelVideoFrameCallback(handle);
+      if (this.faces.get(id) === face) this.faces.delete(id);
+    };
+  }
+
+  /** From a tap, or when the page is in front again: then browsers allow what they refused before. */
+  nudge() {
+    this.faces.forEach(({ element }) => { if (element.paused) play(element); });
+  }
+
+  forget(id        ) {
+    this.watches.delete(id);
+  }
+
+  /** Every second. */
+  async check() {
+    if (document.hidden) return this.watches.forEach((watch) => watch.reset());
+    await Promise.all(this.host.cameras().map(([id, publication]) => this.look(id, publication)));
+  }
+
+          async look(id        , publication                        ) {
+    let watch = this.watches.get(id);
+    if (!watch) this.watches.set(id, (watch = new PictureWatch()));
+    if (publication.isMuted) {
+      watch.reset();
+      this.host.onFrozen(id, false);
+      return;
+    }
+    const track = publication.track                                ;
+    const stats = track && (await inTime(track.getReceiverStats(), 0.8));
+    if (track && !stats) return;
+    if (publication.track !== track) return; // changed meanwhile
+    const decoded = stats?.framesDecoded ?? 0, bytes = stats?.bytesReceived ?? 0;
+    const face = this.faces.get(id);
+    // While the faces are folded away, unpacking is all there is to see
+    const cure = watch.check({ now: performance.now() / 1000, shown: face ? shownBy(face) : decoded, decoded, bytes });
+    this.host.onFrozen(id, watch.isFrozen);
+    if (!cure) return;
+    console.warn(`[JustUS] A picture stands still: ${cure}`);
+    const isOnlyPaused = cure === "play" && face?.element.paused && face.element.srcObject;
+    if (isOnlyPaused) play(face.element);
+    else if ((cure === "play" || cure === "renew") && face && track) {
+      face.element.srcObject = null;
+      face.element.srcObject = new MediaStream([track.mediaStreamTrack]);
+      play(face.element);
+    }
+    if (cure === "again" || (cure === "ask" && !track)) {
+      publication.setSubscribed(false);
+      setTimeout(() => publication.setSubscribed(true), 300);
+    } else if (cure === "ask") this.host.ask(id);
+    if (cure === "rejoin") this.host.rejoin(id, watch.isArriving);
+  }
+}
+return { Pictures };
+  })();
+
+  // ── src/call/camera.ts
+  const { Camera } = (() => {
+// My own camera: taking the picture, sending it, and noticing when it has stopped.
+//
+// It comes straight from getUserMedia and is never stopped in the middle of a call, only muted: on
+// iPads the picture would flash and stay black.
+
+const STALLED_MS = 6000;
+const MUTED_MS = 3000;
+const NEW_MS = 10000; // so long it is left alone, even when the other device asks for it again
+const MOST_REPAIRS = 4;
+
+const wait = (ms        ) => new Promise((done) => setTimeout(done, ms));
+
+class Camera {
+          stream                     = null;
+          sent                         = null;
+          isPublishing = false;
+          request = 0; // only the newest one counts
+  // VP8 is packed by the processor, so it doesn't wait for the graphics chip that draws the game
+          codec                 = "vp8";
+          frames = -1;
+          movedAt = 0;
+          liveAt = 0;
+          sentAt = 0;
+          repairs = 0;
+
+                   host            ;
+          facing                         = "user";
+
+  constructor(host            ) {
+    this.host = host;
+  }
+
+          get raw()                               {
+    return this.stream?.getVideoTracks()[0];
+  }
+
+          get isNeeded()          {
+    return this.host.isWanted() && this.host.room()?.state === "connected";
+  }
+
+  /** Takes the picture if it isn't there yet, and sends it. isForced: also if it seems to be fine. */
+  async start(isForced = false) {
+    let request = ++this.request;
+    const { raw } = this;
+    if (!isForced && raw?.readyState === "live") {
+      raw.enabled = true;
+      if (this.sent) await this.sent.unmute().catch(() => {});
+      else await this.send(raw);
+      return;
+    }
+    this.stop();
+    request = ++this.request;
+    let stream             ;
+    try {
+      stream = await this.take();
+    } catch (error) {
+      if (request === this.request) this.host.onRefused(error);
+      return;
+    }
+    if (request !== this.request || !this.isNeeded) {
+      stream.getTracks().forEach((track) => track.stop());
+      return;
+    }
+    this.stream = stream;
+    this.host.show(stream);
+    await this.send(stream.getVideoTracks()[0]);
+  }
+
+          async take()                       {
+    for (let i = 1; ; i++) {
+      try {
+        return await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: this.facing }, width: { ideal: 480 }, height: { ideal: 360 }, frameRate: { ideal: 24, max: 30 } },
+          audio: false,
+        });
+      } catch (error) {
+        // Another app may only just be letting go of it
+        const isBusy = error instanceof DOMException && ["NotReadableError", "AbortError"].includes(error.name);
+        if (!isBusy || i === 3) throw error;
+        await wait(1200);
+      }
+    }
+  }
+
+          async send(raw                  ) {
+    const kit = this.host.kit(), room = this.host.room();
+    if (!kit || !room || this.isPublishing) return;
+    const track = new kit.LocalVideoTrack(raw, undefined, true);
+    this.sent = track;
+    this.frames = -1;
+    this.sentAt = this.movedAt = this.liveAt = performance.now();
+    this.isPublishing = true;
+    try {
+      await room.localParticipant.publishTrack(track, {
+        source: kit.Track.Source.Camera,
+        videoCodec: this.codec,
+        videoEncoding: { maxBitrate: 420_000, maxFramerate: 24 },
+        // A second, smaller picture: with a weak connection it gets coarser and doesn't stop
+        simulcast: true,
+        videoSimulcastLayers: [new kit.VideoPreset(240, 180, 110_000, 15)],
+        degradationPreference: "maintain-framerate",
+      });
+    } catch (error) {
+      console.warn("[JustUS] Camera: couldn't send the picture yet.", error);
+      if (this.sent === track) this.sent = null; // check() tries again
+    } finally {
+      this.isPublishing = false;
+    }
+    if (this.sent === track && !this.host.isWanted()) this.mute(); // switched off meanwhile
+  }
+
+  /** Off: nothing leaves this device any more, at once. */
+  mute() {
+    if (this.raw) this.raw.enabled = false;
+    this.sent?.mute().catch(() => {});
+  }
+
+  /** The camera on the other side of a phone or tablet. Switched off, it stays off. */
+  flip() {
+    this.facing = this.facing === "user" ? "environment" : "user";
+    if (this.host.isWanted()) return this.start(true);
+    this.stop();
+  }
+
+  /** On iPads, a change of the sound can end the camera. */
+  afterSoundChange() {
+    const { raw } = this;
+    setTimeout(() => {
+      if (raw && raw === this.raw && this.isNeeded && !document.hidden && (raw.readyState !== "live" || raw.muted)) this.start(true);
+    }, 1500);
+  }
+
+  /** The other device doesn't get it, and asks to start it again. */
+  answerRequest() {
+    if (this.isNeeded && performance.now() - this.sentAt > NEW_MS) this.start(true);
+  }
+
+  /** The room is gone, but the picture can go on in the next one. */
+  forgetRoom() {
+    this.sent = null;
+  }
+
+  stop() {
+    this.request++;
+    const { sent } = this, room = this.host.room();
+    this.sent = null;
+    this.stream?.getTracks().forEach((track) => track.stop());
+    this.stream = null;
+    this.host.show(null);
+    if (sent && room?.state === "connected") room.localParticipant.unpublishTrack(sent, false).catch(() => {});
+  }
+
+  /** Every two seconds or so: starts the camera again when it, or the sending of it, has stopped. */
+  async check() {
+    const { sent, raw } = this;
+    const now = performance.now();
+    if (!raw || !this.isNeeded || this.isPublishing || document.hidden) {
+      this.movedAt = this.liveAt = now;
+      return;
+    }
+    // iPads take the camera away when the sound changes, or another app is in front
+    if (raw.readyState === "live" && !raw.muted) this.liveAt = now;
+    else if (raw.readyState !== "live" || now - this.liveAt > MUTED_MS) return this.repair("the camera has stopped");
+    if (!sent) return this.send(raw);
+    const stats = await inTime(sent.getSenderStats(), 2);
+    if (sent !== this.sent || !stats) return;
+    const frames = stats.reduce((sum, layer) => sum + (layer.framesSent ?? 0), 0);
+    if (frames !== this.frames) {
+      if (now - this.sentAt > 3 * NEW_MS) this.repairs = 0;
+      this.frames = frames;
+      this.movedAt = now;
+    } else if (now - this.movedAt > STALLED_MS) {
+      this.codec = this.codec === "vp8" ? "h264" : "vp8";
+      return this.repair("no pictures leave this device");
+    }
+  }
+
+          repair(why        ) {
+    this.movedAt = this.liveAt = performance.now();
+    if (this.repairs++ >= MOST_REPAIRS) return;
+    console.warn(`[JustUS] Camera: ${why}, starting it again`);
+    return this.start(true);
+  }
+}
+return { Camera };
+  })();
+
+  // ── src/call/echo-watch.ts
+  const { TICK_MS, EchoWatch } = (() => {
+// Notices when somebody's device sends my own voice back to me: what I say comes out of their
+// loudspeaker, and into their microphone. Then their loudness follows mine, always as much later.
+
+/** How often loudness is measured. */
+const TICK_MS = 100;
+
+const WINDOW = 70; // 7 s
+const LAGS = [1, 14]; // the way there and back takes 0.1 to 1.4 s
+const SILENCE_DB = -60;
+const LOUD_DB = -42;
+const LEAST_SAID = 28; // measurements while I talk, or there is nothing to go by
+const ALIKE = 0.67;
+const ALIKE_IN_DETAIL = 0.57;
+const LOOKS = 4; // so often in a row, with the same delay
+
+const loudness = (level        ) => (level > 0 ? Math.max(SILENCE_DB, 20 * Math.log10(level)) : SILENCE_DB);
+const average = (all          ) => all.reduce((sum, value) => sum + value, 0) / all.length;
+
+/** How alike two curves are, from -1 to 1. */
+function alike(a          , b          )         {
+  const meanA = average(a), meanB = average(b);
+  let ab = 0, aa = 0, bb = 0;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i] - meanA, y = b[i] - meanB;
+    ab += x * y;
+    aa += x * x;
+    bb += y * y;
+  }
+  // Something that hardly changes says nothing
+  return aa < a.length * 9 || bb < b.length * 9 ? 0 : ab / Math.sqrt(aa * bb);
+}
+
+/** The ups and downs of single syllables. Taking turns in a talk looks alike without them. */
+const details = (all          ) => all.map((value, i) => value - average(all.slice(Math.max(0, i - 3), i + 4)));
+
+class EchoWatch {
+          mine           = [];
+          theirs           = [];
+          lag = 0;
+          looks = 0;
+  /** Whether I hear myself, or null while I haven't said enough to tell. */
+  isEcho                 = null;
+
+  /** Loudness from 0 to 1, once per tick. */
+  add(mine        , theirs        ) {
+    this.mine.push(loudness(mine));
+    this.theirs.push(loudness(theirs));
+    if (this.mine.length > WINDOW + LAGS[1]) {
+      this.mine.shift();
+      this.theirs.shift();
+    }
+  }
+
+  /** After a gap in the measurements. */
+  reset() {
+    this.mine = [];
+    this.theirs = [];
+    this.looks = 0;
+    this.isEcho = null;
+  }
+
+  /** Call it about twice a second. */
+  check()                 {
+    const { mine, theirs } = this;
+    if (mine.length < WINDOW + LAGS[1]) return (this.isEcho = null);
+    const said = mine.slice(0, WINDOW);
+    // Only around my own words: what they say while I am silent is no echo
+    const isTalking = said.map((_, i) => said.slice(Math.max(0, i - 2), i + 3).some((db) => db > LOUD_DB));
+    const whileTalking = (all          ) => all.filter((_, i) => isTalking[i]);
+    if (whileTalking(said).length < LEAST_SAID) {
+      this.looks = 0;
+      return (this.isEcho = null);
+    }
+    let best = 0, lag = 0;
+    for (let i = LAGS[0]; i <= LAGS[1]; i++) {
+      const score = alike(whileTalking(said), whileTalking(theirs.slice(i, i + WINDOW)));
+      if (score > best) [best, lag] = [score, i];
+    }
+    const isAlike = best > ALIKE && alike(whileTalking(details(said)), whileTalking(details(theirs.slice(lag, lag + WINDOW)))) > ALIKE_IN_DETAIL;
+    this.looks = isAlike ? (Math.abs(lag - this.lag) <= 1 ? this.looks + 1 : 1) : 0;
+    this.lag = lag;
+    return (this.isEcho = isAlike ? this.looks >= LOOKS || null : false);
+  }
+}
+return { TICK_MS, EchoWatch };
+  })();
+
+  // ── src/call/echo-guard.ts
+  const { EchoGuard } = (() => {
+// Ends an echo by itself. When somebody's device sends my own voice back, that person is quieter while
+// I talk, at once, and their device is asked to take its microphone anew: until now they had to load
+// the page again for that. See echo-watch.ts for how it is noticed.
+
+const LOUD = 0.006;
+const TAIL_MS = 1300; // so long after my last word its echo may still come
+const ASK_EVERY_MS = 25000; // the microphone needs a moment, and then has to be listened to
+const MOST_ASKS = 4;
+const GOOD_MS = 6000;
+
+/** The browser adds up the energy of every sound: the difference is how loud it was in between. */
+async function read(from                               , type        )                        {
+  const stats = await inTime(from.getStats(), 1);
+  let meter               = null;
+  stats?.forEach((entry) => {
+    if (entry.type === type && typeof entry.totalAudioEnergy === "number") meter = { energy: entry.totalAudioEnergy, seconds: entry.totalSamplesDuration };
+  });
+  return meter;
+}
+
+function levelSince(last       , now       )         {
+  const seconds = now.seconds - last.seconds;
+  return seconds > 0 ? Math.sqrt(Math.max(0, now.energy - last.energy) / seconds) : 0;
+}
+
+class EchoGuard {
+                   host          ;
+                   ears = new Map             ();
+          timer                                            ;
+          mine                                                = null;
+          isMeasuring = false;
+          ticks = 0;
+          at = 0;
+          saidAt = -Infinity;
+
+  constructor(host          ) {
+    this.host = host;
+  }
+
+  start() {
+    this.timer ??= setInterval(() => this.tick(), TICK_MS);
+  }
+
+  stop() {
+    clearInterval(this.timer);
+    this.timer = undefined;
+    this.ears.clear();
+    this.mine = null;
+  }
+
+  /** Whether I hear myself through this person right now. */
+  hears(id        )          {
+    return this.ears.get(id)?.isEcho ?? false;
+  }
+
+          async tick() {
+    if (this.isMeasuring) return;
+    const { host } = this;
+    const sender = host.mine(), others = host.others();
+    if (!sender || !others.length) {
+      this.mine = null;
+      this.ears.forEach((ear, id) => { if (ear.isEcho) host.duck(id, false); ear.watch.reset(); });
+      return;
+    }
+    this.isMeasuring = true;
+    try {
+      const [mine, ...theirs] = await Promise.all([read(sender, "media-source"), ...others.map(([, receiver]) => read(receiver, "inbound-rtp"))]);
+      const now = performance.now(), hasGap = now - this.at > 3 * TICK_MS;
+      this.at = now;
+      const last = this.mine?.sender === sender ? this.mine.meter : null;
+      this.mine = mine && { sender, meter: mine };
+      const level = mine && last ? levelSince(last, mine) : null;
+      if (level !== null && level > LOUD) this.saidAt = now;
+      this.ticks++;
+      others.forEach(([id], i) => this.listen(id, level, theirs[i], hasGap, now));
+      for (const id of this.ears.keys()) if (!others.some(([other]) => other === id)) this.ears.delete(id);
+    } finally {
+      this.isMeasuring = false;
+    }
+  }
+
+          listen(id        , mine               , meter              , hasGap         , now        ) {
+    let ear = this.ears.get(id);
+    if (!ear) this.ears.set(id, (ear = { watch: new EchoWatch(), meter: null, volume: 1, level: 0, isEcho: false, goodSince: 0, askedAt: -Infinity, asks: 0 }));
+    const last = ear.meter;
+    ear.meter = meter;
+    const volume = this.host.volume(id), hasTurned = volume !== ear.volume;
+    ear.volume = volume;
+    if (mine === null || !meter || !last || hasGap || volume < 0.0005) return ear.watch.reset();
+    // While the volume changes, there is no telling what was measured
+    if (!hasTurned) ear.level = levelSince(last, meter) / volume;
+    ear.watch.add(mine, ear.level);
+    if (this.ticks % 5 === 0) this.judge(id, ear, now);
+    if (ear.isEcho) this.host.duck(id, now - this.saidAt < TAIL_MS);
+  }
+
+          judge(id        , ear     , now        ) {
+    const isEcho = ear.watch.check();
+    if (isEcho) {
+      ear.goodSince = 0;
+      if (!ear.isEcho) console.warn("[JustUS] Echo: my own voice comes back");
+      ear.isEcho = true;
+      if (now - ear.askedAt > ASK_EVERY_MS && ear.asks < MOST_ASKS) {
+        ear.askedAt = now;
+        ear.asks++;
+        this.host.ask(id);
+      }
+    } else if (isEcho === false && ear.isEcho) {
+      ear.goodSince ||= now;
+      if (now - ear.goodSince < GOOD_MS) return;
+      ear.isEcho = false;
+      ear.asks = 0;
+      this.host.duck(id, false);
+    } else if (isEcho === false && now - ear.askedAt > 4 * ASK_EVERY_MS) ear.asks = 0;
+  }
+}
+return { EchoGuard };
+  })();
+
+  // ── src/call/microphone.ts
+  const { Microphone } = (() => {
+// My microphone. It is only captured while it is on: on iPads, everything else gets quieter meanwhile.
+
+const MOST_REPAIRS = 4;
+
+/** Which microphones and loudspeakers there are. */
+async function soundDevices()                  {
+  try {
+    const all = await navigator.mediaDevices.enumerateDevices();
+    return all.filter(({ kind }) => kind !== "videoinput").map(({ kind, deviceId, groupId }) => `${kind} ${deviceId} ${groupId}`).sort().join("\n");
+  } catch {
+    return "";
+  }
+}
+
+class Microphone {
+                   host                ;
+          track                         = null;
+          sentTo              = null;
+          isBusy = false;
+          isStale = false; // take it anew at the next chance
+          hasEchoCancelling = true;
+          isEchoHeard = false;
+          hasHeadphones = false;
+          mutedFor = 0;
+          repairs = 0;
+          devices = "";
+          mode            = "idle";
+
+  constructor(host                ) {
+    this.host = host;
+  }
+
+  /** What is sent right now, to measure how loud it is. */
+  get sender()                           {
+    return this.track?.sender;
+  }
+
+  /**
+   * On iPads, echo cancelling turns every other sound down, and headphones don't need it. But a
+   * loudspeaker on Bluetooth looks like headphones. If somebody has heard their echo, it stays on.
+   */
+          get needsEchoCancelling()          {
+    return !this.host.isApple || !this.hasHeadphones || this.isEchoHeard;
+  }
+
+  setHeadphones(isOn         ) {
+    this.hasHeadphones = isOn;
+    this.sync();
+  }
+
+  /** Somebody hears themselves through this device: cancelling the echo has to start afresh. */
+  cureEcho() {
+    this.isEchoHeard = true;
+    this.renew();
+  }
+
+          renew() {
+    if (!this.track) return;
+    this.isStale = true;
+    this.sync();
+  }
+
+  /** Silent at once. sync() then lets go of it. */
+  silence() {
+    if (this.track) this.track.mediaStreamTrack.enabled = false;
+  }
+
+  /** Brings the microphone in line with what is wanted, however often that changes meanwhile. */
+  async sync() {
+    if (this.isBusy) return; // the running loop looks again
+    this.isBusy = true;
+    const { host } = this;
+    try {
+      for (;;) {
+        const room = host.room();
+        const isWanted = host.isWanted() && room?.state === "connected";
+        const raw = this.track?.mediaStreamTrack;
+        if (isWanted && raw?.readyState === "live" && this.sentTo === room && !this.isStale && this.hasEchoCancelling === this.needsEchoCancelling) {
+          raw.enabled = true;
+          break;
+        }
+        if (this.track) await this.release();
+        else if (isWanted) await this.take(room );
+        else break;
+      }
+    } finally {
+      this.isBusy = false;
+    }
+    this.setMode(this.track ? "talk" : host.room() ? "listen" : "idle");
+  }
+
+          async take(room      ) {
+    const { host } = this;
+    const isWanted = () => host.isWanted() && host.room() === room && room.state === "connected";
+    const echo = this.needsEchoCancelling;
+    let raw                          = null;
+    this.isStale = false;
+    try {
+      this.setMode("talk");
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: echo, noiseSuppression: echo, autoGainControl: true }, video: false });
+      raw = stream.getAudioTracks()[0];
+      if (!isWanted()) {
+        raw.stop();
+        return;
+      }
+      const kit = host.kit() ;
+      // Its own microphone, as the library sees it: or it would take a lost one back without asking us
+      const track = new kit.LocalAudioTrack(raw, undefined, true);
+      this.hasEchoCancelling = echo;
+      await room.localParticipant.publishTrack(track, { source: kit.Track.Source.Microphone });
+      this.track = track;
+      this.sentTo = room;
+      raw.addEventListener("ended", () => { if (this.track === track) this.sync(); });
+      host.onSoundChange();
+      this.devices = await soundDevices();
+    } catch (error) {
+      raw?.stop();
+      if (!isWanted()) return; // switched off or hung up meanwhile
+      console.warn("[JustUS] Microphone:", error);
+      host.onRefused(error);
+    }
+  }
+
+          async release() {
+    const { track, sentTo, host } = this;
+    this.track = null;
+    this.sentTo = null;
+    if (!track) return;
+    track.mediaStreamTrack.stop();
+    track.stop();
+    if (!host.isWanted()) this.setMode(host.room() ? "listen" : "idle"); // everything else is loud again right away
+    if (sentTo && sentTo === host.room() && sentTo.state === "connected") {
+      await inTime(sentTo.localParticipant.unpublishTrack(track), 2);
+      host.onSoundChange();
+    }
+  }
+
+  /** Every two seconds: iPads take the microphone away for other apps, and don't always give it back. */
+  check() {
+    const isTaken = this.host.isApple && !document.hidden && this.host.isWanted() && Boolean(this.track?.mediaStreamTrack.muted);
+    this.mutedFor = isTaken ? this.mutedFor + 1 : 0;
+    if (this.mutedFor < 3 || this.repairs >= MOST_REPAIRS) return;
+    this.mutedFor = 0;
+    this.repairs++;
+    this.renew();
+  }
+
+  /** Another loudspeaker or microphone. What the browser knew about the echo no longer holds. */
+  async onDevices() {
+    if (this.host.isApple || !this.track || this.isBusy) return;
+    const { track, devices } = this, now = await soundDevices();
+    if (track === this.track && devices && now && now !== devices) this.renew();
+  }
+
+          setMode(mode           ) {
+    if (this.host.isApple) setPageSound(mode, this.mode);
+    this.mode = mode;
+  }
+}
+return { Microphone };
+  })();
+
+  // ── src/call/voices.ts
+  const { Voices } = (() => {
+// The others' voices, and how loud they are.
+//
+// iPhones ignore the volume of a page's sounds. There the voices go through Web Audio.
+
+const DUCKED = 0.12;
+const MOST = 3; // Web Audio can also make them louder than they are
+
+class Voices {
+           all = new Map               ();
+  /** Whether this device ignores the volume of a page's sounds. */
+  isLocked = false;
+  /** Called when that is found out. */
+  onLocked             = () => {};
+          context                      = null;
+          level = 1;
+
+  constructor(isApple         ) {
+    if (!isApple) return;
+    const lock = () => {
+      this.isLocked = true;
+      this.adjust();
+      this.onLocked();
+    };
+    const probe = document.createElement("audio");
+    let isKnown = false;
+    try { isKnown = probe.matches(":volume-locked"); } catch {}
+    // Others take the value, then put it back a moment later
+    probe.volume = 0.5;
+    setTimeout(() => { if (isKnown || probe.volume !== 0.5) lock(); }, isKnown ? 0 : 100);
+  }
+
+  play(id        , track             ) {
+    this.stop(id);
+    const element = track.attach();
+    this.all.set(id, { track, element, gain: null, source: null, isDucked: false });
+    document.body.appendChild(element); // there it goes on, whatever happens to the window with the faces
+    this.adjust();
+  }
+
+  stop(id        , track              ) {
+    const voice = this.all.get(id);
+    if (!voice || (track && track !== voice.track)) return;
+    this.all.delete(id);
+    voice.source?.disconnect();
+    voice.gain?.disconnect();
+    voice.track.detach(voice.element);
+    voice.element.remove();
+  }
+
+  /** 1 is as loud as they come in. */
+  setLevel(level        ) {
+    this.level = Math.max(0, Math.min(MOST, level));
+    this.adjust();
+  }
+
+  /** Much quieter, while my own echo comes with it. */
+  duck(id        , isDucked         ) {
+    const voice = this.all.get(id);
+    if (!voice || voice.isDucked === isDucked) return;
+    voice.isDucked = isDucked;
+    this.adjust();
+  }
+
+  /** From a tap: only then do iPhones start Web Audio. */
+  unlock() {
+    if (!this.isLocked) return;
+    try {
+      if (!this.context) {
+        const context = new (window.AudioContext ?? (window                                                          ).webkitAudioContext)();
+        context.onstatechange = () => {
+          this.adjust();
+          if (this.all.size && context.state !== "running") context.resume().catch(() => {});
+        };
+        this.context = context;
+      }
+      if (this.context.state !== "running") this.context.resume().catch(() => {});
+    } catch {}
+  }
+
+  rest() {
+    this.context?.suspend().catch(() => {});
+  }
+
+  /** Chrome measures how loud a voice comes in after turning it up or down here. Others measure it before. */
+  measuredThrough(id        )         {
+    return /Chrom(e|ium)\//.test(navigator.userAgent) ? this.all.get(id)?.element.volume ?? 1 : 1;
+  }
+
+          adjust() {
+    for (const voice of this.all.values()) {
+      const level = voice.isDucked ? this.level * DUCKED : this.level;
+      if (!this.isLocked) {
+        voice.element.muted = false;
+        voice.element.volume = Math.min(1, level);
+        continue;
+      }
+      const isConnected = this.connect(voice);
+      if (isConnected) voice.gain .gain.value = level;
+      // Without Web Audio the element plays by itself, so that nobody goes unheard
+      voice.element.muted = isConnected || level === 0;
+    }
+  }
+
+          connect(voice       )          {
+    const { context } = this;
+    if (context?.state !== "running") return false;
+    if (voice.gain) return true;
+    try {
+      voice.source = context.createMediaStreamSource(new MediaStream([voice.track.mediaStreamTrack]));
+      voice.gain = context.createGain();
+      voice.source.connect(voice.gain).connect(context.destination);
+      return true;
+    } catch (error) {
+      console.warn("[JustUS] Volume of the call:", error);
+      voice.source = voice.gain = null;
+      return false;
+    }
+  }
+}
+return { Voices };
+  })();
+
+  // ── src/call/call.ts
+  const { Call, Line } = (() => {
+// The video call: one for everything. The home page, both games and the controls on the streaming
+// sites use this file, so it runs without React and without anything else from this app: whatever
+// differs comes in as CallHost. scripts/build-party-overlay.mjs packs it for the streaming sites.
+//
+// What it learned on iPads: the microphone is only captured while it is on, and the camera is never
+// stopped in the middle of a call. It also looks after itself: whatever freezes, drops or echoes is
+// started again, so that nobody has to load the page anew.
+
+/** Who is calling. The party's ID is the room, and each tab has an ID of its own. */
+
+const HELP_TOPIC = "paw-call"; // between the calls themselves
+const LEFT = "left:"; // somebody closed a game, but not the call
+const LOST_MS = 10000; // the library tries to get a lost line back; after this we start afresh
+const AWAY_MS = 15000;
+const REJOIN_EVERY_MS = 60000;
+
+/** Only the camera, not a shared screen. */
+const cameraOf = (person                   ) => [...person.trackPublications.values()].find(({ kind, source }) => kind === "video" && !source.startsWith("screen"))                                      ;
+
+const pictureOf = (publication                                    ) =>
+  publication?.track && !publication.isMuted ? new MediaStream([publication.track.mediaStreamTrack]) : null;
+
+class Call extends Store            {
+  /** After this long alone it hangs up, unless a game is open. */
+  aloneLimitMs = Infinity;
+           voices        ;
+                   host          ;
+          caller                = null;
+                   lines = new Map              ();
+          kit                 = null;
+          room              = null;
+          attempt = 0; // the newest try to connect; older ones stop when they see it changed
+          failures = 0;
+          retry                                           ;
+                   camera        ;
+                   pictures          ;
+          care                                            ;
+          isCaring = false;
+          seconds = 0;
+          connectedAt = 0;
+          lineAt = 0; // when the line was last fine
+          heardAt = 0; // when something last came from anybody
+          hiddenAt = 0;
+          rejoinedAt = -Infinity;
+          aloneSince = 0;
+          listeners                         = null;
+                   mic            ;
+                   echo           ;
+                   encoder = new TextEncoder();
+                   decoder = new TextDecoder();
+
+  constructor(host          ) {
+    super({ status: "off", people: [], myVideo: null, isMicOn: true, isCamOn: true, needsTap: false, problem: null, hasGivenUp: false });
+    this.host = host;
+    this.voices = new Voices(host.isApple);
+    this.camera = new Camera({
+      kit: () => this.kit,
+      room: () => this.room,
+      isWanted: () => this.read().isCamOn,
+      show: (myVideo) => { if (myVideo !== this.read().myVideo) this.show({ myVideo }); },
+      onRefused: (error) => {
+        console.warn("[JustUS] Camera:", error);
+        this.show({ isCamOn: false, problem: "Can't use the camera. Allow it in the settings, then switch it on again." });
+      },
+    });
+    this.pictures = new Pictures({
+      cameras: () => [...(this.room?.state === "connected" ? this.room.remoteParticipants.values() : [])].flatMap((person) => {
+        const publication = cameraOf(person);
+        return publication ? [[person.identity, publication]                                    ] : [];
+      }),
+      ask: (id) => this.askForCamera(id),
+      rejoin: (id, isArriving) => {
+        if (!isArriving && performance.now() - this.heardAt < 12000) this.askForCamera(id); // the line is fine
+        else this.rejoin();
+      },
+      onFrozen: (id, isFrozen) => {
+        if (this.read().people.some((person) => person.id === id && person.isFrozen !== isFrozen)) this.change(id, { isFrozen });
+      },
+    });
+    this.mic = new Microphone({
+      kit: () => this.kit,
+      room: () => this.room,
+      isWanted: () => this.read().isMicOn,
+      isApple: host.isApple,
+      onRefused: () => this.show({ isMicOn: false, problem: "Can't use the microphone. Allow it in the settings, then switch it on again." }),
+      onSoundChange: () => { if (host.isApple) this.camera.afterSoundChange(); },
+    });
+    this.echo = new EchoGuard({
+      mine: () => (this.read().isMicOn ? this.mic.sender : undefined),
+      others: () => [...this.voices.all].flatMap(([id, { track }]) => (track.receiver ? [[id, track.receiver]                            ] : [])),
+      duck: (id, isDucked) => this.voices.duck(id, isDucked),
+      volume: (id) => this.voices.measuredThrough(id),
+      ask: (id) => this.tell("echo", id),
+    });
+    if (host.isApple) listenToApp((sound) => {
+      host.onAppSound?.(sound);
+      this.mic.setHeadphones(sound.headphones);
+    });
+  }
+
+  // ── lines for the games ───────────────────────────────────────────────────
+  /** A game's own line to the others who have it open. It works for as long as the call does. */
+  line(topic        )       {
+    const line = new Line({
+      send: (text, isReliable) => this.publish(text, topic, isReliable),
+      open: () => {
+        this.lines.set(topic, line);
+        this.read().people.forEach(({ id }) => line.onJoin(id));
+      },
+      close: () => {
+        if (this.lines.get(topic) !== line) return;
+        this.lines.delete(topic);
+        this.tell(LEFT + topic);
+      },
+    });
+    return line;
+  }
+
+          publish(text        , topic        , isReliable         , to         ) {
+    const { room } = this;
+    if (room?.state !== "connected") return;
+    room.localParticipant.publishData(this.encoder.encode(text), { reliable: isReliable, topic, ...(to && { destinationIdentities: [to] }) }).catch(() => {});
+  }
+
+  /** From call to call, to one or to all. */
+          tell(what        , to         ) {
+    this.publish(what, HELP_TOPIC, true, to);
+  }
+
+          hear(from        , topic                    , text        ) {
+    this.heardAt = performance.now();
+    if (topic !== HELP_TOPIC) return this.lines.get(topic ?? "")?.onText(from, text);
+    if (text === "camera") this.camera.answerRequest();
+    if (text === "echo") this.mic.cureEcho();
+    if (text === "ping" || text === "camera") this.tell("pong", from);
+    if (text.startsWith(LEFT)) this.lines.get(text.slice(LEFT.length))?.onLeave(from);
+  }
+
+  // ── joining and leaving ───────────────────────────────────────────────────
+  join(caller        , options                                        ) {
+    const { status } = this.read();
+    const isSame = this.caller?.partyId === caller.partyId && this.caller.myId === caller.myId;
+    if (isSame && status !== "off" && status !== "elsewhere") return; // it goes on, as it is
+    if (status !== "off") this.leave();
+    this.caller = caller;
+    this.show({ isMicOn: options.isMicOn, isCamOn: options.isCamOn, problem: null, hasGivenUp: false });
+    this.failures = 0;
+    this.aloneSince = 0;
+    this.lookAfterIt();
+    this.connect();
+  }
+
+  /** Another tab of this browser has taken over the call. */
+  giveAway() {
+    if (this.read().status === "off") return;
+    this.leave();
+    this.show({ status: "elsewhere" });
+  }
+
+  /** From "elsewhere": this one takes the call back. */
+  joinAgain() {
+    const { isMicOn, isCamOn } = this.read();
+    if (this.caller) this.join(this.caller, { isMicOn, isCamOn });
+  }
+
+          async connect() {
+    clearTimeout(this.retry);
+    const attempt = ++this.attempt, caller = this.caller ;
+    const isOld = () => attempt !== this.attempt;
+    this.show({ status: this.failures ? "retrying" : "connecting" });
+    try {
+      const kit = (this.kit ??= await this.host.loadKit());
+      const access = this.host.isLocal ? { token: caller.myId, wsUrl: `${caller.partyId} ${caller.name}` } : await this.askForAccess(caller);
+      if (isOld()) return;
+
+      const room = new kit.Room({ adaptiveStream: false, dynacast: false, stopLocalTrackOnUnpublish: false, publishDefaults: { videoCodec: "vp8" } });
+      this.room = room;
+      this.listen(kit, room);
+      await room.connect(access.wsUrl, access.token);
+      if (isOld()) {
+        room.disconnect(true);
+        return;
+      }
+      this.failures = 0;
+      this.connectedAt = this.lineAt = this.heardAt = performance.now();
+      this.show({ status: "on", problem: null });
+      room.remoteParticipants.forEach((participant) => this.welcome(participant));
+      this.mic.sync();
+      if (this.read().isCamOn) await this.camera.start();
+    } catch (error) {
+      if (isOld()) return;
+      console.warn("[JustUS] Call:", error);
+      this.room = null;
+      this.tryAgainLater("Can't reach the call. Trying again…");
+    }
+  }
+
+          async askForAccess({ partyId, myId, name }        )                                            {
+    const answer = await fetch(this.host.tokenUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ roomName: partyId, identity: myId, name: name || "Someone" }),
+      signal: AbortSignal.timeout?.(10000), // older iPads don't have it
+    });
+    const access = answer.ok ? await answer.json() : null;
+    if (!access?.token || !access.wsUrl) throw new Error(`No access to the call (HTTP ${answer.status})`);
+    return access;
+  }
+
+          tryAgainLater(problem               ) {
+    this.failures++;
+    this.show({ status: "retrying", problem });
+    this.retry = setTimeout(() => this.connect(), Math.min(20000, 1000 * 2 ** (this.failures - 1)));
+  }
+
+  // ── looking after it ──────────────────────────────────────────────────────
+          lookAfterIt() {
+    if (this.care !== undefined) return;
+    this.care = setInterval(() => this.check(), 1000);
+    this.echo.start();
+    this.listeners = new AbortController();
+    const { signal } = this.listeners;
+    window.addEventListener("online", () => this.hurry(), { signal });
+    document.addEventListener("visibilitychange", () => this.onVisibility(), { signal });
+    navigator.mediaDevices?.addEventListener?.("devicechange", () => this.mic.onDevices(), { signal });
+    // Browsers let a video or a voice start from a tap, and a player taps all the time
+    for (const type of ["pointerup", "touchend", "keydown"]) window.addEventListener(type, () => this.nudge(), { signal, capture: true, passive: true });
+  }
+
+          nudge() {
+    this.pictures.nudge();
+    this.voices.unlock();
+    this.voices.all.forEach(({ element }) => { if (element.paused) element.play().then(() => this.show({ needsTap: false }), () => {}); });
+  }
+
+          async check() {
+    if (this.isCaring) return;
+    this.isCaring = true;
+    try {
+      const { room } = this;
+      const now = performance.now();
+      if (!room || room.state === "connected") this.lineAt = now;
+      else if (this.read().status === "on" && now - this.lineAt > LOST_MS) return this.rejoin(true);
+      if (this.isAloneTooLong(now)) {
+        this.leave();
+        this.show({ hasGivenUp: true });
+        return;
+      }
+      this.voices.all.forEach(({ element }) => { if (element.paused) element.play().catch((error) => { if (error?.name === "NotAllowedError") this.show({ needsTap: true }); }); });
+      if (++this.seconds % 2 === 0) {
+        this.mic.check();
+        await this.camera.check();
+      }
+      await this.pictures.check();
+    } finally {
+      this.isCaring = false;
+    }
+  }
+
+          isAloneTooLong(now        )          {
+    if (this.read().people.length || this.lines.size) this.aloneSince = 0;
+    else this.aloneSince ||= now;
+    return this.aloneSince > 0 && now - this.aloneSince > this.aloneLimitMs;
+  }
+
+  /** Waiting for the next try to connect: do it now. */
+          hurry() {
+    if (this.read().status !== "retrying" || this.room) return;
+    this.failures = Math.min(this.failures, 1);
+    this.connect();
+  }
+
+          onVisibility() {
+    if (document.hidden) {
+      this.hiddenAt = performance.now();
+      // A tablet stops the camera behind other apps: better no picture than a frozen one
+      if (this.host.isMobile) this.camera.mute();
+      return;
+    }
+    this.nudge();
+    this.hurry();
+    if (this.room?.state !== "connected") return;
+    if (this.read().isCamOn) this.camera.start();
+    if (performance.now() - this.hiddenAt < AWAY_MS || !this.read().people.length) return;
+    // After a long time the line may be dead without anybody having noticed. If not, somebody answers
+    const { room } = this, backAt = performance.now();
+    this.tell("ping");
+    setTimeout(() => { if (this.room === room && this.heardAt < backAt) this.rejoin(); }, 3500);
+  }
+
+          askForCamera(id        ) {
+    this.tell("camera", id);
+  }
+
+  /** Everything afresh, as if the page had been loaded again, but without anybody noticing much. */
+          rejoin(isLost = false) {
+    const now = performance.now();
+    if (!isLost && now - Math.max(this.rejoinedAt, this.connectedAt) < REJOIN_EVERY_MS) return;
+    console.warn("[JustUS] Call: coming back with a new connection");
+    this.rejoinedAt = now;
+    const { room } = this;
+    this.dropRoom();
+    room?.disconnect(false);
+    this.failures = 0;
+    this.connect();
+  }
+
+          dropRoom() {
+    const { people } = this.read();
+    this.room = null;
+    this.camera.forgetRoom();
+    this.forgetEveryone();
+    people.forEach(({ id }) => this.lines.forEach((line) => line.onLeave(id)));
+  }
+
+          listen(kit         , room      ) {
+    const { RoomEvent, Track, DisconnectReason } = kit;
+    const isMine = () => this.room === room;
+    room.on(RoomEvent.ParticipantConnected, (participant) => { if (isMine()) this.welcome(participant); });
+    room.on(RoomEvent.ParticipantDisconnected, ({ identity }) => {
+      if (!isMine()) return;
+      this.voices.stop(identity);
+      this.pictures.forget(identity);
+      this.show({ people: this.read().people.filter((person) => person.id !== identity) });
+      this.lines.forEach((line) => line.onLeave(identity));
+    });
+    const showPicture = (publication                  , participant                      ) => {
+      const person = room.remoteParticipants.get(participant.identity);
+      if (isMine() && person && publication.kind === Track.Kind.Video) this.change(person.identity, { video: pictureOf(cameraOf(person)), isFrozen: false });
+    };
+    room.on(RoomEvent.TrackMuted, showPicture);
+    room.on(RoomEvent.TrackUnmuted, showPicture);
+    room.on(RoomEvent.TrackSubscribed, (track, publication, participant) => {
+      if (!isMine()) return;
+      if (track.kind === Track.Kind.Video) showPicture(publication, participant);
+      else this.voices.play(participant.identity, track);
+    });
+    room.on(RoomEvent.TrackUnsubscribed, (track, _publication, participant) => {
+      if (!isMine()) return;
+      if (track.kind === Track.Kind.Audio) this.voices.stop(participant.identity, track);
+      else if (this.read().people.find((p) => p.id === participant.identity)?.video?.getVideoTracks()[0] === track.mediaStreamTrack) this.change(participant.identity, { video: null });
+    });
+    room.on(RoomEvent.ActiveSpeakersChanged, (speakers) => {
+      if (!isMine()) return;
+      const speaking = new Set(speakers.map((speaker) => speaker.identity));
+      this.show({ people: this.read().people.map((person) => (person.isSpeaking === speaking.has(person.id) ? person : { ...person, isSpeaking: speaking.has(person.id) })) });
+    });
+    room.on(RoomEvent.AudioPlaybackStatusChanged, () => { if (isMine()) this.show({ needsTap: !room.canPlaybackAudio }); });
+    room.on(RoomEvent.DataReceived, (data, participant, _kind, topic) => {
+      if (isMine() && participant) this.hear(participant.identity, topic, this.decoder.decode(data));
+    });
+    room.on(RoomEvent.Disconnected, (reason) => {
+      if (!isMine()) return;
+      this.dropRoom();
+      // Joined again from another tab: coming back would throw that one out, and so on for ever
+      if (reason === DisconnectReason.DUPLICATE_IDENTITY) {
+        this.attempt++;
+        this.camera.stop();
+        this.mic.sync();
+        this.show({ status: "elsewhere" });
+      } else {
+        this.mic.sync();
+        this.tryAgainLater(null);
+      }
+    });
+  }
+
+          welcome(participant                   ) {
+    const { people } = this.read();
+    if (!people.some((person) => person.id === participant.identity)) {
+      // Joining second, their picture arrives before this: TrackSubscribed had nobody to give it to
+      const video = pictureOf(cameraOf(participant));
+      this.show({ people: [...people, { id: participant.identity, name: participant.name || "", video, isSpeaking: false, isFrozen: false }] });
+    }
+    this.lines.forEach((line) => line.onJoin(participant.identity));
+  }
+
+          change(id        , changes                     ) {
+    this.show({ people: this.read().people.map((person) => (person.id === id ? { ...person, ...changes } : person)) });
+  }
+
+          forgetEveryone() {
+    [...this.voices.all.keys()].forEach((id) => this.voices.stop(id));
+    this.read().people.forEach(({ id }) => this.pictures.forget(id));
+    this.show({ people: [] });
+  }
+
+  leave() {
+    this.attempt++;
+    clearTimeout(this.retry);
+    clearInterval(this.care);
+    this.care = undefined;
+    this.listeners?.abort();
+    this.echo.stop();
+    const { room } = this;
+    this.room = null;
+    this.camera.stop();
+    this.forgetEveryone();
+    this.show({ status: "off", needsTap: false });
+    this.mic.silence();
+    this.mic.sync();
+    this.voices.rest();
+    room?.disconnect(true);
+  }
+
+  /** Call this from a tap. */
+  allowSound() {
+    this.show({ needsTap: false });
+    this.voices.unlock();
+    this.room?.startAudio().catch(() => {});
+    this.voices.all.forEach(({ element }) => { element.play().catch(() => {}); });
+  }
+
+  // ── the pictures ──────────────────────────────────────────────────────────
+  /** This element shows somebody's picture, or mine without an id. Returns how to let go of it. */
+  mountPicture(id               , element                  )             {
+    return this.pictures.mount(id ?? "me", element);
+  }
+
+  toggleCamera() {
+    const isCamOn = !this.read().isCamOn;
+    this.show({ isCamOn });
+    if (!isCamOn) this.camera.mute();
+    else if (this.room?.state === "connected") this.camera.start();
+  }
+
+  /** To the camera on the other side of a phone or tablet. */
+  flipCamera() {
+    this.camera.flip();
+  }
+
+  toggleMic() {
+    const isMicOn = !this.read().isMicOn;
+    if (!isMicOn) this.mic.silence();
+    this.show({ isMicOn });
+    this.mic.sync();
+  }
+
+  dismissProblem() {
+    this.show({ problem: null });
+  }
+}
+
+class Line                 {
+  onText                 = () => {};
+  onJoin                 = () => {};
+  onLeave                  = () => {};
+           send              ;
+  /** Once the game listens. It then hears of everybody who is there. */
+           start            ;
+  /** Closes the game's line. The call goes on. */
+           close            ;
+
+  constructor(ends      ) {
+    this.send = ends.send;
+    this.start = ends.open;
+    this.close = ends.close;
+  }
+}
+return { Call, Line };
+  })();
+
+  return { Call };
+  })();
+  // ─── Video call ────────────────────────────────────────────────────────────
+  // The call itself is the same as on the home page and in the games: src/call, put in before this
+  // by the build. Here is only when it is on during a party, and how it survives page loads.
+  // The window that shows it is in panel.js, the volumes are in call-audio.js.
   //
-  // Why the video used to get quieter in a call: on iOS, capturing the mic with
-  // echo cancelling on starts Apple's voice processing, which turns down every
-  // other sound. WebKit then keeps that "call" audio session for as long as the
-  // video plays, even after the mic has stopped. So:
-  //   - the mic is captured only while it is on, and released when it is muted
-  //   - the page's audio session goes back to "playback" whenever the mic is off
-  //   - on headphones, where there is no echo, echo cancelling stays off, so the
-  //     video is not turned down while talking either
+  // It starts by itself once two people are in the party, camera on and mic off. A call that somebody
+  // brings along from the home page goes on as it was, even while nobody else is in the party.
+  // ──────────────────────────────────────────────────────────────────────────
+  const HANG_UP_WHEN_ALONE_MS = 60 * 1000; // people come and go when they change pages
+  const HANG_UP_KEPT_MS = 30 * 60 * 1000;  // the same as on the home page, see my-call.ts
+
+  let isCallOff  = false;  // this person ended the call; it stays off until they start it
+  let isCallKept = false;  // it was on before the party, and doesn't depend on it
+  let aloneSince = 0;
+
+  const call = new Call({
+    tokenUrl: `${API_BASE}/api/livekit/token`,
+    loadKit: async () => {
+      if (!window.LivekitClient) await loadScript("https://cdn.jsdelivr.net/npm/livekit-client@2.22.0/dist/livekit-client.umd.min.js");
+      return window.LivekitClient;
+    },
+    isApple: IS_IOS,
+    isMobile: IS_IOS || IS_ANDROID,
+    onAppSound: (sound) => handleAppSound(sound),
+  });
+  setCallWishes(false, true);
+
+  /** Mic and camera for the next time the call starts. */
+  function setCallWishes(isMicOn, isCamOn) {
+    call.show({ isMicOn, isCamOn });
+  }
+
+  const isMicOn = () => call.read().isMicOn;
+  const isCamOn = () => call.read().isCamOn;
+  const isCalling = () => !["off", "elsewhere"].includes(call.read().status);
+
+  let lastCallState = call.read();
+  call.subscribe(() => {
+    const now = call.read(), last = lastCallState;
+    lastCallState = now;
+    if (now.isMicOn !== last.isMicOn || now.isCamOn !== last.isCamOn) {
+      saveParty();
+      announce();
+    }
+    // Trouble with the connection stands in the window
+    if (now.problem && now.problem !== last.problem && now.status === "on") {
+      showNotice(now.problem);
+      call.dismissProblem();
+    }
+    renderPanel();
+  });
+
+  // ── when to be in the call ─────────────────────────────────────────────────
+  function updateCall() {
+    if (isCallOff) return;
+    const isAlone = !otherMembers().length && !call.read().people.length;
+    if (!isAlone) aloneSince = 0;
+    else {
+      aloneSince = aloneSince || Date.now();
+      if (isCalling() && Date.now() - aloneSince > (isCallKept ? HANG_UP_KEPT_MS : HANG_UP_WHEN_ALONE_MS)) {
+        isCallKept = false;
+        hangUp();
+      }
+      if (!isCallKept) return;
+    }
+    if (call.read().status === "off") startCall();
+  }
+
+  function startCall() {
+    call.join({ partyId, myId, name: myName || myKind }, { isMicOn: isMicOn(), isCamOn: isCamOn() });
+  }
+
+  function endCall() {
+    isCallOff = true;
+    isCallKept = false;
+    hangUp();
+    saveParty();
+  }
+
+  function restartCall() {
+    isCallOff = false;
+    isCallKept = !otherMembers().length; // somebody may be on the home page
+    aloneSince = 0;
+    saveParty();
+    startCall();
+  }
+
+  /** For leaving the party: the next one starts with the call on again. */
+  function stopCall() {
+    hangUp();
+    isCallOff = isCallKept = false;
+    setCallWishes(false, true);
+  }
+
+  function hangUp() {
+    aloneSince = 0;
+    call.leave();
+    setCallWishes(false, isCamOn());
+  }
+
+  /** How the call is, for the address of another site. */
+  function callForAddress() {
+    return { mic: isCalling() && isMicOn() ? "1" : "0", cam: isCamOn() ? "1" : "0" };
+  }
+  // ─── Volume of the movie and of the call ────────────────────────────────────
   //
-  // iPhones also ignore video.volume and audio.volume (iPads do not). There the
-  // call plays through Web Audio, and the video slider moves the device volume
-  // through the native app while the call level is adjusted to stay the same.
+  // iPhones ignore video.volume and audio.volume (iPads do not). There the voices play through Web
+  // Audio (src/call/voices.ts), and the video slider moves the device volume through the native app
+  // while the call level is adjusted to stay the same.
   // ──────────────────────────────────────────────────────────────────────────
 
   const MAX_CALL_GAIN = 3;
 
-  let lkLocalAudioTrack = null;   // published mic track; exists only while the mic is on
-  let micRoom           = null;   // room the mic is published to
-  let micEcho           = true;   // echo cancelling used by the current mic track
-  let micSyncRunning    = false;
-  let audioMode         = "idle"; // idle | listen | talk
-
-  const voices          = new Map(); // person's id → { track, el, source, gain }
-  let callAudioCtx      = null;
-
-  let volumesLocked     = false;  // true on iPhone: media element volume has no effect
   let nativeAudio       = null;   // { volume, headphones } reported by the iOS app
   let deviceVolumeSetAt = 0;
   let chosenVideoVolume = null;   // set with our slider; re-applied when the player is replaced
@@ -1599,197 +3083,13 @@ function shouldSeek(currentTime, targetTime, threshold = SYNC.EVENT_SEEK_THRESHO
     } catch {}
   }
 
-  // ── audio session ─────────────────────────────────────────────────────────
-  function setAudioMode(mode) {
-    if (!IS_IOS || mode === audioMode) return;
-    const wasTalking = audioMode === "talk";
-    audioMode = mode;
-
-    if (mode === "talk") postNative("prepareCallAudio", {});
-    try {
-      if (navigator.audioSession) {
-        navigator.audioSession.type = mode === "talk" ? "play-and-record" : "playback";
-        // "auto" keeps whatever session is current, so it must follow "playback".
-        if (mode === "idle") navigator.audioSession.type = "auto";
-      }
-    } catch {}
-    if (wasTalking) postNative("callAudio", { action: "release" });
-  }
-
-  // ── microphone ────────────────────────────────────────────────────────────
-  function wantsEchoCancelling() {
-    return !IS_IOS || !nativeAudio?.headphones; // only iOS turns the video down for it
-  }
-
-  function toggleMic() {
-    if (livekitRoom?.state !== "connected") return;
-    isMicEnabled = !isMicEnabled;
-    if (!isMicEnabled && lkLocalAudioTrack) lkLocalAudioTrack.mediaStreamTrack.enabled = false; // silent at once
-    saveParty();
-    renderPanel();
-    syncMic();
-  }
-
-  /** Bring the captured mic in line with isMicEnabled, the room and the echo setting. */
-  async function syncMic() {
-    if (micSyncRunning) return; // the running loop re-checks what is wanted
-    micSyncRunning = true;
-    try {
-      for (;;) {
-        const room = livekitRoom;
-        const wanted = isMicEnabled && room?.state === "connected";
-        const raw = lkLocalAudioTrack?.mediaStreamTrack;
-        if (wanted && raw?.readyState === "live" && micRoom === room && micEcho === wantsEchoCancelling()) {
-          raw.enabled = true;
-          break;
-        }
-        if (lkLocalAudioTrack) await releaseMic();
-        else if (wanted) await acquireMic(room);
-        else break;
-      }
-    } finally {
-      micSyncRunning = false;
-    }
-    setAudioMode(lkLocalAudioTrack ? "talk" : isVideoCallActive ? "listen" : "idle");
-  }
-
-  async function acquireMic(room) {
-    const stillWanted = () => isMicEnabled && livekitRoom === room && room.state === "connected";
-    const echo = wantsEchoCancelling();
-    let raw = null;
-    try {
-      const LK = window.LivekitClient;
-      if (!navigator.mediaDevices?.getUserMedia) throw new Error("not supported here");
-      setAudioMode("talk");
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: echo, noiseSuppression: echo, autoGainControl: true },
-        video: false,
-      });
-      raw = stream.getAudioTracks()[0];
-      if (!stillWanted()) { raw.stop(); return; }
-
-      // userProvidedTrack = true: otherwise LiveKit re-captures an interrupted mic
-      // itself, with echo cancelling back on.
-      const track = new LK.LocalAudioTrack(raw, undefined, true);
-      await room.localParticipant.publishTrack(track, { source: LK.Track.Source.Microphone });
-      raw.addEventListener("ended", () => { if (lkLocalAudioTrack === track) syncMic(); });
-      lkLocalAudioTrack = track;
-      micRoom = room;
-      micEcho = echo;
-      checkCameraAfterAudioChange();
-    } catch (err) {
-      try { raw?.stop(); } catch {}
-      if (!stillWanted()) return; // muted, hung up or dropped meanwhile: not a mic problem
-      console.warn("[JustUS] Mic:", err);
-      isMicEnabled = false;
-      renderPanel();
-      showNotice("Can't use the microphone. Allow it in the settings, then try again.");
-    }
-  }
-
-  async function releaseMic() {
-    const track = lkLocalAudioTrack;
-    const room = micRoom;
-    lkLocalAudioTrack = null;
-    micRoom = null;
-    if (!track) return;
-    try { track.mediaStreamTrack.stop(); } catch {}
-    try { track.stop(); } catch {}
-    if (!isMicEnabled) setAudioMode(isVideoCallActive ? "listen" : "idle"); // full video volume right away
-    if (livekitRoom === room && room?.state === "connected") {
-      try {
-        await Promise.race([
-          room.localParticipant.unpublishTrack(track),
-          new Promise((resolve) => setTimeout(resolve, 2000)),
-        ]);
-      } catch {}
-      checkCameraAfterAudioChange();
-    }
-  }
-
-  // Changing the audio session can stall or end the camera on iOS.
-  function checkCameraAfterAudioChange() {
-    [200, 600].forEach((ms) => setTimeout(renderOwnCamera, ms));
-    setTimeout(() => {
-      if (!isCamEnabled || livekitRoom?.state !== "connected") return;
-      const vt = localCameraStream?.getVideoTracks()[0];
-      if (!vt || vt.readyState !== "live" || vt.muted) startLocalCamera(true);
-    }, 1500);
-  }
-
-  // ── the others' voices ────────────────────────────────────────────────────
-  function playVoice(id, track) {
-    stopVoice(id);
-    const el = track.attach();
-    voices.set(id, { track, el, source: null, gain: null });
-    document.body.appendChild(el); // in body, so it keeps playing when the call window moves or hides
-    applyCallVolume();
-  }
-
-  function stopVoice(id, track) {
-    const voice = voices.get(id);
-    if (!voice || (track && track !== voice.track)) return;
-    voices.delete(id);
-    try { voice.source?.disconnect(); } catch {}
-    try { voice.gain?.disconnect(); } catch {}
-    try { voice.track.detach(voice.el); } catch {}
-    voice.el.remove();
-  }
-
-  function stopAllVoices() {
-    [...voices.keys()].forEach((id) => stopVoice(id));
-  }
-
-  /** iPhone only. iOS starts audio contexts from a tap, so call this from tap handlers. */
-  function unlockCallAudio() {
-    if (!volumesLocked) return;
-    try {
-      if (!callAudioCtx) {
-        const Ctx = window.AudioContext || window.webkitAudioContext;
-        callAudioCtx = new Ctx();
-        callAudioCtx.onstatechange = () => {
-          applyCallVolume();
-          if (isVideoCallActive && callAudioCtx.state !== "running") callAudioCtx.resume().catch(() => {});
-        };
-      }
-      if (callAudioCtx.state !== "running") callAudioCtx.resume().catch(() => {});
-    } catch {}
-  }
-
-  function connectGain(voice) {
-    if (callAudioCtx?.state !== "running") return false;
-    if (voice.gain) return true;
-    try {
-      voice.source = callAudioCtx.createMediaStreamSource(new MediaStream([voice.track.mediaStreamTrack]));
-      voice.gain = callAudioCtx.createGain();
-      voice.source.connect(voice.gain);
-      voice.gain.connect(callAudioCtx.destination);
-      return true;
-    } catch (err) {
-      console.warn("[JustUS] Call volume:", err);
-      voice.source = voice.gain = null;
-      return false;
-    }
-  }
-
   function applyCallVolume() {
-    const level = getCallVolume() / outputBase();
-    for (const voice of voices.values()) {
-      if (!volumesLocked) {
-        voice.el.muted = false;
-        voice.el.volume = level;
-        continue;
-      }
-      const viaWebAudio = connectGain(voice);
-      if (viaWebAudio) voice.gain.gain.value = level;
-      // Without a running audio context, play the element itself so the call is never lost.
-      voice.el.muted = viaWebAudio || level === 0;
-    }
+    call.voices.setLevel(getCallVolume() / outputBase());
   }
 
   // ── volume levels (0..1, as shown on the sliders) ─────────────────────────
   function usesDeviceVolume() {
-    return volumesLocked && nativeAudio !== null;
+    return call.voices.isLocked && nativeAudio !== null;
   }
 
   /** What the device volume already scales the call by. */
@@ -1804,13 +3104,13 @@ function shouldSeek(currentTime, targetTime, threshold = SYNC.EVENT_SEEK_THRESHO
   function setCallVolume(volume) {
     callGain = Math.min(MAX_CALL_GAIN, clampVolume(volume) / outputBase());
     saveSetting("justus_call_gain", String(callGain));
-    unlockCallAudio();
+    call.voices.unlock();
     applyCallVolume();
     renderVolumes();
   }
 
   function canSetVideoVolume() {
-    return !volumesLocked || usesDeviceVolume();
+    return !call.voices.isLocked || usesDeviceVolume();
   }
 
   function getVideoVolume() {
@@ -1820,14 +3120,14 @@ function shouldSeek(currentTime, targetTime, threshold = SYNC.EVENT_SEEK_THRESHO
   function setVideoVolume(volume) {
     const v = clampVolume(volume);
     if (usesDeviceVolume()) {
-      const call = getCallVolume();
+      const level = getCallVolume();
       nativeAudio.volume = v;
       deviceVolumeSetAt = Date.now();
       postNative("callAudio", { action: "setVolume", value: v });
-      setCallVolume(call); // the device volume moves both, so put the call back
+      setCallVolume(level); // the device volume moves both, so put the call back
       return;
     }
-    if (volumesLocked) return;
+    if (call.voices.isLocked) return;
     chosenVideoVolume = v;
     videoVolumeSetAt = Date.now();
     setPlayerVolume(v);
@@ -1837,7 +3137,7 @@ function shouldSeek(currentTime, targetTime, threshold = SYNC.EVENT_SEEK_THRESHO
   // Follow volume changes made with the site's own controls, and carry our
   // slider's level over when the site swaps in a new <video>.
   function trackVideoVolume(videoEl) {
-    if (chosenVideoVolume !== null && !volumesLocked) {
+    if (chosenVideoVolume !== null && !call.voices.isLocked) {
       videoVolumeSetAt = Date.now();
       setPlayerVolume(chosenVideoVolume);
     }
@@ -1851,309 +3151,16 @@ function shouldSeek(currentTime, targetTime, threshold = SYNC.EVENT_SEEK_THRESHO
     renderVolumes();
   }
 
-  // ── iPhone detection and native app state ─────────────────────────────────
-  (function detectVolumeLock() {
-    if (!IS_IOS) return;
-    const setLocked = (locked) => { volumesLocked = locked; renderVolumes(); };
-    const probe = document.createElement("audio");
-    try {
-      if (probe.matches(":volume-locked")) { setLocked(true); return; }
-    } catch {}
-    // A locked element accepts the value, then puts it back a moment later.
-    probe.volume = 0.5;
-    setTimeout(() => setLocked(probe.volume !== 0.5), 100);
-  })();
+  // ── iPhones, and what the native app reports ──────────────────────────────
+  call.voices.onLocked = () => renderVolumes();
 
-  window.__JUSTUS_ON_AUDIO_STATE__ = (state) => {
+  function handleAppSound({ volume, headphones }) {
     const settling = nativeAudio && Date.now() - deviceVolumeSetAt < 300; // still moving our slider
-    nativeAudio = {
-      volume: settling ? nativeAudio.volume : clampVolume(state?.volume),
-      headphones: !!state?.headphones,
-    };
+    nativeAudio = { volume: settling ? nativeAudio.volume : volume, headphones };
     applyCallVolume();
     renderVolumes();
-    if (isMicEnabled) syncMic(); // headphones in or out changes the echo setting
-  };
-  postNative("callAudio", { action: "ready" });
-  // ─── Video call ────────────────────────────────────────────────────────────
-  // Starts by itself once two people are in the party, camera on and mic off.
-  // The window that shows it is in panel.js; mic, voices and volume are in call-audio.js.
-  //
-  // Camera: getUserMedia() directly, with LiveKit only for transport (publishTrack).
-  // Its own mute/restart logic causes a "flash then black" camera on iOS WKWebView.
-  // Camera off: mediaStreamTrack.enabled = false. Never stop the track mid-call on iOS.
-  // ──────────────────────────────────────────────────────────────────────────
-  const HANG_UP_WHEN_ALONE_MS = 60 * 1000; // people come and go when they change pages
-
-  let livekitRoom        = null;
-  let lkLocalVideoTrack  = null;   // LiveKit LocalVideoTrack (published camera)
-  let localCameraStream  = null;   // raw MediaStream from getUserMedia
-  let cameraRoom         = null;   // room the camera is published to
-  let cameraRequest      = 0;      // newest camera request; older ones discard their stream
-  let callAttempt        = 0;      // newest connect attempt; older ones stop when they see it changed
-
-  const callPeople       = new Map(); // id → { name, track }; everyone else in the call
-  let isVideoCallActive  = false;
-  let isLkConnecting     = false;
-  let isMicEnabled       = false;
-  let isCamEnabled       = true;
-  let isCallOff          = false;  // this person ended the call; it stays off until they start it
-  let isSoundBlocked     = false;  // the browser wants a tap before it plays the call
-  let currentFacingMode  = "user";
-  let callFailures       = 0;
-  let nextCallTry        = 0;
-  let aloneSince         = 0;
-
-  // ── when to be in the call ─────────────────────────────────────────────────
-  function updateCall() {
-    if (isCallOff) return;
-    if (!otherMembers().length) {
-      if (!livekitRoom) return;
-      aloneSince = aloneSince || Date.now();
-      if (Date.now() - aloneSince > HANG_UP_WHEN_ALONE_MS) hangUp();
-      return;
-    }
-    aloneSince = 0;
-    if (!livekitRoom && !isLkConnecting && Date.now() >= nextCallTry) connectCall();
   }
-
-  function endCall() {
-    isCallOff = true;
-    hangUp();
-    saveParty();
-  }
-
-  function restartCall() {
-    isCallOff = false;
-    callFailures = nextCallTry = 0;
-    unlockCallAudio();
-    saveParty();
-    updateCall();
-    renderPanel();
-  }
-
-  /** For leaving the party: the next one starts with the call on again. */
-  function stopCall() {
-    hangUp();
-    isCallOff = false;
-    isCamEnabled = true;
-    callFailures = nextCallTry = 0;
-  }
-
-  // ── connecting ─────────────────────────────────────────────────────────────
-  async function loadLiveKitSDK() {
-    if (window.LivekitClient) return;
-    await loadScript("https://cdn.jsdelivr.net/npm/livekit-client@2.6.0/dist/livekit-client.umd.min.js");
-  }
-
-  async function fetchCallAccess() {
-    const res = await fetch(`${API_BASE}/api/livekit/token`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ roomName: partyId, identity: myId, name: myName || myKind }),
-    });
-    const access = res.ok ? await res.json() : null;
-    if (!access?.token || !access.wsUrl) throw new Error(`No access to the call (HTTP ${res.status})`);
-    return access;
-  }
-
-  async function connectCall() {
-    const attempt = ++callAttempt;
-    const isCancelled = () => attempt !== callAttempt; // hung up (or started again) meanwhile
-    isLkConnecting = true;
-    renderPanel();
-
-    let room = null;
-    try {
-      await loadLiveKitSDK();
-      const LK = window.LivekitClient;
-      const access = await fetchCallAccess();
-      if (isCancelled()) return;
-
-      room = new LK.Room({
-        adaptiveStream: false,
-        dynacast: false,
-        publishDefaults: { simulcast: false, videoCodec: "vp8" },
-      });
-      livekitRoom = room;
-      listenToCall(LK, room);
-
-      await room.connect(access.wsUrl, access.token);
-      if (isCancelled()) { room.disconnect(true); return; }
-      isVideoCallActive = true;
-      callFailures = 0;
-      room.remoteParticipants.forEach(addPerson);
-      renderPanel();
-      syncMic(); // sets the audio session, and restores the mic after a page load or a dropped connection
-      if (isCamEnabled) await startLocalCamera();
-    } catch (err) {
-      if (isCancelled()) return;
-      console.warn("[JustUS] Call:", err);
-      if (livekitRoom === room) livekitRoom = null;
-      callFailures++;
-      nextCallTry = Date.now() + Math.min(60000, 2500 * 2 ** callFailures);
-    } finally {
-      if (!isCancelled()) isLkConnecting = false;
-      renderPanel();
-    }
-  }
-
-  function addPerson(participant) {
-    const person = callPeople.get(participant.identity) || { name: "", track: null };
-    person.name = participant.name || "";
-    callPeople.set(participant.identity, person);
-    return person;
-  }
-
-  function listenToCall(LK, room) {
-    const on = (event, handler) =>
-      room.on(event, (...args) => {
-        if (livekitRoom !== room) return;
-        handler(...args);
-        renderPanel();
-      });
-    on(LK.RoomEvent.ParticipantConnected, addPerson);
-    on(LK.RoomEvent.ParticipantDisconnected, ({ identity }) => {
-      callPeople.delete(identity);
-      stopVoice(identity);
-    });
-    // Video goes to our own element through srcObject, not track.attach(); see setVideoSrc
-    on(LK.RoomEvent.TrackSubscribed, (track, _publication, participant) => {
-      const person = addPerson(participant);
-      if (track.kind === LK.Track.Kind.Video) person.track = track.mediaStreamTrack;
-      else playVoice(participant.identity, track);
-    });
-    on(LK.RoomEvent.TrackUnsubscribed, (track, _publication, participant) => {
-      const person = callPeople.get(participant.identity);
-      if (track.kind === LK.Track.Kind.Audio) stopVoice(participant.identity, track);
-      else if (person?.track === track.mediaStreamTrack) person.track = null;
-    });
-    on(LK.RoomEvent.AudioPlaybackStatusChanged, () => { isSoundBlocked = !room.canPlaybackAudio; });
-    on(LK.RoomEvent.Disconnected, () => {
-      // Dropped, not hung up: updateCall connects again, with the mic as it was
-      livekitRoom = null;
-      isVideoCallActive = false;
-      nextCallTry = Date.now() + 2500;
-      callPeople.clear();
-      stopAllVoices();
-      syncMic();
-    });
-  }
-
-  function allowSound() {
-    isSoundBlocked = false;
-    unlockCallAudio();
-    livekitRoom?.startAudio().catch(() => {});
-    voices.forEach((voice) => voice.el.play().catch(() => {}));
-    renderPanel();
-  }
-
-  function hangUp() {
-    callAttempt++;
-    isLkConnecting = false;
-    isSoundBlocked = false;
-    aloneSince = 0;
-    const room = livekitRoom;
-    livekitRoom = null;
-    isVideoCallActive = false;
-    isMicEnabled = false;
-    cameraRequest++;
-    stopLocalCamera(); // safe to stop hardware on hang up, unlike toggling
-    callPeople.clear();
-    stopAllVoices();
-    syncMic();
-    try { callAudioCtx?.suspend(); } catch {}
-    if (room) { try { room.disconnect(true); } catch {} }
-    renderPanel();
-  }
-
-  // ── own camera ─────────────────────────────────────────────────────────────
-  async function startLocalCamera(force = false) {
-    const request = ++cameraRequest;
-    try {
-      if (!navigator.mediaDevices?.getUserMedia) throw new Error("no camera access here");
-      const current = localCameraStream?.getVideoTracks()[0];
-      if (!force && current?.readyState === "live") {
-        current.enabled = isCamEnabled;
-        renderOwnCamera();
-        if (cameraRoom !== livekitRoom) await publishCameraTrack(current);
-        return;
-      }
-
-      await stopLocalCamera();
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          facingMode: { ideal: currentFacingMode },
-          width: { ideal: 480 },
-          height: { ideal: 360 },
-          frameRate: { ideal: 24 },
-        },
-        audio: false,
-      });
-      // Hung up, switched off or asked again while the camera was starting
-      if (request !== cameraRequest || !isCamEnabled || livekitRoom?.state !== "connected") {
-        stream.getTracks().forEach((t) => t.stop());
-        return;
-      }
-      localCameraStream = stream;
-      renderOwnCamera();
-      await publishCameraTrack(stream.getVideoTracks()[0]);
-    } catch (err) {
-      if (request !== cameraRequest) return;
-      console.warn("[JustUS] Camera:", err);
-      isCamEnabled = false;
-      announce();
-      renderPanel();
-      showNotice("Can't use the camera. Allow it in the settings, then try again.");
-    }
-  }
-
-  async function stopLocalCamera() {
-    localCameraStream?.getTracks().forEach((t) => { try { t.stop(); } catch {} });
-    localCameraStream = null;
-    renderOwnCamera();
-    await unpublishCamera();
-  }
-
-  async function unpublishCamera() {
-    const track = lkLocalVideoTrack;
-    lkLocalVideoTrack = null;
-    cameraRoom = null;
-    if (!track || livekitRoom?.state !== "connected") return;
-    try { await livekitRoom.localParticipant.unpublishTrack(track, false); } catch {}
-  }
-
-  async function publishCameraTrack(rawTrack) {
-    if (!rawTrack || !livekitRoom) return;
-    const LK = window.LivekitClient;
-    try {
-      await unpublishCamera();
-      const room = livekitRoom;
-      const track = new LK.LocalVideoTrack(rawTrack, undefined, false);
-      await room.localParticipant.publishTrack(track, { videoCodec: "vp8", simulcast: false });
-      lkLocalVideoTrack = track;
-      cameraRoom = room;
-    } catch (err) {
-      console.warn("[JustUS] publishCamera:", err);
-    }
-  }
-
-  async function toggleCam() {
-    isCamEnabled = !isCamEnabled;
-    localCameraStream?.getVideoTracks().forEach((t) => { t.enabled = isCamEnabled; });
-    if (lkLocalVideoTrack?.mediaStreamTrack) lkLocalVideoTrack.mediaStreamTrack.enabled = isCamEnabled;
-    saveParty();
-    announce();
-    renderPanel();
-    // The call may have started with the camera off, or iOS may have ended the capture
-    if (isCamEnabled && livekitRoom?.state === "connected") await startLocalCamera();
-  }
-
-  async function flipCamera() {
-    currentFacingMode = currentFacingMode === "user" ? "environment" : "user";
-    if (isCamEnabled) await startLocalCamera(true);
-    else await stopLocalCamera(); // stay off; the new side is used when it is switched on
-  }
+  applyCallVolume();
   // ─────────────────────────────────────────────────────────────────
   // PLAYBACK SYNC
   // Play, pause and jumps from anyone apply to everyone. The regular position corrections
@@ -2795,15 +3802,15 @@ function shouldSeek(currentTime, targetTime, threshold = SYNC.EVENT_SEEK_THRESHO
   // ── keeping the party across page loads ───────────────────────────────────
   function saveParty() {
     saveSession("justus_party", isInParty()
-      ? { id: partyId, since: partySince, at: Date.now(), seen: seenChoice, choice: myChoice, choiceUrl: myChoiceUrl, call: !isCallOff, cam: isCamEnabled, mic: isMicEnabled, open: isPanelOpen }
+      ? { id: partyId, since: partySince, at: Date.now(), seen: seenChoice, choice: myChoice, choiceUrl: myChoiceUrl, call: !isCallOff, talk: isCallKept, cam: isCamOn(), mic: isMicOn(), open: isPanelOpen }
       : null);
   }
 
   /** For pages on another site, which can't read this site's storage. */
   function partyHash(movie) {
-    const hash = new URLSearchParams({ justus: partyId, name: myName, join: "1", since: String(partySince), seen: String(seenChoice), movie });
+    const hash = new URLSearchParams({ justus: partyId, name: myName, join: "1", since: String(partySince), seen: String(seenChoice), movie, ...callForAddress() });
     if (isCallOff) hash.set("call", "0");
-    if (!isCamEnabled) hash.set("cam", "0");
+    if (isCallKept) hash.set("talk", "1");
     return hash.toString();
   }
 
@@ -2828,7 +3835,8 @@ function shouldSeek(currentTime, targetTime, threshold = SYNC.EVENT_SEEK_THRESHO
       movie: hash.get("movie") || "",
       call: hash.get("call") !== "0",
       cam: hash.get("cam") !== "0",
-      mic: false,
+      mic: hash.get("mic") === "1",
+      talk: hash.get("talk") === "1", // the call was on already
     };
   }
 
@@ -2864,8 +3872,8 @@ function shouldSeek(currentTime, targetTime, threshold = SYNC.EVENT_SEEK_THRESHO
     isPlaceSettled = Boolean(keptSince) || isPresenceKnown;
     suggestedSince = 0;
     isCallOff = saved?.call === false;
-    isCamEnabled = saved?.cam !== false;
-    isMicEnabled = saved?.mic === true;
+    isCallKept = saved?.talk === true && !isCallOff;
+    setCallWishes(saved?.mic === true, saved?.cam !== false);
     isSynced = false; // partyTick decides whether there is anything to catch up with
     stateAsks = 0;
     seenChoice = saved ? saved.seen ?? null : 0;
@@ -2877,6 +3885,7 @@ function shouldSeek(currentTime, targetTime, threshold = SYNC.EVENT_SEEK_THRESHO
     saveParty();
     connectParty();
     announce();
+    if (isCallKept) updateCall(); // it doesn't have to wait for the party
     partyTick();
   }
 
@@ -2898,11 +3907,15 @@ function shouldSeek(currentTime, targetTime, threshold = SYNC.EVENT_SEEK_THRESHO
     renderPanel();
   }
 
-  /** Home keeps this device's place, so opening another service there brings everyone along. */
+  /**
+   * Home keeps this device's place, so opening another service there brings everyone along. The call
+   * goes on there as it is here.
+   */
   function goHome() {
-    const place = isInParty() ? `#since=${partySince}` : "";
+    const place = new URLSearchParams({ talk: isCalling() ? "1" : "0", ...callForAddress() });
+    if (isInParty()) place.set("since", String(partySince));
     if (isInParty()) leaveParty();
-    openPage(HOME_URL + place);
+    openPage(`${HOME_URL}#${place}`);
   }
 
   // ── connection ────────────────────────────────────────────────────────────
@@ -2977,7 +3990,7 @@ function shouldSeek(currentTime, targetTime, threshold = SYNC.EVENT_SEEK_THRESHO
   function announce() {
     if (!isConnected || !isInParty()) return;
     if (!isPresenceKnown && Date.now() - connectedAt < 3000) return; // first learn who is here
-    const me = { name: myName, kind: myKind, since: partySince, url: movieUrl(), ready: isWatching(), chose: myChoice, seen: seenChoice || 0, synced: isSynced, cam: isCamEnabled, ad: isMyAd };
+    const me = { name: myName, kind: myKind, since: partySince, url: movieUrl(), ready: isWatching(), chose: myChoice, seen: seenChoice || 0, synced: isSynced, cam: isCamOn(), ad: isMyAd };
     const text = JSON.stringify(me);
     if (text === announced) return;
     announced = text;

@@ -4,7 +4,7 @@
 // iPads the picture would flash and stay black.
 
 import type { LocalVideoTrack, Room } from "livekit-client";
-import { inTime } from "./patience";
+import { inTime } from "./patience.ts";
 
 type LiveKit = typeof import("livekit-client");
 
@@ -37,7 +37,12 @@ export class Camera {
   private sentAt = 0;
   private repairs = 0;
 
-  constructor(private readonly host: CameraHost) {}
+  private readonly host: CameraHost;
+  private facing: "user" | "environment" = "user";
+
+  constructor(host: CameraHost) {
+    this.host = host;
+  }
 
   private get raw(): MediaStreamTrack | undefined {
     return this.stream?.getVideoTracks()[0];
@@ -79,7 +84,7 @@ export class Camera {
     for (let i = 1; ; i++) {
       try {
         return await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: { ideal: "user" }, width: { ideal: 480 }, height: { ideal: 360 }, frameRate: { ideal: 24, max: 30 } },
+          video: { facingMode: { ideal: this.facing }, width: { ideal: 480 }, height: { ideal: 360 }, frameRate: { ideal: 24, max: 30 } },
           audio: false,
         });
       } catch (error) {
@@ -110,7 +115,7 @@ export class Camera {
         degradationPreference: "maintain-framerate",
       });
     } catch (error) {
-      console.warn("[Paw Island] Camera: couldn't send the picture yet.", error);
+      console.warn("[JustUS] Camera: couldn't send the picture yet.", error);
       if (this.sent === track) this.sent = null; // check() tries again
     } finally {
       this.isPublishing = false;
@@ -122,6 +127,21 @@ export class Camera {
   mute() {
     if (this.raw) this.raw.enabled = false;
     this.sent?.mute().catch(() => {});
+  }
+
+  /** The camera on the other side of a phone or tablet. Switched off, it stays off. */
+  flip() {
+    this.facing = this.facing === "user" ? "environment" : "user";
+    if (this.host.isWanted()) return this.start(true);
+    this.stop();
+  }
+
+  /** On iPads, a change of the sound can end the camera. */
+  afterSoundChange() {
+    const { raw } = this;
+    setTimeout(() => {
+      if (raw && raw === this.raw && this.isNeeded && !document.hidden && (raw.readyState !== "live" || raw.muted)) this.start(true);
+    }, 1500);
   }
 
   /** The other device doesn't get it, and asks to start it again. */
@@ -172,7 +192,7 @@ export class Camera {
   private repair(why: string) {
     this.movedAt = this.liveAt = performance.now();
     if (this.repairs++ >= MOST_REPAIRS) return;
-    console.warn(`[Paw Island] Camera: ${why}, starting it again`);
+    console.warn(`[JustUS] Camera: ${why}, starting it again`);
     return this.start(true);
   }
 }

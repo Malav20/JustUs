@@ -2,7 +2,11 @@
 export class Store<T extends object> {
   private readonly watchers = new Set<() => void>();
 
-  constructor(private state: T) {}
+  private state: T;
+
+  constructor(state: T) {
+    this.state = state;
+  }
 
   readonly read = () => this.state;
 

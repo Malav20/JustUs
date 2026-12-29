@@ -8,7 +8,7 @@ import { packRecords, type Entry, type Records } from "../rules/records";
 import { Smoother } from "../rules/smoothing";
 import type { Solids } from "../rules/solids";
 import type { Seat, Walker } from "../walker";
-import type { Wire } from "./wire";
+import type { Wire } from "@/call/wire";
 
 const MOVING_EVERY_MS = 66;
 const STILL_EVERY_MS = 500;

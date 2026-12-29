@@ -55,7 +55,7 @@ export default function JoinPage({ params }: { params: { roomId: string } }) {
     setIsDone(true);
   };
 
-  let title = "Watch together 🍿";
+  let title = "Connect this device ❤️";
   let body: React.ReactNode = null;
 
   if (!partyId) {
@@ -70,7 +70,7 @@ export default function JoinPage({ params }: { params: { roomId: string } }) {
     title = name.trim() ? `You're set up, ${withEmoji(name)}` : "You're set up";
     body = (
       <>
-        <p>Open a movie and tap <strong className="text-white">Watch together</strong>, or <strong className="text-white">Join</strong> if someone has already started.</p>
+        <p>Open a movie and tap <strong className="text-white">Watch together</strong>, or <strong className="text-white">Join</strong> if someone has already started. Calls and games are on the <Link href="/mobile" className="font-semibold text-white underline">home page</Link>.</p>
         <ServiceButtons onOpen={(url) => openSite(serviceUrl(url, { partyId, name: name.trim() }))} />
       </>
     );

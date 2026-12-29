@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import type { ReactNode } from "react";
 import type { CarChoice } from "@/drive/engine";
 import type { Help } from "@/drive/physics/car";
@@ -34,6 +35,7 @@ export function Menu({ settings, onSettings, choice, onChoice, isTouch, callVolu
         <header className="flex items-center justify-between gap-3 border-b border-white/10 px-5 py-2.5 phone:px-3 phone:py-1.5">
           <h2 className="text-xl font-black">Menu</h2>
           <div className="flex gap-2">
+            <Link href="/mobile" onClick={() => { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); }} className="grid min-h-[44px] place-items-center rounded-xl bg-white/10 px-4 text-[15px] font-semibold hover:bg-white/20">Home</Link>
             <button type="button" onClick={onReset} className="min-h-[44px] rounded-xl bg-white/10 px-4 text-[15px] font-semibold hover:bg-white/20">Back to the road</button>
             <button type="button" onClick={onClose} className="min-h-[44px] rounded-xl bg-white px-5 text-[15px] font-bold text-slate-950 hover:bg-slate-200">Drive on</button>
           </div>

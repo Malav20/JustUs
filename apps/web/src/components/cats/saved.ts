@@ -13,7 +13,6 @@ export interface MyLook extends AnimalLook {
 
 const LOOK = "justus_island_look";
 const VOLUME = "justus_island_volume";
-const CALL_VOLUME = "justus_island_call_volume";
 const PERSON = "justus_island_me";
 const MOUSE_LOOK = "justus_island_mouse_look";
 const LAST_PARTY = "justus_island_party";
@@ -112,8 +111,6 @@ const loadLevel = (key: string, usual: number): number => {
 };
 export const loadVolume = () => loadLevel(VOLUME, 0.7);
 export const saveVolume = (volume: number) => write(VOLUME, volume);
-export const loadCallVolume = () => loadLevel(CALL_VOLUME, 1);
-export const saveCallVolume = (volume: number) => write(CALL_VOLUME, volume);
 
 /** Whether the mouse turns the camera by itself. Usually yes. */
 export const loadMouseLook = () => read(MOUSE_LOOK) !== false;
@@ -126,17 +123,4 @@ export function whoAmI(): string {
   const id = makePartyId().slice(0, 10);
   write(PERSON, id);
   return id;
-}
-
-/** One for each tab, because two tabs are two players. */
-export function tabId(): string {
-  try {
-    const saved = sessionStorage.getItem("justus_tab");
-    if (saved) return saved;
-    const id = makePartyId().slice(0, 10);
-    sessionStorage.setItem("justus_tab", id);
-    return id;
-  } catch {
-    return makePartyId().slice(0, 10);
-  }
 }
