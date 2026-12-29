@@ -1,6 +1,6 @@
 "use client";
 
-import { Maximize, Menu as MenuIcon, RotateCcw, Video } from "lucide-react";
+import { Flag, Maximize, Menu as MenuIcon, RotateCcw, Video } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { ShaderChunk } from "three";
 import { CallWindow } from "@/components/cats/CallWindow";
@@ -13,11 +13,14 @@ import { Call } from "@/game/net/call";
 import { TabWire } from "@/game/net/wire";
 import { askExtension, loadSettings, saveSettings, withEmoji, type PartySettings } from "@/lib/party";
 import { Dashboard } from "./Dashboard";
+import { Asking, EventsPanel, Results } from "./EventsPanel";
 import { useFullScreen } from "./fullscreen";
 import { Garage } from "./Garage";
 import { Keys, Menu } from "./Menu";
-import { loadCar, loadDriving, saveCar, saveDriving, type MySettings } from "./saved";
+import { RaceInfo, Shifter } from "./RaceInfo";
+import { loadBests, loadCar, loadDriving, saveBests, saveCar, saveDriving, type MySettings } from "./saved";
 import { TouchControls } from "./TouchControls";
+import { TrackMap } from "./TrackMap";
 
 const isDevelopment = process.env.NODE_ENV === "development";
 
@@ -62,7 +65,7 @@ export default function DriveGame() {
       const settings = loadDriving(touch);
       try {
         const drive = await startDrive(canvas.current, {
-          id, choice, settings, volume: settings.volume, isTouch: touch,
+          id, choice, settings, volume: settings.volume, bests: loadBests(), onBests: saveBests, isTouch: touch,
           isPhone: touch && Math.min(window.innerWidth, window.innerHeight) < 500,
           onProgress: (share) => { if (!isGone) setProgress(share); },
         });
@@ -108,6 +111,7 @@ export default function DriveGame() {
 function Screens({ running, isTouch, options }: { running: Running; isTouch: boolean; options: URLSearchParams }) {
   const { drive, id, party } = running;
   const screen = useSyncExternalStore(drive.screen.subscribe, drive.screen.read);
+  const play = useSyncExternalStore(drive.events.screen.subscribe, drive.events.screen.read);
   const full = useFullScreen(isTouch);
   const [name, setName] = useState(party.name);
   const [choice, setChoice] = useState(running.choice);
@@ -117,6 +121,8 @@ function Screens({ running, isTouch, options }: { running: Running; isTouch: boo
   const [callVolume, setCallVolume] = useState(loadCallVolume);
   const [hasEntered, setHasEntered] = useState(false);
   const [isMenu, setIsMenu] = useState(false);
+  const [isEvents, setIsEvents] = useState(false);
+  const [isLargeMap, setIsLargeMap] = useState(false);
   const [hasHelp, setHasHelp] = useState(true);
 
   const choose = (next: CarChoice) => {
@@ -164,15 +170,28 @@ function Screens({ running, isTouch, options }: { running: Running; isTouch: boo
 
   const openMenu = useCallback((isOpen: boolean) => {
     setIsMenu(isOpen);
+    setIsEvents(false);
     if (!isOpen) drive.input.centreTilt();
   }, [drive]);
-  useEffect(() => { drive.input.isPaused = !hasEntered || isMenu; }, [drive, hasEntered, isMenu]);
+  const openEvents = useCallback((isOpen: boolean) => {
+    setIsEvents(isOpen);
+    setIsMenu(false);
+    if (!isOpen) drive.input.centreTilt();
+  }, [drive]);
+  useEffect(() => { drive.input.isPaused = !hasEntered || isMenu || isEvents; }, [drive, hasEntered, isMenu, isEvents]);
   useEffect(() => {
     drive.onPress = (press) => {
       if (press === "fullscreen") full.toggle();
-      if (press === "menu" && hasEntered) openMenu(!isMenu);
+      if (!hasEntered) return;
+      if (press === "menu") {
+        if (isEvents) openEvents(false);
+        else openMenu(!isMenu);
+      }
+      if (press === "events") openEvents(!isEvents);
+      if (press === "map") setIsLargeMap((isLarge) => !isLarge);
+      if (press === "yes" || press === "no") drive.events.answer(press === "yes");
     };
-  }, [drive, full, hasEntered, isMenu, openMenu]);
+  }, [drive, full, hasEntered, isMenu, isEvents, openMenu, openEvents]);
   // The key for the next view changes it in the game first
   useEffect(() => { setSettings((old) => (old.view === screen.view ? old : { ...old, view: screen.view })); }, [screen.view]);
   useEffect(() => { drive.change(settings); }, [drive, settings]);
@@ -192,23 +211,31 @@ function Screens({ running, isTouch, options }: { running: Running; isTouch: boo
     return <Garage drive={drive} name={name} onName={setName} choice={choice} onChoice={choose} hasParty={Boolean(party.partyId)} needsIcon={isTouch && !full.isPossible && !full.isApp} wants={wants} onWants={setWants} onEnter={enter} />;
   }
   // Safari on an iPad keeps its own × in that corner
+  const isPanel = isMenu || isEvents, isDrag = play.mode === "drag" && play.phase !== "done";
   const isBesideCross = isTouch && full.isOn && !/Android/.test(navigator.userAgent);
   return (
     <>
-      {!isMenu && <Dashboard drive={drive} isTouch={isTouch} />}
-      {isTouch && !isMenu && <TouchControls drive={drive} settings={settings} car={choice.car} />}
+      {!isPanel && <Dashboard drive={drive} isTouch={isTouch} />}
+      {isTouch && !isPanel && <TouchControls drive={drive} settings={settings} car={choice.car} isDrag={isDrag} />}
+      {!isPanel && isDrag && <Shifter drive={drive} state={play} isTouch={isTouch} />}
+      {!isPanel && <RaceInfo drive={drive} state={play} />}
+      {!isPanel && <TrackMap key={String(isLargeMap)} drive={drive} isTouch={isTouch} isLarge={isLargeMap} onTap={() => setIsLargeMap(!isLargeMap)} />}
       <div className={`absolute top-[max(0.75rem,env(safe-area-inset-top))] flex gap-2 ${isBesideCross ? "left-20" : "left-[max(0.75rem,env(safe-area-inset-left))]"}`}>
         <Round label="Menu" onTap={() => openMenu(true)}><MenuIcon size={22} /></Round>
+        <Round label="Races" onTap={() => openEvents(true)}><Flag size={20} /></Round>
         {isTouch && <Round label="Next view" onTap={() => drive.input.onPress("camera")}><Video size={21} /></Round>}
         {isTouch && <Round label="Back to the road" onTap={() => drive.reset()}><RotateCcw size={20} /></Round>}
         {isTouch && full.isPossible && !full.isOn && !full.isApp && <Round label="Full screen" onTap={full.toggle}><Maximize size={20} /></Round>}
       </div>
-      <News news={screen.news} />
-      {screen.needsReset && !isMenu && (
+      <News news={play.hint && play.hint.at > (screen.news?.at ?? 0) ? play.hint : screen.news} />
+      {!isPanel && <Asking drive={drive} state={play} isTouch={isTouch} />}
+      {!isPanel && play.phase === "done" && play.result && <Results drive={drive} result={play.result} friends={screen.friends} />}
+      {screen.needsReset && !isPanel && (
         <button type="button" onClick={() => drive.reset()} className="absolute left-1/2 top-1/3 min-h-[52px] -translate-x-1/2 rounded-xl bg-white px-6 text-lg font-bold text-slate-950 shadow-xl">Back to the road{isTouch ? "" : " (R)"}</button>
       )}
-      {hasHelp && !isTouch && !isMenu && <div className="pointer-events-none absolute bottom-5 left-5 rounded-2xl bg-slate-950/60 p-4 text-white backdrop-blur-sm"><Keys /></div>}
+      {hasHelp && !isTouch && !isPanel && play.mode === "free" && <div className="pointer-events-none absolute bottom-[16.5rem] left-5 rounded-2xl bg-slate-950/60 p-4 text-white backdrop-blur-sm"><Keys /></div>}
       {call && <CallWindow call={call} icon="🏁" />}
+      {isEvents && <EventsPanel drive={drive} state={play} friends={screen.friends} onClose={() => openEvents(false)} />}
       {isMenu && (
         <Menu
           settings={settings} onSettings={change} choice={choice} onChoice={choose} isTouch={isTouch}

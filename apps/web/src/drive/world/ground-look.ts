@@ -1,6 +1,7 @@
 // What the ground looks like: photographed asphalt, grass and gravel, laid over the land by place, so
 // that they need no matching up. Large soft patches hide that the photos repeat.
 
+import { DRAG_M } from "../rules/race.ts";
 import * as THREE from "three";
 import { LAND_LIGHT, addLandLight, type LandLight } from "./land-light";
 
@@ -171,7 +172,12 @@ export const roadPaint = (isTrack: boolean, start = -1) => `${WORN}
       ground = mix(ground, vec3(0.66), box);
       white = max(white, box);
     }
-  }`}
+  }
+  // Where a drag race of a quarter of a mile to that line begins
+  float drag = before - ${DRAG_M.toFixed(2)};
+  float dragLine = smoothstep(-0.3 - along0, -0.3, drag) * (1.0 - smoothstep(0.0, along0, drag)) * step(0.36, edge) * (0.45 + 0.55 * worn);
+  ground = mix(ground, vec3(0.66), dragLine);
+  white = max(white, dragLine);`}
   rough = mix(rough, 0.6, white);
   // Earth and dust that wheels brought back from the grass
   float dirt = (1.0 - smoothstep(0.02, 0.5, edge + 0.42 * (softNoise(spot * 1.7) - 0.5) + 0.2 * (softNoise(spot * 7.0) - 0.5)));

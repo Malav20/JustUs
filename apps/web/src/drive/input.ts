@@ -11,10 +11,10 @@ export interface TouchWishes {
   hasHorn: boolean;
 }
 
-export type Press = "camera" | "reset" | "gear-up" | "gear-down" | "fullscreen" | "menu";
+export type Press = "camera" | "reset" | "gear-up" | "gear-down" | "fullscreen" | "menu" | "events" | "map" | "yes" | "no" | "shift";
 
-const KEYS: Record<string, Press> = { KeyC: "camera", KeyR: "reset", KeyE: "gear-up", KeyQ: "gear-down", KeyF: "fullscreen", Escape: "menu" };
-const PAD: Record<number, Press> = { 3: "camera", 1: "reset", 5: "gear-up", 4: "gear-down", 9: "menu" };
+const KEYS: Record<string, Press> = { KeyC: "camera", KeyR: "reset", KeyE: "gear-up", KeyQ: "gear-down", KeyF: "fullscreen", Escape: "menu", KeyT: "events", KeyM: "map", KeyY: "yes", KeyN: "no", Space: "shift" };
+const PAD: Record<number, Press> = { 3: "camera", 1: "reset", 5: "gear-up", 4: "gear-down", 9: "menu", 8: "events", 0: "shift" };
 // The number pad's arrows, without Num Lock, count as arrows too
 const nameOf = (e: KeyboardEvent) => (e.key.startsWith("Arrow") ? e.key : e.code);
 const DEAD = 0.09; // a stick at rest is never quite in the middle
@@ -127,7 +127,7 @@ export class DriveInput {
     else {
       // A key is all or nothing: the wheel turns towards it, slower at speed, and quicker back
       const isBack = !keySteer || Math.sign(keySteer) !== Math.sign(this.steer);
-      const rate = (isBack ? 8 : 5.6) / (1 + Math.abs(speed) * 0.011);
+      const rate = (isBack ? 8.5 : 6) / (1 + Math.abs(speed) * 0.006);
       this.steer = towards(this.steer, keySteer, rate * dt);
     }
     const keyGas = this.on("KeyW", "ArrowUp"), keyBrake = this.on("KeyS", "ArrowDown");

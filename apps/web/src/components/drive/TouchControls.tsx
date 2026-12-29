@@ -8,17 +8,18 @@ import type { MySettings } from "./saved";
 
 const FULL_TURN = 115; // degrees that the wheel turns for all of the steering
 
-/** Steering on the left, pedals on the right. With tilting, both thumbs are free for the pedals. */
-export function TouchControls({ drive, settings, car }: { drive: Drive; settings: MySettings; car: CarId }) {
+/** Steering on the left, pedals on the right. With tilting, both thumbs are free for the pedals. A drag race
+ * goes straight on, so there the lever takes the place of the wheel. */
+export function TouchControls({ drive, settings, car, isDrag }: { drive: Drive; settings: MySettings; car: CarId; isDrag: boolean }) {
   const { touch } = drive.input;
-  const isTilt = settings.steering === "tilt";
+  const isTilt = settings.steering === "tilt" && !isDrag;
   useEffect(() => () => { Object.assign(touch, { steer: null, gas: 0, brake: 0, handbrake: 0, hasHorn: false }); }, [touch, isTilt]);
 
   const gas = <Pedal label="Gas" onPress={(share) => { touch.gas = share; }} className="h-40 w-20 phone:h-32 phone:w-[4.5rem]" />;
   const brake = <Pedal label="Brake" onPress={(share) => { touch.brake = share; }} className="h-28 w-20 phone:h-24 phone:w-[4.5rem]" />;
   return (
     <div className="pointer-events-none absolute inset-0 touch-none select-none text-white [-webkit-touch-callout:none]">
-      {isTilt ? <div className="absolute bottom-[max(1rem,env(safe-area-inset-bottom))] left-[max(1.25rem,env(safe-area-inset-left))]">{brake}</div> : <Wheel car={car} onSteer={(steer) => { touch.steer = steer; }} />}
+      {isDrag ? null : isTilt ? <div className="absolute bottom-[max(1rem,env(safe-area-inset-bottom))] left-[max(1.25rem,env(safe-area-inset-left))]">{brake}</div> : <Wheel car={car} onSteer={(steer) => { touch.steer = steer; }} />}
       <div className="absolute bottom-[max(1rem,env(safe-area-inset-bottom))] right-[max(1.25rem,env(safe-area-inset-right))] flex items-end gap-3">
         <div className="flex flex-col items-center gap-3">
           <div className="flex gap-2">
@@ -28,7 +29,7 @@ export function TouchControls({ drive, settings, car }: { drive: Drive; settings
           {!isTilt && brake}
         </div>
         <div className="flex flex-col items-center gap-3">
-          {settings.isManual && (
+          {settings.isManual && !isDrag && (
             <div className="flex gap-2">
               <Hold label="Gear down" onHold={(isOn) => { if (isOn) drive.input.onPress("gear-down"); }}><span className="text-2xl font-black leading-none">−</span></Hold>
               <Hold label="Gear up" onHold={(isOn) => { if (isOn) drive.input.onPress("gear-up"); }}><span className="text-2xl font-black leading-none">+</span></Hold>

@@ -1,7 +1,7 @@
 // The cars, in numbers. Sizes, weights, gears, power and tyres follow what the makers and road tests
 // publish; what nobody publishes (springs, grip) is set so that the car reaches the published times.
 // In corners they hold more than the cars you can buy: they are set up for the race track, with track tyres
-// (about 1.4 g instead of 1.1) and wings that press them down about as much as those of a 911 GT3 RS.
+// (about 1.4 g instead of 1.1, and more at speed, see FAST in physics/car.ts) and wings that press them down about as much as those of a 911 GT3 RS.
 // tests-drive/figures.test.mjs drives each car and compares.
 
 export type CarId = "porsche" | "bmw";

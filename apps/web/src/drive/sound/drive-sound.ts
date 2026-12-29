@@ -127,6 +127,22 @@ export class DriveSound {
     return { gain, tone };
   }
 
+  /** A short tone: the countdown, and how well you shifted. */
+  beep(hz: number, seconds = 0.16, loud = 0.16) {
+    const { context, out } = this;
+    if (!context || !out || context.state !== "running") return;
+    const tone = context.createOscillator(), gain = context.createGain(), now = context.currentTime;
+    tone.type = "triangle";
+    tone.frequency.value = hz;
+    gain.gain.setValueAtTime(0, now);
+    gain.gain.linearRampToValueAtTime(loud, now + 0.008);
+    gain.gain.setValueAtTime(loud, now + seconds * 0.6);
+    gain.gain.exponentialRampToValueAtTime(0.0008, now + seconds);
+    tone.connect(gain).connect(out);
+    tone.start(now);
+    tone.stop(now + seconds);
+  }
+
   /** Metal and plastic. strength: the change of speed in m/s. */
   hit(strength: number) {
     const { context, out, noise } = this, now = context?.currentTime ?? 0;

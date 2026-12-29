@@ -7,6 +7,7 @@
 import type Jolt from "jolt-physics/wasm";
 import { Quaternion, Vector3 } from "three";
 import { onCurve, type Axle, type CarSpec } from "../rules/cars.ts";
+import { SHIFTS, judgeShift, type ShiftKind } from "../rules/shift.ts";
 import { SURFACES, type Surface } from "../rules/surfaces.ts";
 import { carShape } from "./car-shape.ts";
 import { Gearbox, clutchGrip } from "./gearbox.ts";
@@ -62,7 +63,12 @@ const DRIFTS: Record<Help, { angle: number; more: number; hold: number }> = {
   sport: { angle: 22 * DEGREE, more: 16 * DEGREE, hold: 6 },
   off: { angle: 26 * DEGREE, more: 20 * DEGREE, hold: 4.5 },
 };
-const TURN_IN = 0.17; // seconds until most of a turn is there
+const TURN_IN = 0.13; // seconds until most of a turn is there
+/** From this speed on (m/s) the car holds more in bends than its tyres alone would, and at so many m/s more by
+ * the whole share: like the wings and fins of a racing car, but without squeezing the springs. Real road cars
+ * don't have it. Without it, fast bends feel as if the car hardly turned. */
+const FAST = { from: 14, over: 60, share: 0.78 };
+const moreAt = (speed: number) => FAST.share * Math.max(0, Math.min(1, (speed - FAST.from) / FAST.over));
 const TURN_HELP = 0.45; // radians of steering for each radian a second that is missing
 
 /** What the systems do. slip: how far the car may drift before they step in, in radians. front: how much of
@@ -129,6 +135,10 @@ export class CarBody implements Stepping {
   private wayBefore = 0;
   private boost = 0;
   private reverseFor = 0;
+  /** After a bad shift the engine gives only a share of its power, for some seconds. */
+  private weak = { share: 1, for: 0 };
+  /** What all tyres together push to the side, in newton. */
+  private sidePush = 0;
 
   constructor(world: PhysicsWorld, spec: CarSpec, place: Vec, heading = 0) {
     this.world = world;
@@ -286,14 +296,15 @@ export class CarBody implements Stepping {
     // The faster, the less: at most what the front tyres can still use
     const most = spec.maxSteer * DEGREE;
     const pressed = GRAVITY - (AIR * speed * speed * (spec.liftFront + spec.liftRear)) / spec.mass; // the wings add to the weight
-    const useful = Math.atan((spec.wheelbase * pressed * spec.front.gripAcross) / Math.max(1, speed * speed)) + spec.front.bestAngle * DEGREE * help.steerRoom;
+    const more = moreAt(speed) * (1 - slide);
+    const useful = Math.atan((spec.wheelbase * pressed * spec.front.gripAcross * (1 + more)) / Math.max(1, speed * speed)) + spec.front.bestAngle * DEGREE * help.steerRoom;
     let steer = clamp(controls.steer, -1, 1) * Math.min(most, useful);
     // Sliding, the front wheels follow the road by themselves, as they do in a real car
     if (this.speed > 4) steer += this.drift * help.counter * clamp((this.speed - 4) / 6, 0, 1) * (1 - slide);
     // The car should build up its turn once, smoothly, and then hold it. The front wheels correct what differs,
     // as rear steering and torque vectoring do in the real cars
     if (help.turning) {
-      const holds = Math.min((speed * Math.tan(most)) / spec.wheelbase, (pressed * spec.front.gripAcross * 0.93) / Math.max(1, speed));
+      const holds = Math.min((speed * Math.tan(most)) / spec.wheelbase, (pressed * spec.front.gripAcross * (1 + more) * 0.93) / Math.max(1, speed));
       this.turnGoal += (clamp(controls.steer, -1, 1) * holds - this.turnGoal) * Math.min(1, dt / TURN_IN);
       const isRolling = clamp((this.speed - 6) / 8, 0, 1);
       steer += clamp((this.turnGoal + this.spin.y) * TURN_HELP, -4 * DEGREE, 4 * DEGREE) * isRolling * (1 - slide);
@@ -356,7 +367,7 @@ export class CarBody implements Stepping {
     } else if (gearbox.isShifting) {
       controller.GetTransmission().Set(gearbox.gear, 0);
       const wanted = Math.max(spec.engine.idle, gearbox.rpmAt(this.speed));
-      engine.SetCurrentRPM(rpm + (wanted - rpm) * Math.min(1, dt / (spec.shiftTime * 0.35)));
+      engine.SetCurrentRPM(rpm + (wanted - rpm) * Math.min(1, dt / (gearbox.shiftSeconds * 0.35)));
       throttle = 0;
     } else {
       const start = spec.engine.idle + (spec.launchRpm - spec.engine.idle) * gas;
@@ -365,6 +376,8 @@ export class CarBody implements Stepping {
       const grip = isRolling ? 60 : gas < 0.02 && turning * RPM < spec.engine.idle ? 0 : clutchGrip(rpm / RPM, turning, start / RPM, passes, spec.engine.inertia);
       controller.GetTransmission().Set(gearbox.gear, grip);
     }
+    this.weak.for -= dt;
+    if (this.weak.for > 0) throttle *= this.weak.share;
     this.gas = throttle;
     controller.SetDriverInput(throttle, steer / most, 1, 0); // the brakes get their strength one by one
 
@@ -382,6 +395,9 @@ export class CarBody implements Stepping {
       if (i > 1) strength = Math.max(strength, clamp(controls.handbrake, 0, 1) * (speed > 6 ? Math.min(4200, this.limits[i].whole * axle.tyreRadius * 1.25) : 4200));
       this.wheelSettings[i].mMaxBrakeTorque = strength;
     }
+
+    const { side } = this;
+    bodies.AddForce(this.id, this.vec(side.x * this.sidePush * more, 0, side.z * this.sidePush * more), kit.EActivation_Activate);
 
     // ── air, and whatever the wheels plough through ─────────────────────────
     const press = 0.5 * AIR * this.speed * speed;
@@ -434,6 +450,7 @@ export class CarBody implements Stepping {
   /** Runs inside the step, when Jolt knows where the wheels touch: works out what each tyre can hold. */
   private readTyres() {
     const { spec, tyre, world } = this;
+    let sidePush = 0;
     for (let i = 0; i < 4; i++) {
       const wheel = this.joltWheels[i], state = this.wheels[i], axle: Axle = i < 2 ? spec.front : spec.rear;
       state.hasContact = wheel.HasContact();
@@ -457,11 +474,13 @@ export class CarBody implements Stepping {
       tyre.angle = wheel.mLateralSlip;
       tyre.along = wheel.GetLongitudinalLambda() / STEP;
       tyre.across = wheel.GetLateralLambda() / STEP;
+      sidePush += tyre.across;
       tyre.speed = this.velocity.length();
       tyreLimits(tyre, this.limits[i]);
       const turn = tyre.speed > 3 ? tyre.angle / tyre.bestAngle : 0, spin = tyre.speed > 1 || Math.abs(wheel.GetAngularVelocity()) > 8 ? tyre.slip / 0.12 : 0;
       state.sliding = Math.hypot(turn, spin) * Math.min(1, tyre.load / (0.4 * tyre.standingLoad));
     }
+    this.sidePush = sidePush;
   }
 
   // ── after each step ───────────────────────────────────────────────────────
@@ -522,6 +541,16 @@ export class CarBody implements Stepping {
     });
   }
 
+  /** Shifts up in a drag race, where the moment counts. Null when there is no higher gear, or it is shifting still. */
+  shiftUp(): ShiftKind | null {
+    const { spec, gearbox } = this, kind = gearbox.isShifting ? null : judgeShift(spec, gearbox.gear, this.rpm);
+    if (!kind) return null;
+    const { seconds, share, lasts } = SHIFTS[kind];
+    if (!gearbox.shiftBy(1, this.speed, seconds)) return null;
+    this.weak = { share, for: seconds + lasts };
+    return kind;
+  }
+
   /** Puts it somewhere, standing or already going at a speed. */
   placeAt(place: Vec, heading: number, speed = 0) {
     const { kit, bodies } = this.world;
@@ -532,6 +561,7 @@ export class CarBody implements Stepping {
     bodies.SetLinearAndAngularVelocity(this.id, this.vec(Math.sin(heading) * speed, 0, Math.cos(heading) * speed), none);
     this.joltWheels.forEach((wheel, i) => wheel.SetAngularVelocity(speed / (i < 2 ? this.spec.front : this.spec.rear).tyreRadius));
     this.gearbox.gear = 1;
+    this.weak.for = 0;
     while (this.gearbox.gear < this.spec.gears.length && this.gearbox.rpmAt(speed) > this.spec.engine.redline * 0.8) this.gearbox.gear++;
     this.controller.GetEngine().SetCurrentRPM(Math.max(this.spec.engine.idle, this.gearbox.rpmAt(speed)));
     [turn, none].forEach((thing) => kit.destroy(thing));

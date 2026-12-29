@@ -10,6 +10,8 @@ import { OtherCar } from "../physics/other-car";
 import type { PhysicsWorld } from "../physics/world";
 import { findCar } from "../rules/cars";
 import { Guess } from "../rules/guess";
+import type { Best } from "../rules/records";
+import type { RaceNews } from "../rules/race";
 import { LANGUAGE, isCar, packCar, readMessage, type CarState, type Choice, type Message } from "../rules/messages";
 
 const MOVING_EVERY_MS = 48;
@@ -81,7 +83,7 @@ export class Driver {
     if (this.lastPlace.distanceTo(body.position) > LEAP_M) this.isApart = false;
     this.lastPlace.copy(body.position);
     this.isApart ||= body.position.distanceTo(me) > APART_M;
-    body.setSolid(!isQuiet && !isGhost && this.isApart);
+    body.setSolid(!isQuiet && !isGhost && !state.isGhost && this.isApart);
     const { group, spec } = view;
     body.show(group.position, group.quaternion);
     // Right behind you, your camera would sit in its roof and see little else
@@ -141,13 +143,16 @@ export interface Sharing {
   onArrive(driver: Driver): void;
   onLeave(driver: Driver): void;
   onOldVersion(): void;
+  /** Races and best times, see play/play.ts. */
+  onRace(driver: Driver, news: RaceNews): void;
+  onBest(best: Best): void;
 }
 
 type Outgoing = Exclude<Message, { type: "hello" }> | (Omit<Extract<Message, { type: "hello" }>, "language">);
 
 export class Drivers {
   readonly all = new Map<string, Driver>();
-  /** Cars drive through each other. */
+  /** You drive through the others, and they through you. */
   isGhostly = false;
   private wire: Wire | null = null;
   private readonly strangers = new Map<string, MessageJoiner>();
@@ -186,6 +191,10 @@ export class Drivers {
     this.sentAt = this.pings = this.pingAt = 0;
   }
 
+  share(news: RaceNews | { type: "best"; best: Best }) {
+    if (this.all.size) this.send(news);
+  }
+
   shareChoice() {
     this.send({ type: "choice", choice: this.sharing.choice() });
   }
@@ -207,6 +216,8 @@ export class Drivers {
     if (message.type === "pong" && this.asked.has(message.t)) driver.guess.clock.answer(message.t, message.mine, now);
     if (message.type === "away") driver.isAway = message.isAway;
     if (message.type === "choice") driver.choose(message.choice);
+    if (message.type === "race") this.sharing.onRace(driver, message);
+    if (message.type === "best") this.sharing.onBest(message.best);
   }
 
   private readonly asked = new Set<number>();
@@ -252,7 +263,7 @@ export class Drivers {
     const late = this.physics.left * 1000;
     this.wire.send(packCar({
       t: now - late, x: p.x, y: p.y, z: p.z, qx: q.x, qy: q.y, qz: q.z, qw: q.w, vx: clamp(v.x, 149), vy: clamp(v.y, 149), vz: clamp(v.z, 149), wx: clamp(w.x, 39), wy: clamp(w.y, 39), wz: clamp(w.z, 39),
-      steer: clamp(me.wheels[0].steer, 1.2), rpm: me.rpm, gas: me.controls.gas, isBraking: me.controls.brake > 0.04, hasHorn,
+      steer: clamp(me.wheels[0].steer, 1.2), rpm: me.rpm, gas: me.controls.gas, isBraking: me.controls.brake > 0.04, hasHorn, isGhost: this.isGhostly,
     }), false);
   }
 

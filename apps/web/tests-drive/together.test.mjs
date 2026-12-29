@@ -10,13 +10,13 @@ import { makeWorld } from "./drive.mjs";
 
 /** The same "random" numbers in every run. */
 const dice = (a) => () => { a = (a * 1103515245 + 12345) % 2147483648; return a / 2147483648; };
-const still = { x: 0, y: 0, z: 0, qx: 0, qy: 0, qz: 0, qw: 1, vx: 0, vy: 0, vz: 0, wx: 0, wy: 0, wz: 0, steer: 0, rpm: 800, gas: 0, isBraking: false, hasHorn: false };
+const still = { x: 0, y: 0, z: 0, qx: 0, qy: 0, qz: 0, qw: 1, vx: 0, vy: 0, vz: 0, wx: 0, wy: 0, wz: 0, steer: 0, rpm: 800, gas: 0, isBraking: false, hasHorn: false, isGhost: false };
 
 test("a car's state arrives as it was sent", () => {
-  const state = { ...still, t: 123456, x: -412.123, z: 88.5, qy: 0.7071, qw: 0.7071, vx: 55.25, wy: -0.4, rpm: 6400, gas: 0.75, isBraking: true };
+  const state = { ...still, t: 123456, x: -412.123, z: 88.5, qy: 0.7071, qw: 0.7071, vx: 55.25, wy: -0.4, rpm: 6400, gas: 0.75, isBraking: true, isGhost: true };
   const back = readMessage(packCar(state));
   assert.ok(isCar(back));
-  for (const key of ["t", "x", "z", "vx", "wy", "rpm", "gas", "isBraking", "hasHorn"]) assert.equal(back[key], state[key], key);
+  for (const key of ["t", "x", "z", "vx", "wy", "rpm", "gas", "isBraking", "hasHorn", "isGhost"]) assert.equal(back[key], state[key], key);
   assert.ok(Math.abs(back.qy - state.qy) < 1e-3);
 });
 

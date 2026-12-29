@@ -25,6 +25,7 @@ const EYES = { porsche: { x: 0.34, y: 1.09, z: -0.38 }, bmw: { x: 0.386, y: 1.17
 const SHINY = ["paint", "glass", "lens"];
 
 function part(rows, { kind, place, level, hasPicture, isColored }) {
+  if (kind === "plate") level = "pc"; // with fewer corners, its writing is pulled out of shape
   const isWheel = /^(turn|still)/.test(place), isInside = /cabin|steering/.test(place), isShiny = SHINY.includes(kind);
   return shape(rows, {
     name: `${place}/${kind}`, hasPicture, isColored: isColored || kind === "paint", isShiny, isClear: kind === "glass" || kind === "lens", isFree: level !== "pc", scale: SCALE,

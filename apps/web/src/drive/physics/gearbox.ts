@@ -18,6 +18,8 @@ export class Gearbox {
   /** -1 is reverse. */
   gear = 1;
   private shiftingFor = 0;
+  /** How long this shift takes. */
+  shiftSeconds = 0.1;
   private sinceShift = 1;
 
   constructor(spec: CarSpec) {
@@ -38,18 +40,18 @@ export class Gearbox {
     return (Math.abs(speed) / this.spec.rear.tyreRadius) * this.ratio(gear) * RPM;
   }
 
-  shiftTo(gear: number) {
+  shiftTo(gear: number, seconds = this.spec.shiftTime) {
     if (gear === this.gear) return;
     this.gear = gear;
-    this.shiftingFor = this.spec.shiftTime;
+    this.shiftingFor = this.shiftSeconds = seconds;
     this.sinceShift = 0;
   }
 
   /** A driver who shifts by hand. False if the engine would break. */
-  shiftBy(step: number, speed: number): boolean {
+  shiftBy(step: number, speed: number, seconds = this.spec.shiftTime): boolean {
     const next = this.gear + step;
     if (this.gear < 0 || next < 1 || next > this.spec.gears.length || this.rpmAt(speed, next) > this.spec.engine.redline + 150) return false;
-    this.shiftTo(next);
+    this.shiftTo(next, seconds);
     return true;
   }
 

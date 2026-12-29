@@ -79,6 +79,15 @@ video call as everything else. So far there is a race circuit of 3.6 km between 
   installed, so it is separate from `npm test`.
 - **Two cars at speed:** each device drives its own car and reports it 20 times a second. `rules/guess.ts` works out
   where the other one is by now, and `physics/other-car.ts` makes it solid, so that both share a crash.
+- **Races** (`src/drive/play/`, screens in `components/drive/`): time trials against a ghost, races over 1, 3 or 5 laps, and
+  drag races over a quarter of a mile. Each device times its own car; `rules/race.ts` agrees on the start through the shared
+  clock, so both see GO at the same moment. `rules/laps.ts` doesn't count laps with a shortcut or with all wheels off the road.
+- **Best times** stay in the browser with the way that was driven (`rules/trace.ts`), and go to the other device when you
+  meet, so each can race the other's ghost.
+- **Drag shifts:** `rules/shift.ts` says when a shift is early, perfect or late, and what that costs. A perfect one is as good
+  as the automatic gearbox; four bad ones cost about 0.8 to 1.6 seconds.
+- **Grip at speed** is more than a real road car has (`FAST` in `physics/car.ts`), on purpose, so that fast bends feel alive.
+  Braking, pulling away and top speed stay as published.
 - **Engine sounds** are recordings of real cars from Freesound: a [Porsche 911 Carrera S](https://freesound.org/people/mrpeet/sounds/148780/)
   by mrpeet (CC BY-NC 4.0, so **not for commercial use**), a [Porsche 911](https://freesound.org/people/jerry.berumen/sounds/772802/) idling
   and revving up by jerry.berumen (CC BY 4.0), a [BMW M3](https://freesound.org/people/ikbenraar/sounds/415276/) by ikbenraar

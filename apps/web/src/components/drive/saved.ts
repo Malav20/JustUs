@@ -3,11 +3,13 @@
 import { read, write } from "@/components/cats/saved";
 import type { CarChoice, DriveSettings } from "@/drive/engine";
 import { findCar, findPaint, PAINTS } from "@/drive/rules/cars";
+import { readBests, type Best } from "@/drive/rules/records";
 import { VIEWS } from "@/drive/view/cameras";
 import { findOurName } from "@/lib/party";
 
 const CAR = "justus_drive_car";
 const SETTINGS = "justus_drive_settings";
+const BESTS = "justus_drive_bests";
 const HOME_HINT = "justus_drive_home_hint";
 
 export type Steering = "thumb" | "tilt";
@@ -37,3 +39,7 @@ export const saveDriving = (settings: MySettings) => write(SETTINGS, settings);
 
 export const hasSeenHomeHint = () => read(HOME_HINT) === true;
 export const rememberHomeHint = () => write(HOME_HINT, true);
+
+/** Best laps and drag races, with the way they were driven. */
+export const loadBests = (): Best[] => readBests(read(BESTS));
+export const saveBests = (bests: Best[]) => write(BESTS, bests);
