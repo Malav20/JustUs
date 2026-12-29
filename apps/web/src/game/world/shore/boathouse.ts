@@ -123,7 +123,7 @@ function workshop(b: Builder) {
   b.at(27, y, 414, 0, () => {
     const [w, d, h, rise] = [8.4, 5.2, 3.1, 1.9];
     for (const sx of [-1, 1]) for (const sz of [-1, 0, 1]) b.box(sx * (w / 2 - 0.15), 0, sz * (d / 2 - 0.15), 0.26, h, 0.26, DARK_WOOD, { solid: true });
-    for (let i = 0; i < 14; i++) b.box(-w / 2 + 0.3 + i * 0.6, 0, d / 2 - 0.1, 0.57, h, 0.1, i % 3 ? "#8fb7b8" : "#7fa9ab");
+    for (let i = 0; i < 14; i++) b.box(-w / 2 + 0.3 + i * 0.6, 0, d / 2 - 0.1, 0.57, h, 0.1, i % 3 ? "#8fb7b8" : "#7fa9ab", { of: "wood" });
     b.solid(0, d / 2 - 0.1, w, 0.2, 0, h);
     b.box(0, h - 0.2, -d / 2 + 0.15, w, 0.22, 0.2, DARK_WOOD);
     const slope = rise / (d / 2), long = Math.hypot(d / 2 + 0.6, (d / 2 + 0.6) * slope);
@@ -134,7 +134,7 @@ function workshop(b: Builder) {
     b.solid(0, 0, w + 1, d + 1.2, h - 0.6 * slope - 0.05, h - 0.6 * slope + 0.15, 0, rise + 0.6 * slope + 0.05);
     for (const s of [-1, 1]) b.at(s * (w / 2 - 0.14), h, 0, Math.PI / 2, () => {
       const wall = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(-d / 2, 0, 0), new THREE.Vector3(d / 2, 0, 0), new THREE.Vector3(0, rise, 0)]);
-      b.shape(wall, 0, 0, 0, "#8fb7b8");
+      b.shape(wall, 0, 0, 0, "#8fb7b8", { of: "wood" });
     });
     // An anchor on the gable, planks against the wall, and buckets of tar
     b.shape(new THREE.TorusGeometry(0.34, 0.06, 6, 12, Math.PI).rotateZ(Math.PI), 0, h + 0.75, -d / 2 - 0.62, "#3d4450");

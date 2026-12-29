@@ -4,6 +4,7 @@ import * as THREE from "three";
 import { AIR, installAir } from "../render/air";
 import { makeDome } from "./dome";
 import { gatherSky, lightAt, makeLight } from "./hours";
+import { gild, goldAt, photoAt } from "./real/light";
 import { smoothShadows } from "./smooth-shadows";
 
 const NEAR_REACH = 24; // metres of crisp shadows round you
@@ -17,8 +18,11 @@ export interface Sky {
   dispose(): void;
 }
 
-export function makeSky(scene: THREE.Scene, shadowSize = 2048, isRich = true): Sky {
+/** photo is the sky of real/assets.ts, or nothing for the one that is drawn. */
+export function makeSky(scene: THREE.Scene, shadowSize = 2048, isRich = true, photo: THREE.Texture | null = null): Sky {
   installAir();
+  AIR.uAirPhoto.value = photo;
+  AIR.uAirGold.value = 0;
   smoothShadows();
   const uniforms = {
     ...AIR,
@@ -81,6 +85,9 @@ export function makeSky(scene: THREE.Scene, shadowSize = 2048, isRich = true): S
     uniforms,
     update(time, seconds, focus, camera) {
       lightAt(time, light);
+      const gold = photo ? goldAt(time) : 0;
+      gild(light, gold);
+      AIR.uAirGold.value = gold;
       const angle = (time - 0.25) * Math.PI * 2;
       uniforms.uSun.value.set(Math.cos(angle), Math.sin(angle) * 0.92, 0.42).normalize();
       // Light comes from the sun by day and the moon by night, and never quite level
@@ -102,7 +109,7 @@ export function makeSky(scene: THREE.Scene, shadowSize = 2048, isRich = true): S
       uniforms.uTime.value = seconds;
       sun.color.copy(light.sun);
       sun.intensity = light.sunPower;
-      gatherSky(around, light, AIR.uAirSun.value, uniforms.uSnow.value);
+      gatherSky(around, light, AIR.uAirSun.value, uniforms.uSnow.value, gold, photoAt);
       if (isInside) lightRoom(around, sun, light.dark);
 
       dome.visible = !isUnder;
@@ -134,6 +141,8 @@ export function makeSky(scene: THREE.Scene, shadowSize = 2048, isRich = true): S
       dome.position.copy(camera.position);
     },
     dispose() {
+      AIR.uAirPhoto.value = null;
+      AIR.uAirGold.value = 0;
       dome.removeFromParent();
       dome.geometry.dispose();
       dome.material.dispose();

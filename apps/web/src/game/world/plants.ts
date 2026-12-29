@@ -167,8 +167,8 @@ export interface Plants {
   dispose(): void;
 }
 
-/** Nothing grows within a few steps of the places in keepClear. */
-export function growPlants<K extends string>(scene: THREE.Scene, solids: Solids, sky: Sky, keepClear: { x: number; z: number }[], flora: Flora<K>): Plants {
+/** Nothing grows within a few steps of the places in keepClear. "take" may draw a kind in its own way, and then returns true. */
+export function growPlants<K extends string>(scene: THREE.Scene, solids: Solids, sky: Sky, keepClear: { x: number; z: number }[], flora: Flora<K>, take?: (kind: K, matrices: THREE.Matrix4[], tints: THREE.Color[]) => boolean): Plants {
   const { tile, species } = flora;
   const material = makePlantMaterial(sky);
   const shadow = makeLeafShadow();
@@ -222,6 +222,7 @@ export function growPlants<K extends string>(scene: THREE.Scene, solids: Solids,
   const shapes = new Map<K, THREE.BufferGeometry>();
   const meshes: { mesh: THREE.InstancedMesh; isTree: boolean; count: number }[] = [];
   for (const { kind, matrices, tints } of found.values()) {
+    if (take?.(kind, matrices, tints)) continue;
     if (!shapes.has(kind)) shapes.set(kind, species[kind].shape());
     const mesh = new THREE.InstancedMesh(shapes.get(kind)!, material, matrices.length);
     matrices.forEach((matrix, i) => { mesh.setMatrixAt(i, matrix); mesh.setColorAt(i, tints[i]); });

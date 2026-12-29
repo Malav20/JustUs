@@ -4,6 +4,7 @@ import * as THREE from "three";
 import { keepPhoto, listPhotos } from "./album";
 import type { AnimalLook } from "./animal/animal";
 import { buildAhead, freeGeometries } from "./animal/body";
+import { freeRealAnimals, loadRealAnimals, realModel } from "./animal/real/model";
 import { COATS, findCoat } from "./animal/coats";
 import { FollowCamera, type Room } from "./follow-camera";
 import { Input } from "./input";
@@ -11,6 +12,8 @@ import { MouseLook } from "./mouse-look";
 import { Partners } from "./net/partners";
 import type { Wire } from "./net/wire";
 import { Ball } from "./play/ball";
+import { Things } from "./play/things";
+import { startPhysics } from "./physics/physics";
 import { Balloon } from "./play/balloon";
 import { Boat } from "./play/boat";
 import { Campfire } from "./play/campfire";
@@ -50,6 +53,7 @@ import { Sound } from "./sound";
 import { Store } from "./store";
 import { Walker, type Steering } from "./walker";
 import { makeIsland } from "./world/island";
+import { freeRealWorld, loadRealWorld } from "./world/real/assets";
 
 export interface GameOptions {
   look: AnimalLook;
@@ -62,6 +66,8 @@ export interface GameOptions {
   isTouch: boolean;
   /** A small screen, and less power than a tablet. */
   isPhone: boolean;
+  /** Animals that are made from photos, see animal/real. */
+  isReal: boolean;
   /** Whether the mouse turns the camera without holding a button. */
   isMouseLook: boolean;
   /** Fixes the time of day, from 0 to 1. */
@@ -118,7 +124,8 @@ const START = { x: PLACES.village.x, z: PLACES.village.z + 5 };
 
 /** The bodies are built by workers while the island goes up, and then waited for. */
 export async function startGame(canvas: HTMLCanvasElement, options: GameOptions): Promise<Game> {
-  buildAhead(COATS); // you or your partner may become any of them
+  // You or your partner may become any of them
+  const bodies = options.isReal ? loadRealAnimals(options.isTouch) : buildAhead(COATS);
   const { isTouch, isPhone, name, person } = options;
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: isTouch, powerPreference: "high-performance" });
   const surfaces = drawSurfaces(renderer, isTouch ? 256 : 512, isTouch ? 4 : 8);
@@ -127,7 +134,17 @@ export async function startGame(canvas: HTMLCanvasElement, options: GameOptions)
   const scene = new THREE.Scene();
   const quality = isPhone ? { shadowSize: 1536, grass: 0.3, flakes: 260, isRich: false } : isTouch ? { shadowSize: 2048, grass: 0.45, flakes: 420, isRich: false } : { shadowSize: 3072, grass: 1, flakes: 1000, isRich: true };
   const furDetail = isPhone ? 0.35 : isTouch ? 0.5 : 0.82; // the share of the hair layers that is drawn close by
-  const island = makeIsland(scene, quality, seasonOf(options.today()), KEEP_CLEAR);
+  // Without its photos and models, the island looks like it used to: drawn by code
+  const real = options.isReal ? await loadRealWorld(isTouch).catch((trouble) => {
+    console.warn("The real island could not be loaded", trouble);
+    freeRealAnimals();
+    return null;
+  }) : null;
+  const island = makeIsland(scene, quality, seasonOf(options.today()), KEEP_CLEAR, real);
+  const gravity = real ? startPhysics(island.solids).catch((trouble) => {
+    console.warn("Things won't roll and tumble", trouble);
+    return null;
+  }) : null;
   const input = new Input(canvas);
   input.isPaused = true; // until you enter
   const mouse = new MouseLook(canvas, input, !isTouch, options.isMouseLook);
@@ -136,11 +153,17 @@ export async function startGame(canvas: HTMLCanvasElement, options: GameOptions)
 
   // A row of five spots, so that two rarely get the same one (see startApart)
   const beside = (parseInt(options.id.slice(0, 4), 36) % 5) - 2;
-  await buildAhead([look, ...VILLAGERS, ...(options.friend ? [options.friend] : [])].map(({ coat }) => findCoat(coat)));
+  if (real) await bodies;
+  if (!realModel("cat") || !realModel("dog")) await buildAhead([look, ...VILLAGERS, ...(options.friend ? [options.friend] : [])].map(({ coat }) => findCoat(coat)));
+  // Loose things roll and tumble with the real animals only: the others stay as they are for now
+  const physics = await gravity;
+  island.solids.loose = physics;
   const me = new Walker(scene, island.solids, look, START.x + beside * 0.9, START.z);
   me.heading = Math.PI;
+  me.key = "me";
   view.reset(Math.PI);
   const friend = options.friend && new Walker(scene, island.solids, options.friend, START.x + 1.6, START.z + 0.6);
+  if (friend) friend.key = "friend";
   const follow = friend && makeCompanion(friend);
 
   const sound = new Sound(options.volume);
@@ -166,8 +189,10 @@ export async function startGame(canvas: HTMLCanvasElement, options: GameOptions)
       quests.toast("👋", `${partner.name} is here!`);
       sound.play("level");
       ball.tellAll();
+      things?.tellAll();
     },
     onLeave: (partner) => {
+      physics?.removeAnimal(partner.id);
       together.leave(partner);
       carry.leave(partner.id);
       parts.forEach((part) => part.onGone?.(partner.id));
@@ -195,7 +220,8 @@ export async function startGame(canvas: HTMLCanvasElement, options: GameOptions)
   const stage: Stage = { ...base, grant: makeGrant(base) };
   const together = new Together(stage);
   const carry = new Carry(stage);
-  const ball = new Ball(stage);
+  const ball = new Ball(stage, physics);
+  const things = physics && new Things(stage, physics);
   const race = new Race(stage);
   const notes = new Notes(stage);
   const home = new Home(stage, (heading) => {
@@ -206,7 +232,7 @@ export async function startGame(canvas: HTMLCanvasElement, options: GameOptions)
   const fire = new Campfire(stage);
   const stars = new Stars(stage);
   const paths = new Paths(stage);
-  const parts: Part[] = [paths, new Fishing(stage), race, ball, carry, together, notes, home, new Celebrations(stage, options.today), new Boat(stage), new Diving(stage), fire, meals, new Sleep(stage), new Balloon(stage), stars, new DateNight(stage)];
+  const parts: Part[] = [paths, new Fishing(stage), race, ball, carry, together, notes, home, new Celebrations(stage, options.today), new Boat(stage), new Diving(stage), fire, meals, new Sleep(stage), new Balloon(stage), stars, new DateNight(stage), ...(things ? [things] : [])];
   let ownedFor = quests.read().marks;
   quests.subscribe(() => {
     const { marks } = quests.read();
@@ -297,6 +323,15 @@ export async function startGame(canvas: HTMLCanvasElement, options: GameOptions)
     const wasSwimming = me.isSwimming;
     if (wishes.isJumping && !me.motion.isInAir && !me.seat) sound.play("jump");
     let steering: Steering = { x: sin * move.y - cos * move.x, z: cos * move.y + sin * move.x, isRunning: input.isRunning, isJumping: wishes.isJumping };
+    if (physics) {
+      physics.snow = island.sky.uniforms.uSnow.value;
+      for (const [key, animal] of [["me", me] as const, ...partners.all, ...(friend ? [["friend", friend] as const] : [])]) {
+        // Whoever rides or swims under water pushes nothing
+        if (animal.isDiving || ("seat" in animal && animal.seat) || ("hasArrived" in animal && !animal.hasArrived)) physics.removeAnimal(key);
+        else physics.moveAnimal(key, animal.position.x, animal.position.y, animal.position.z, animal.heading, animal.size);
+      }
+      physics.step(dt);
+    }
     const dark = island.sky.uniforms.uDark.value;
     const frame: Frame = { dt, seconds, dark, camera: view.camera.position, steering, isSpeaking: wishes.isSpeaking };
     for (const part of parts) {
@@ -377,18 +412,22 @@ export async function startGame(canvas: HTMLCanvasElement, options: GameOptions)
       input.dispose();
       partners.dispose();
       parts.forEach((part) => part.dispose());
+      island.solids.loose = null;
+      physics?.dispose();
       quests.dispose();
       sound.dispose();
       me.dispose();
       friend?.dispose();
       island.dispose();
+      if (real) freeRealWorld(real);
       freeGeometries();
+      freeRealAnimals();
       picture.dispose();
       surfaces.dispose();
       renderer.dispose();
     },
   };
-  if (process.env.NODE_ENV === "development") Object.assign(window, { game: { ...game, renderer, picture, scene, view, me, friend, island, options, partners, parts, carry, ball, race, stage, groundHeight } });
+  if (process.env.NODE_ENV === "development") Object.assign(window, { game: { ...game, renderer, picture, scene, view, me, friend, island, options, partners, parts, carry, ball, things, physics, race, stage, groundHeight } });
   return game;
 }
 

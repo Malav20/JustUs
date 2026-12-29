@@ -29,11 +29,11 @@ vec3 seaWaves(vec2 at, float time, float share, float fine, out vec2 bend) {
 
 /** A round net that is fine in the middle, where you are, and coarser and coarser towards the horizon. */
 export function seaNet(isRich: boolean): THREE.BufferGeometry {
-  const spokes = isRich ? 160 : 96;
+  const spokes = isRich ? 160 : 64;
   const rings: number[] = [];
   for (let r = 0.5, step = 0.42; r < 1500; r += step) {
     rings.push(r);
-    if (r > 7) step *= isRich ? 1.07 : 1.11;
+    if (r > 7) step *= isRich ? 1.07 : 1.13;
   }
   const points = [0, 0, 0], index: number[] = [];
   rings.forEach((r, j) => {

@@ -63,6 +63,7 @@ export function EnterScreen({ name, onName, coat, onCoat, hasParty, isMicOn, isC
             </p>
           </>
         )}
+        <p className="text-center phone:shrink-0"><Link href="/cats/credits" className="inline-flex min-h-[44px] items-center text-[15px] text-slate-300 underline phone:px-1 phone:text-xs">Credits</Link></p>
         </div>
       </div>
     </div>

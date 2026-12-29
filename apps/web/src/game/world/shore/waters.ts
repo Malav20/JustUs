@@ -7,6 +7,7 @@ import type { Builder } from "../builder";
 import { DARK_WOOD, WOOD, bench, lampPost } from "../furniture";
 import type { Site, WorldPart } from "../island";
 import { makePuffs } from "../puffs";
+import { photoUniforms } from "../textures/surfaces";
 import type { Sky } from "../sky";
 
 const SLATE = "#7b818c", PALE_SLATE = "#969ba4";
@@ -16,12 +17,12 @@ const LIP = -65.7; // x where the water goes over the edge
 function runningWater(sky: Sky, speed: number, clear: string, opacity: number): THREE.MeshStandardMaterial {
   const material = new THREE.MeshStandardMaterial({ roughness: 0.25, transparent: true, side: THREE.DoubleSide, depthWrite: false, color: clear });
   material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, { uTime: sky.uniforms.uTime, uSpeed: { value: speed }, uClear: { value: opacity } });
+    Object.assign(shader.uniforms, { uTime: sky.uniforms.uTime, uSpeed: { value: speed }, uClear: { value: opacity }, uReal: photoUniforms.uReal });
     shader.vertexShader = shader.vertexShader.replace("#include <common>", "#include <common>\nattribute float edge;\nvarying vec3 vRun;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvRun = vec3(uv, edge);");
     shader.fragmentShader = shader.fragmentShader
       .replace("#include <common>", /* glsl */ `#include <common>
         varying vec3 vRun;
-        uniform float uTime, uSpeed, uClear;
+        uniform float uTime, uSpeed, uClear, uReal;
         float runHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
         float runNoise(vec2 p) {
           vec2 i = floor(p), f = fract(p);
@@ -32,6 +33,13 @@ function runningWater(sky: Sky, speed: number, clear: string, opacity: number): 
         float along = vRun.y - uTime * uSpeed;
         float streak = runNoise(vec2(vRun.x * 2.4, along * 0.5)) * 0.6 + runNoise(vec2(vRun.x * 6.5, along * 1.1)) * 0.4;
         float white = smoothstep(0.42, 0.72, streak + 0.35 * vRun.z);
+        if (uReal > 0.5) {
+          // Water breaks into strands that tear apart on their way down
+          vec2 torn = vec2(vRun.x + 0.35 * runNoise(vec2(vRun.x * 1.3, along * 0.35)), along);
+          float strands = runNoise(torn * vec2(4.2, 0.28)) * 0.4 + runNoise(torn * vec2(11.0, 0.7) + 7.0) * 0.32 + runNoise(torn * vec2(26.0, 2.2) + 3.0) * 0.28;
+          white = smoothstep(0.26, 0.74, strands + 0.18 * vRun.z);
+          streak = strands;
+        }
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.95, 0.99, 1.0), white);
         diffuseColor.a = mix(uClear, 0.94, white) * smoothstep(0.0, 0.25, 1.0 - vRun.z + (streak - 0.5) * 0.7);`);
   };
@@ -62,7 +70,8 @@ function sheet(columns: number, rows: number, spot: (across: number, along: numb
 const side = (across: number) => Math.max(0, Math.abs(across - 0.5) * 2 - 0.55) / 0.45;
 
 function rocks(b: Builder, list: [x: number, y: number, z: number, size: number, stretch: [number, number, number]][]) {
-  list.forEach(([x, y, z, size, stretch], i) => b.ball(x, y, z, size, i % 2 ? SLATE : PALE_SLATE, stretch, { yaw: i * 1.3, roll: 0.2 * Math.sin(i * 2) }));
+  // Real boulders don't stick to the face of a cliff
+  list.forEach(([x, y, z, size, stretch], i) => (b.masons && y > 2.5 && y < 9) || b.ball(x, y, z, size, i % 2 ? SLATE : PALE_SLATE, stretch, { yaw: i * 1.3, roll: 0.2 * Math.sin(i * 2) }));
 }
 
 export function buildFalls(site: Site): WorldPart {
@@ -70,7 +79,7 @@ export function buildFalls(site: Site): WorldPart {
   const top = SOURCE_HEIGHT;
   site.build((b) => {
     // The roof of the hollow, which the stream runs over
-    b.box(-69.1, top - 1.5, 528, 6.8, 1.45, 8.8, SLATE);
+    b.box(-69.1, top - 1.5, 528, 6.8, 1.45, 8.8, site.real ? "#a5866a" : SLATE, { of: "rock" });
     b.solid(-69.1, 528, 6.8, 8.8, top - 1.5, top - 0.02);
     for (const [x, z, size] of [[-68.8, 524.6, 1.1], [-69.4, 531.4, 1.2], [-67.2, 531.6, 0.7]]) b.ball(x, top - 0.02, z, size, "#8f9c4c", [1.3, 0.1, 0.8]);
     rocks(b, [
@@ -118,8 +127,8 @@ export function buildFalls(site: Site): WorldPart {
     const turn = across * Math.PI * 2, out = 0.3 + along * 2.5;
     return { at: [LIP + 1.5 + Math.cos(turn) * out * 0.85, 0.045, 528 + Math.sin(turn) * out * 1.25], uv: [across * 9, along * 3], edge: along };
   });
-  const [fast, slow] = [runningWater(site.sky, 5.2, "#7cc7d6", 0.62), runningWater(site.sky, 1.5, "#5fb4c4", 0.7)];
-  const pond = new THREE.Mesh(new THREE.CircleGeometry(2.55, 26).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: "#4fa9bb", roughness: 0.15, transparent: true, opacity: 0.86 }));
+  const [fast, slow] = site.real ? [runningWater(site.sky, 5.2, "#8fa5a6", 0.42), runningWater(site.sky, 1.5, "#5f7d7c", 0.5)] : [runningWater(site.sky, 5.2, "#7cc7d6", 0.62), runningWater(site.sky, 1.5, "#5fb4c4", 0.7)];
+  const pond = new THREE.Mesh(new THREE.CircleGeometry(2.55, 26).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: site.real ? "#4b7271" : "#4fa9bb", roughness: 0.15, transparent: true, opacity: 0.86 }));
   pond.position.set(source.x, top + 0.05, source.z);
   const back = new THREE.Mesh(falling, fast);
   back.position.x = -0.3;
@@ -159,7 +168,7 @@ export function buildSpring(site: Site): WorldPart {
     }
     // Three warm, flat stones in the water, to lie on
     for (const [dx, dz, size] of [[-1.6, 1.4, 1.1], [2.2, -1.6, 0.95], [0.6, 3.1, 0.8]]) {
-      b.tube(x + dx, -0.6, z + dz, size, size * 0.92, 0.74, "#9a958d", {}, 14);
+      b.tube(x + dx, -0.6, z + dz, size, size * 0.92, 0.74, "#9a958d", { of: "rock" }, 14);
       b.post(x + dx, z + dz, size * 0.92, -0.6, 0.14);
     }
     for (const [px, pz] of [[33.2, 549.6], [35, 552]]) {
@@ -174,7 +183,7 @@ export function buildSpring(site: Site): WorldPart {
     for (const [px, pz] of [[37.8, 537.4], [50.8, 549.4], [44, 555.2]]) stoneLantern(b, px, groundHeight(px, pz) - 0.05, pz);
     bench(b, 36, groundHeight(36, 554.4), 554.4, 2.55, "#8a5a5c");
   });
-  const water = new THREE.Mesh(new THREE.CircleGeometry(8.2, 40).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: "#9fe3da", roughness: 0.3, transparent: true, opacity: 0.55, depthWrite: false }));
+  const water = new THREE.Mesh(new THREE.CircleGeometry(8.2, 40).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: site.real ? "#8fb5a8" : "#9fe3da", roughness: 0.3, transparent: true, opacity: 0.55, depthWrite: false }));
   water.position.set(x, 0.035, z);
   water.renderOrder = 2;
   site.scene.add(water);

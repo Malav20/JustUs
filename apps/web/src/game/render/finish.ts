@@ -49,7 +49,7 @@ const FINISH = /* glsl */ `
       vec2 way = (uSunAt.xy - vUv) / 14.0;
       float start = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
       float sum = 0.0;
-      for (int i = 0; i < 14; i++) sum += step(300.0, metresAt(vUv + way * (float(i) + start)));
+      for (int i = 0; i < 14; i++) sum += step(uLens.y * 0.97, metresAt(vUv + way * (float(i) + start)));
       vec2 off = (uSunAt.xy - vUv) * vec2(uLens.z / uLens.w, 1.0);
       color += uBeam * sum / 14.0 * exp(-dot(off, off) * 2.6) * uSunAt.z * uShares.z;
     }

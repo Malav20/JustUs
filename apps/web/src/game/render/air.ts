@@ -22,13 +22,17 @@ export const AIR = {
   uAirSkyMap: { value: null as THREE.Texture | null },
   /** The light of the whole sky and the ground from every side, as spherical harmonics (see hours.ts). */
   uAirAround: { value: Array.from({ length: 9 }, () => new THREE.Vector3()) },
+  /** A photo of an evening sky with the sun in its middle (models/world/sky.py), and how much of it is seen. */
+  uAirPhoto: { value: null as THREE.Texture | null },
+  uAirGold: { value: 0 },
 };
 
 /** Needs AIR's uniforms. d is a direction; without the sun's disc and the stars. */
 export const AIR_SHADER = /* glsl */ `
 uniform vec3 uAirTop, uAirHorizon, uAirGlow, uAirSun;
 uniform vec4 uAirMood, uAirClouds;
-uniform sampler2D uAirCloudMap;
+uniform sampler2D uAirCloudMap, uAirPhoto;
+uniform float uAirGold;
 uniform vec3 uAirAround[9];
 /** What the sky and the ground shine onto a surface that faces this way. */
 vec3 airAround(vec3 n) {
@@ -36,7 +40,18 @@ vec3 airAround(vec3 n) {
     + (uAirAround[4] * n.x * n.y + uAirAround[5] * n.y * n.z + uAirAround[7] * n.x * n.z) * 0.858086
     + uAirAround[6] * (0.743125 * n.z * n.z - 0.247708) + uAirAround[8] * 0.429043 * (n.x * n.x - n.y * n.y));
 }
-vec3 airSky(vec3 d) {
+/** The photo of the sky, sharp (0) or as soft as haze (6). */
+vec3 airPhoto(vec3 d, float blur) {
+  vec2 sunward = uAirSun.xz / max(0.001, length(uAirSun.xz));
+  float across = atan(dot(d.xz, vec2(-sunward.y, sunward.x)), dot(d.xz, sunward) + 0.00001);
+  vec3 kept = textureLod(uAirPhoto, vec2(across / 6.2831853 + 0.5, clamp((asin(clamp(d.y, -1.0, 1.0)) * 57.29578 + 5.0) / 95.0, 0.001, 0.999)), blur).rgb;
+  kept *= kept;
+  kept /= 1.0 - kept;
+  // Darker clouds, brighter gaps, and less violet than the photo has
+  float light = dot(kept, vec3(0.2126, 0.7152, 0.0722));
+  return mix(vec3(light), kept, 0.86) * pow(light * 2.6 + 0.02, 0.2) * 0.96;
+}
+vec3 airSkyDrawn(vec3 d) {
   float up = max(d.y, 0.0);
   vec3 sky = mix(uAirHorizon, uAirTop, 1.0 - exp(-up * 4.6));
   sky *= 1.0 - 0.34 * up;
@@ -53,8 +68,19 @@ vec3 airSky(vec3 d) {
   sky += uAirGlow * (0.055 * pow(wide, 7.0) + 0.16 * pow(near, 26.0) + 0.22 * pow(near, 160.0)) * smoothstep(-0.12, 0.05, uAirSun.y);
   return sky;
 }
+vec3 airSkySoft(vec3 d, float blur) {
+  if (uAirGold < 0.001) return airSkyDrawn(d);
+  vec3 seen = airPhoto(d, blur);
+  return uAirGold > 0.999 ? seen : mix(airSkyDrawn(d), seen, uAirGold);
+}
+vec3 airSky(vec3 d) { return airSkySoft(d, 0.0); }
 /** The colour that far away things fade into. */
-vec3 airHaze(vec3 d) { return airSky(normalize(vec3(d.x, clamp(d.y, 0.0, 1.0) * 0.6 + 0.015, d.z))); }
+vec3 airHaze(vec3 d) {
+  vec3 seen = airSkySoft(normalize(vec3(d.x, clamp(d.y, 0.0, 1.0) * 0.6 + 0.015, d.z)), 6.0);
+  // Real evening haze is greyer than the sky behind it, except round the sun
+  float sunny = max(0.0, dot(d, uAirSun));
+  return mix(seen, mix(vec3(dot(seen, vec3(0.2126, 0.7152, 0.0722))), seen, 0.55 + 0.3 * sunny) * (0.74 + 0.16 * sunny), uAirGold);
+}
 /** 1 in the sun, less under a cloud. */
 float airCloudShade(vec3 at) {
   vec2 p = (at.xz + uAirSun.xz / max(0.25, uAirSun.y) * (90.0 - at.y)) * 0.0021 + uAirClouds.xy;

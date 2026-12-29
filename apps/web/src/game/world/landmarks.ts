@@ -7,6 +7,8 @@ import { LIGHTHOUSE_HEIGHT, PLACES, groundHeight } from "../rules/terrain";
 import type { Builder } from "./builder";
 import { DARK_WOOD, STONE, WOOD, barrel, bench, boatHull, crate, fence, flowerPot, lampPost, parasol, signpost } from "./furniture";
 import type { LandMaps } from "./maps";
+import { mushroomCap, mushroomGills, mushroomStem } from "./real/mushroom";
+import { realLook } from "./real/mode";
 import { buildHouse } from "./village";
 
 const RED = "#d9483b";
@@ -21,6 +23,7 @@ export function buildLighthouse(b: Builder, maps: LandMaps) {
     const height = 14.5;
     const bands = 6;
     const radius = (t: number) => 2.7 - 0.7 * t;
+    const draw = () => {
     for (let i = 0; i < bands; i++) {
       b.tube(0, 0.25 + (i * height) / bands, 0, radius(i / bands), radius((i + 1) / bands), height / bands, i % 2 ? RED : WHITE, {}, 24);
     }
@@ -31,6 +34,15 @@ export function buildLighthouse(b: Builder, maps: LandMaps) {
       b.at(0, up, 0, turn, () => b.box(0, 0, radius(up / height) - 0.05, 0.6, 0.95, 0.2, "#8fc4d6", { glows: true }));
     }
 
+    };
+    if (b.masons) {
+      b.unseen(draw);
+      const at = (i: number) => 0.25 + (i * height) / bands;
+      b.masons.tower(b.spot, [[2.72, 0.25], [radius(0.5), at(3)], [2, at(bands)]], [[at(1), at(2)], [at(3), at(4)], [at(5), at(6)]], [
+        { turn: 0, y: 0.25, w: 1.1, h: 2.05, isDoor: true }, ...[[1.2, 4], [3.6, 7], [5.4, 10]].map(([turn, y]) => ({ turn, y, w: 0.6, h: 0.95 })),
+      ], new THREE.Color("#a5402f").multiplyScalar(1.25));
+    } else draw();
+
     // The stair starts beside the door and ends at a gap in the gallery
     const steps = 43;
     const turnPerStep = 0.235;
@@ -39,7 +51,7 @@ export function buildLighthouse(b: Builder, maps: LandMaps) {
     for (let i = 0; i < steps; i++) {
       const up = 0.25 + (i + 1) * rise;
       b.at(0, 0, 0, start + i * turnPerStep, () => {
-        b.box(0, up - 0.16, 3.25, 1.05, 0.16, 1.5, i % 2 ? "#c9beab" : "#bdb29f", { solid: true });
+        b.box(0, up - 0.16, 3.25, 1.05, 0.16, 1.5, i % 2 ? "#c9beab" : "#bdb29f", { solid: true, of: "stone" });
         if (i % 2 === 0) b.box(0, up, 3.94, 0.07, 0.62, 0.07, "#5d5f66");
       });
     }
@@ -83,6 +95,7 @@ export function buildWindmill(b: Builder, maps: LandMaps): THREE.Vector3 {
   maps.clear(x, z, 6.6, 6.6, 0);
   b.at(x, y, z, -2.2, () => {
     b.tube(0, -0.6, 0, 3, 2.9, 1.3, STONE, {}, 8);
+    const draw = () => {
     b.tube(0, 0.7, 0, 2.75, 1.75, 6.4, WHITE, {}, 8);
     b.tube(0, 7.1, 0, 2.15, 2.15, 0.25, DARK_WOOD, {}, 8);
     b.tube(0, 7.35, 0, 2.05, 0.15, 1.9, RED, {}, 8);
@@ -94,6 +107,20 @@ export function buildWindmill(b: Builder, maps: LandMaps): THREE.Vector3 {
     for (const [turn, up] of [[0.4, 3.8], [2.6, 3], [4.5, 4.6]]) {
       b.at(0, up, 0, turn, () => b.box(0, 0, 2.5 - up * 0.15, 0.7, 0.9, 0.3, "#8fc4d6", { glows: true }));
     }
+    };
+    if (b.masons) {
+      b.unseen(draw);
+      b.masons.tower(b.spot, [[2.78, 0.6], [2.2, 3.8], [1.78, 7.1]], [], [
+        { turn: Math.PI / 8, y: 0.62, w: 1.1, h: 1.95, isDoor: true }, ...[[0.4 + Math.PI / 8 + 0.9, 3.8], [2.6, 3], [4.5, 4.6]].map(([turn, y]) => ({ turn, y, w: 0.6, h: 0.8 })),
+      ], new THREE.Color());
+      // Thatch in ragged layers, on a ring of beams
+      b.tube(0, 7.02, 0, 1.95, 1.95, 0.2, DARK_WOOD, {}, 28);
+      for (let i = 0; i < 7; i++) {
+        const [low, high] = [2.28 * (1 - i / 7) + 0.05, 2.28 * (1 - (i + 1.35) / 7)];
+        b.tube(0, 7.12 + i * 0.29, 0, low, Math.max(0.02, high), 0.42, i % 2 ? "#a08a5e" : "#937d54", { of: "straw" }, 28);
+      }
+      b.tube(0, 9.05, 0, 0.09, 0.03, 0.5, DARK_WOOD, {}, 8);
+    } else draw();
     crate(b, 3.4, 0.2, 1.2, 0.3);
     barrel(b, 3.5, 0.2, -0.2);
     b.tube(-3.4, 0.2, 0.8, 0.5, 0.42, 0.75, "#e2cfa4", { solid: true }, 9);
@@ -112,6 +139,14 @@ export function buildSails(b: Builder) {
       b.shape(new THREE.BoxGeometry(width, height, depth), center.x, center.y, center.z, color, { roll });
     };
     bar(2.7, 0, 0.13, 5.2, 0.12, DARK_WOOD, 0.45);
+    if (realLook.isOn) {
+      // Canvas laced to a lattice, not as far out on every arm
+      const cloth = [3.9, 3.5, 3.9, 3.2][i];
+      bar(1.15 + cloth / 2, 0.5, 0.84, cloth, 0.025, "#efe6d2", 0.46);
+      for (let k = 0; k < 11; k++) bar(1.2 + k * 0.38, 0.47, 0.98, 0.03, 0.04, "#8a7050", 0.5);
+      for (const across of [0.34, 0.66, 0.95]) bar(3.1, across, 0.028, 3.95, 0.035, "#8a7050", 0.52);
+      continue;
+    }
     bar(3.1, 0.5, 0.86, 3.9, 0.04, "#fff4e2", 0.48);
     for (let k = 0; k < 5; k++) bar(1.4 + k * 0.85, 0.47, 0.96, 0.07, 0.08, DARK_WOOD, 0.5);
   }
@@ -193,6 +228,12 @@ export function buildForest(b: Builder) {
   const mushroom = (dx: number, dz: number, height: number, width: number, cap: string) => {
     const [px, pz] = [x + dx, z + dz];
     const y = groundHeight(px, pz) - 0.05;
+    if (realLook.isOn) {
+      const seed = dx * 7 + dz;
+      b.round(mushroomStem(width * 0.24, height, seed), px, y, pz, "#cfc3aa", { of: "plaster" });
+      b.round(mushroomCap(width, seed), px, y + height - 0.12, pz, cap === RED || cap === "#e4574c" ? "#8f3a26" : cap === "#d9783b" ? "#a5673a" : "#7d5636", { of: "plaster" });
+      b.round(mushroomGills(width, seed), px, y + height - 0.12, pz, "#c9b998", { of: "plain" });
+    } else {
     b.tube(px, y, pz, width * 0.3, width * 0.2, height, "#f3e6cf", {}, 10);
     b.shape(new THREE.SphereGeometry(width, 18, 7, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.42, 1), px, y + height - 0.12, pz, cap, { of: "plain" });
     b.tube(px, y + height - 0.16, pz, width * 0.75, width * 0.98, 0.06, "#ead9bd", {}, 18);
@@ -200,6 +241,7 @@ export function buildForest(b: Builder) {
       const turn = i * 1.05 + dx;
       const out = width * (i % 2 ? 0.45 : 0.75);
       b.ball(px + Math.cos(turn) * out, y + height - 0.12 + width * 0.42 * Math.sqrt(1 - (out / width) ** 2), pz + Math.sin(turn) * out, width * 0.11, "#fff8ea", [1, 0.5, 1]);
+    }
     }
     b.post(px, pz, width * 0.28, y, y + height - 0.2);
     b.post(px, pz, width * 0.86, y + height - 0.2, y + height + width * 0.24);
@@ -244,7 +286,12 @@ export function buildRaceStart(b: Builder) {
       b.box(s * 2.5, -0.3, 0, 0.18, 3.5, 0.18, s > 0 ? RED : "#4f8fb0", { solid: true });
       b.ball(s * 2.5, 3.32, 0, 0.17, "#f2c14e");
     }
-    for (let i = 0; i < 16; i++) for (let k = 0; k < 2; k++) b.box(-2.33 + i * 0.31, 2.5 + k * 0.31, 0, 0.31, 0.31, 0.05, (i + k) % 2 ? "#2b2a30" : WHITE);
+    if (realLook.isOn) {
+      // A strip of linen on a rope, with a checked hem
+      b.box(0, 3.12, 0, 5, 0.035, 0.035, "#cbb68e", { of: "straw" });
+      for (let i = 0; i < 12; i++) b.box(-2.13 + i * 0.388, 2.5 + 0.03 * Math.sin(i * 1.3), 0.03 * Math.sin(i * 1.9), 0.39, 0.6, 0.02, "#e8dcc2", { of: "cloth", yaw: 0.12 * Math.sin(i * 1.9) });
+      for (let i = 0; i < 24; i++) b.box(-2.23 + i * 0.194, 2.5 + 0.03 * Math.sin((i / 2) * 1.3) + (i % 2) * 0.12, 0.03 * Math.sin((i / 2) * 1.9) + 0.012, 0.19, 0.12, 0.022, "#4a3a32", { of: "cloth" });
+    } else for (let i = 0; i < 16; i++) for (let k = 0; k < 2; k++) b.box(-2.33 + i * 0.31, 2.5 + k * 0.31, 0, 0.31, 0.31, 0.05, (i + k) % 2 ? "#2b2a30" : WHITE);
     for (let i = 0; i < 8; i++) b.box(-1.92 + i * 0.55, 0.01, 0, 0.5, 0.03, 0.5, i % 2 ? "#3a3940" : WHITE);
   });
 }

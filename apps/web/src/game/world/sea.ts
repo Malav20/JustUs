@@ -102,9 +102,18 @@ export function fillSea(scene: THREE.Scene, maps: LandMaps, sky: Sky, isRich: bo
           vec3 mirrored = reflect(-toEye, normalize(mix(seaNormal, vec3(0.0, 1.0, 0.0), 0.35)));
           mirrored.y = max(0.02, abs(mirrored.y));
           mirrored = normalize(mirrored);
-          vec4 clouds = cloudsAt(mirrored, 2.5);
-          totalEmissiveRadiance = (airSky(mirrored) * (1.0 - clouds.a) + clouds.rgb) * glance;
+          vec4 clouds = cloudsAt(mirrored, 2.5) * (1.0 - uAirGold);
+          totalEmissiveRadiance = (airSkySoft(mirrored, 2.5) * (1.0 - clouds.a) + clouds.rgb) * glance;
           diffuseColor.rgb *= 1.0 - glance;
+          if (uAirGold > 0.0) {
+            // The low sun on thousands of small waves: a glittering lane that leads towards it
+            vec2 sunward = normalize(uAirSun.xz);
+            float aside = abs(dot(-toEye.xz, vec2(-sunward.y, sunward.x))) / max(0.001, length(toEye.xz)), facing = step(0.0, dot(-toEye.xz, sunward));
+            float flicker = ripples(at * vec2(1.7, 1.3) + 40.0) * 0.55 + ripples(at.yx * 3.1 - uTime * 0.02) * 0.45;
+            float sparks = smoothstep(1.32, 1.75, flicker + 0.35 * exp(-aside * 14.0)), wideLane = exp(-aside * aside * 160.0);
+            sparks = mix(sparks, 0.42, smoothstep(120.0, 420.0, seaFar)); // too small to tell apart far away
+            totalEmissiveRadiance += mix(vec3(1.0, 0.93, 0.82), uAirGlow * 0.4, 0.25) * sparks * wideLane * facing * uAirGold * (1.0 - foam) * 2.1 * smoothstep(-0.01, 0.05, uAirSun.y);
+          }
         }`)
       .replace("#include <opaque_fragment>", /* glsl */ `
         if (cameraPosition.y < 0.0) {

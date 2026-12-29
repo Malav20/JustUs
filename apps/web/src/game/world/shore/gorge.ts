@@ -46,10 +46,12 @@ export function buildGorge(site: Site): WorldPart {
     // Two leaning rocks and a slab make a gate
     for (const s of [-1, 1]) {
       const [x, z] = [gorge.x + s * 5.1, 539.6];
-      b.box(x, groundHeight(x, z) - 0.8, z, 2.1, 6.4, 2, s > 0 ? "#737a86" : "#7f8591", { yaw: s * 0.3, roll: s * 0.09 });
+      if (b.masons) for (const [up, wide] of [[0.4, 1.75], [2.4, 1.45], [4.1, 1.25]]) b.ball(x - s * up * 0.09, groundHeight(x, z) + up, z, wide, "#8f8a82", [1, 1.05, 0.95], { yaw: up * 2 + s, of: "stone" });
+      else b.box(x, groundHeight(x, z) - 0.8, z, 2.1, 6.4, 2, s > 0 ? "#737a86" : "#7f8591", { yaw: s * 0.3, roll: s * 0.09 });
       b.solid(x, z, 2, 1.9, groundHeight(x, z) - 0.8, groundHeight(x, z) + 5.2, s * 0.3);
     }
-    b.box(gorge.x, FLOOR + 4.9, 539.6, 12.6, 1.2, 2.3, "#858b96", { yaw: 0.05, roll: 0.03 });
+    if (b.masons) for (let i = 0; i < 6; i++) b.ball(gorge.x - 5.4 + i * 2.15, FLOOR + 5.4 + 0.12 * Math.sin(i * 2.1), 539.6 + 0.2 * Math.sin(i * 3), 1.5, "#8f8a82", [1.05, 0.52, 0.85], { yaw: i * 3.14 + 0.2, of: "stone" });
+    else b.box(gorge.x, FLOOR + 4.9, 539.6, 12.6, 1.2, 2.3, "#858b96", { yaw: 0.05, roll: 0.03 });
     b.solid(gorge.x, 539.6, 12.6, 2.3, FLOOR + 4.95, FLOOR + 6.05, 0.05);
     b.ball(gorge.x - 3.2, FLOOR + 6.3, 539.7, 0.8, "#6f9a5a", [1.6, 0.5, 1.1]);
     // The cradle: claws that hold something the size of a heart
@@ -69,7 +71,11 @@ export function buildGorge(site: Site): WorldPart {
   const keep = <T extends { dispose(): void }>(thing: T): T => (trash.push(thing), thing);
   const group = new THREE.Group();
   scene.add(group);
-  const glowing = (color: string) => keep(new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0, roughness: 0.18, flatShading: true, transparent: true, opacity: 0.92 }));
+  const glowing = (color: string) => keep(new THREE.MeshStandardMaterial({
+    // Clouded quartz with a hint of its colour, which only its light shows in full
+    color: site.real ? new THREE.Color(color).lerp(new THREE.Color("#b3b1aa"), 0.8).multiplyScalar(0.72) : color,
+    emissive: color, emissiveIntensity: 0, roughness: site.real ? 0.12 : 0.18, flatShading: true, transparent: true, opacity: site.real ? 0.86 : 0.92,
+  }));
 
   const shape = keep(cluster());
   const answers = crystals.map(({ x, z }, i) => {
@@ -94,7 +100,7 @@ export function buildGorge(site: Site): WorldPart {
     const [z, s, up] = [541.5 + random() * 38, i % 2 ? 1 : -1, FLOOR + 0.6 + random() ** 1.5 * 8];
     let x: number = gorge.x + s * 3.5;
     while (Math.abs(x - gorge.x) < 9 && groundHeight(x, z) < up) x += s * 0.12;
-    const [size, lean, tilt] = [0.45 + random() ** 2 * 1.25, 0.7 + random() * 0.6, (random() - 0.5) * 0.9];
+    const [size, lean, tilt] = [(0.45 + random() ** 2 * 1.25) * (site.real ? 0.72 : 1), 0.7 + random() * 0.6, (random() - 0.5) * 0.9];
     if (Math.abs(x - gorge.x) >= 9 || Math.abs(z - heart.z) < 1) continue;
     helper.position.set(x + s * 0.12, up - 0.1, z);
     helper.rotation.set(tilt, 0, s * lean);
@@ -133,7 +139,7 @@ export function buildGorge(site: Site): WorldPart {
       const isWhole = lit.every(Boolean);
       (ring.material as THREE.MeshStandardMaterial).emissiveIntensity = isWhole ? 1.2 + 0.2 * Math.sin(seconds * 2) : 0.05;
       halos[crystals.length].opacity = isWhole ? 0.4 + 0.25 * dark : 0;
-      walls.forEach((material, i) => { material.emissiveIntensity = 0.12 + dark * (0.75 + 0.2 * Math.sin(seconds * 0.9 + i * 1.3)); });
+      walls.forEach((material, i) => { material.emissiveIntensity = (site.real ? 0.015 : 0.12) + dark * (0.75 + 0.2 * Math.sin(seconds * 0.9 + i * 1.3)); });
     },
     dispose() {
       group.removeFromParent();

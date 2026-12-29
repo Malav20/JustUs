@@ -50,7 +50,7 @@ function bladeShape(rows: number): THREE.InstancedBufferGeometry {
 }
 
 export interface Grass {
-  update(time: number, center: THREE.Vector3): void;
+  update(time: number, center: THREE.Vector3, camera: THREE.Camera): void;
   dispose(): void;
 }
 

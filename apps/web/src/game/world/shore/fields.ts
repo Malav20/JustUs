@@ -7,6 +7,7 @@ import { SHORE_PLACES, SHORE_SPOTS } from "../../rules/shore";
 import { groundHeight, natureAt } from "../../rules/terrain";
 import type { Builder } from "../builder";
 import { DARK_WOOD, WOOD, bench, crate, fence, lampPost } from "../furniture";
+import { realLook } from "../real/mode";
 import type { Site, WorldPart } from "../island";
 import { leaves, makePlantMaterial, paint } from "../plants";
 
@@ -61,9 +62,11 @@ export function buildField(site: Site): WorldPart {
   }
   blossoms.forEach(({ x, z }) => place(x, z, 1.55, special));
 
+  // Photos of flowers stand in the same rows
+  const isReal = Boolean(site.trees?.take("lavender", plain) && site.trees.take("blossom", special));
   const material = makePlantMaterial(site.sky);
   const shapes = [bushShape("#6a4fb0", "#b49af2"), bushShape("#e0a53a", "#fff0b0")];
-  const bushes = [plain, special].map((matrices, i) => {
+  const bushes = (isReal ? [] : [plain, special]).map((matrices, i) => {
     const mesh = new THREE.InstancedMesh(shapes[i], material, matrices.length);
     const tint = new THREE.Color();
     matrices.forEach((matrix, k) => { mesh.setMatrixAt(k, matrix); mesh.setColorAt(k, tint.setScalar(0.88 + random() * 0.22)); });
@@ -161,7 +164,7 @@ function dryingShed(b: Builder, x: number, y: number, z: number) {
   b.at(x, y - 0.05, z, -Math.PI / 2 + 0.3, () => {
     const [w, d, h] = [3.6, 2.2, 2.5];
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) b.box(sx * w / 2, 0, sz * d / 2, 0.15, sz > 0 ? h : h + 0.45, 0.15, DARK_WOOD, { solid: true });
-    for (let i = 0; i < 7; i++) b.box(-w / 2 - 0.15 + i * 0.65, h + 0.18, 0, 0.62, 0.09, d + 0.9, i % 2 ? "#8a6fb0" : "#9a7fc0", { pitch: 0.2 });
+    for (let i = 0; i < 7; i++) b.box(-w / 2 - 0.15 + i * 0.65, h + 0.18, 0, 0.62, 0.09, d + 0.9, realLook.isOn ? (i % 2 ? "#8a7a62" : "#9a8a70") : i % 2 ? "#8a6fb0" : "#9a7fc0", { pitch: 0.2 });
     b.solid(0, 0, w + 0.6, d + 0.8, h + 0.02, h + 0.3);
     for (const pz of [-0.6, 0.3]) {
       b.box(0, h - 0.35, pz, w, 0.06, 0.06, DARK_WOOD);

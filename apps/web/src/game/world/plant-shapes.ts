@@ -4,6 +4,7 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { noise, randomFrom } from "../rules/random";
+import { realLook } from "./real/mode";
 import { smoothNormals, tubeGrain, wrapGrain } from "./textures/grain";
 import { leafAt, type LeafKind } from "./textures/leaves";
 import type { Stuff } from "./textures/surfaces";
@@ -167,10 +168,10 @@ export function palm(): THREE.BufferGeometry {
     const long = a.distanceTo(b) + 0.05;
     const ring = tubeGrain(new THREE.CylinderGeometry(0.175 - i * 0.004, 0.165 - i * 0.005, long, 9, 1, true).translate(0, long / 2, 0), 0.2, "bark", 0.8, i);
     ring.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(THREE.Object3D.DEFAULT_UP, b.clone().sub(a).normalize())).translate(a.x, a.y, a.z);
-    parts.push(paint(ring, "#8a6a45", "#b8936a", undefined, "bark"));
+    parts.push(paint(ring, realLook.isOn ? "#6f604c" : "#8a6a45", realLook.isOn ? "#8a7a62" : "#b8936a", undefined, "bark"));
   }
   const top = stem(1), cards = new Cards();
-  const [a, b, color] = [new THREE.Color("#4c9440"), new THREE.Color("#9ccb58"), new THREE.Color()];
+  const [a, b, color] = [new THREE.Color(realLook.isOn ? "#3f5a2c" : "#4c9440"), new THREE.Color(realLook.isOn ? "#8a9450" : "#9ccb58"), new THREE.Color()];
   const random = randomFrom(9);
   for (let i = 0; i < 13; i++) {
     const turn = i * 2.39996, high = i / 13;
@@ -206,6 +207,10 @@ export function rock(low = "#7f7a72", high = "#b5afa3"): THREE.BufferGeometry {
 }
 
 export function smallMushroom(): THREE.BufferGeometry {
+  if (realLook.isOn) return mergeGeometries([[0, 0, 1], [0.13, 0.06, 0.7], [-0.08, 0.12, 0.55]].flatMap(([x, z, size], i) => [
+    paint(new THREE.CylinderGeometry(0.028, 0.042, 0.24, realLook.isLight ? 5 : 7).scale(size, size, size).translate(x, 0.12 * size, z), "#a89a80", "#cfc3aa"),
+    paint(new THREE.SphereGeometry(0.13, realLook.isLight ? 8 : 14, realLook.isLight ? 3 : 7, 0, Math.PI * 2, 0, Math.PI * 0.56).scale(size, size * 0.62, size).rotateX(0.14 * Math.sin(i * 3 + 1)).translate(x, 0.2 * size, z), "#c0a57c", "#6b4a30", at(x, 0.12 * size, z)),
+  ]));
   return mergeGeometries([
     paint(new THREE.CylinderGeometry(0.045, 0.06, 0.24, 7).translate(0, 0.12, 0), "#d9c8aa", "#fbf2e0"),
     paint(new THREE.SphereGeometry(0.16, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.8, 1).translate(0, 0.21, 0), "#a82c26", "#e85a4c", at(0, 0.15, 0)),

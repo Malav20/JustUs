@@ -18,8 +18,17 @@ import { buildCottage } from "./cottage";
 import { softDot } from "./puffs";
 import { fillReef } from "./reef";
 import { buildShore } from "./shore";
+import type { RealWorld } from "./real/assets";
+import { Masons } from "./real/houses";
+import { realLook } from "./real/mode";
+import { makeBay } from "./real/bay";
+import { sailBoats } from "./real/boats";
+import { growMeadow } from "./real/meadow";
+import { makeTrees, type Trees } from "./real/trees";
+import { buildVilla, clearForVilla, isInVilla } from "./real/villa";
 import { makeSky, type Sky } from "./sky";
 import { snowy } from "./snow";
+import { photoUniforms } from "./textures/surfaces";
 import { makeWeather } from "./weather";
 import { buildVillage } from "./village";
 import { makeWonders } from "./wonders";
@@ -49,6 +58,9 @@ export interface Site {
   maps: LandMaps;
   sky: Sky;
   season: Season;
+  /** The photos and models, when the island is shown as real as it gets. */
+  real: RealWorld | null;
+  trees: Trees | null;
   quality: Quality;
   keepClear: { x: number; z: number }[];
   /** Puts everything built in here together into one mesh, with its solids and lamps. */
@@ -76,13 +88,20 @@ export interface WorldPart {
 
 /** From here on an island is only a shape in the haze: metres from its middle. */
 const SEEN_WELL = 345;
+/** The same for buildings, on phones. */
+const BUILDINGS_SEEN = 270;
 // Real lights are costly, so only the nearest lamps have one
 const LIT_LAMPS = { rich: 4, light: 2 };
 
-export function makeIsland(scene: THREE.Scene, quality: Quality, season: Season, keepClear: { x: number; z: number }[]): Island {
+export function makeIsland(scene: THREE.Scene, quality: Quality, season: Season, keepClear: { x: number; z: number }[], real: RealWorld | null = null): Island {
+  realLook.isOn = Boolean(real);
+  realLook.isLight = !quality.isRich;
+  photoUniforms.uReal.value = real ? 1 : 0;
+  photoUniforms.uSkins.value = real?.skins.uSkins.value ?? null;
+  photoUniforms.uBumps.value = real?.skins.uBumps.value ?? null;
   const solids = new Solids();
   const maps = drawMaps();
-  const sky = makeSky(scene, quality.shadowSize, quality.isRich);
+  const sky = makeSky(scene, quality.shadowSize, quality.isRich, real?.sky);
   const materials = makeBuildingMaterials(); // after the sky, which changes how materials are lit
   sky.uniforms.uSnow.value = season === "winter" ? 1 : 0;
   sky.uniforms.uAutumn.value = season === "autumn" ? 1 : 0;
@@ -92,10 +111,11 @@ export function makeIsland(scene: THREE.Scene, quality: Quality, season: Season,
     shader.uniforms.uSnow = sky.uniforms.uSnow;
     shader.fragmentShader = snowy(shader.fragmentShader);
   };
+  const masons = real && new Masons(scene, sky, real);
   const groups: THREE.Object3D[] = [];
   const lamps: Lamp[] = [];
   const build = (work: (b: Builder) => void): THREE.Group => {
-    const b = new Builder(solids);
+    const b = new Builder(solids, masons);
     work(b);
     const group = b.finish(materials);
     lamps.push(...b.lamps);
@@ -141,18 +161,35 @@ export function makeIsland(scene: THREE.Scene, quality: Quality, season: Season,
     return boat;
   });
 
-  const site: Site = { scene, solids, maps, sky, season, quality, keepClear, build };
+  // Real trees stand where the drawn ones would, which are planted in the same order as ever
+  const trees = real && makeTrees(scene, sky, real, !quality.isRich, isInVilla);
+  const site: Site = { scene, solids, maps, sky, season, real, trees, quality, keepClear, build };
   const worlds: WorldPart[] = [buildShore(site), fillReef(site)];
 
-  const ground = makeGround(scene, maps, sky);
-  const plants = growPlants(scene, solids, sky, keepClear, HOME_FLORA);
-  const grass = growGrass(scene, maps, sky, quality.grass);
+  if (real) clearForVilla(maps);
+  const ground = makeGround(scene, maps, sky, real);
+  const plants = growPlants(scene, solids, sky, keepClear, HOME_FLORA, trees?.take);
+  // After the plants, so that they stand in the same places for both players
+  const villa = real && trees && buildVilla(scene, solids, sky, real, trees);
+  masons?.finish(trees);
+  const grass = real ? growMeadow(scene, maps, sky, real, quality.grass) : growGrass(scene, maps, sky, quality.grass);
   const weather = makeWeather(scene, sky, season, quality.flakes);
   const sea = fillSea(scene, maps, sky, quality.isRich);
+  const bay = real && makeBay(scene, sky, quality.isRich);
+  const sailing = real && sailBoats(scene, real);
   const beam = makeBeam(scene);
   const halos = makeHalos(scene, lamps);
   const fireflies = makeFireflies(scene);
   const wonders = makeWonders(scene);
+  // On phones, buildings on the other side of the sea are left out: they are a few pixels in the haze
+  const buildings: { mesh: THREE.Mesh; at: THREE.Vector3; radius: number }[] = [];
+  if (realLook.isLight) scene.traverse((mesh) => {
+    if (!(mesh instanceof THREE.Mesh) || mesh instanceof THREE.InstancedMesh || !(mesh.geometry.hasAttribute("rim") || mesh.geometry.hasAttribute("grain"))) return;
+    mesh.updateWorldMatrix(true, false);
+    mesh.geometry.computeBoundingSphere();
+    const { center, radius } = mesh.geometry.boundingSphere!.clone().applyMatrix4(mesh.matrixWorld);
+    buildings.push({ mesh, at: center, radius });
+  });
   let sailSpeed = 0;
   let sailTurn = 0;
   let last = 0;
@@ -174,11 +211,12 @@ export function makeIsland(scene: THREE.Scene, quality: Quality, season: Season,
       const dt = Math.max(0, Math.min(0.1, seconds - last));
       last = seconds;
       sky.update(time, seconds, focus, camera);
-      grass.update(seconds, focus);
+      grass.update(seconds, focus, camera);
       // Neither in the cottage nor under water
       const isUnderSky = focus.y < 200 && camera.position.y > 0;
       weather.update(camera, isUnderSky);
       sea.update(focus, camera);
+      sailing?.update(seconds);
       const dark = sky.uniforms.uDark.value;
       const flicker = 1 + 0.03 * Math.sin(seconds * 11) * Math.sin(seconds * 3.7);
       materials.glow.emissiveIntensity = dark * 1.15 * flicker;
@@ -211,6 +249,9 @@ export function makeIsland(scene: THREE.Scene, quality: Quality, season: Season,
         return Math.hypot(focus.x - x, focus.z - z) < SEEN_WELL;
       };
       plants.setNear(isNear("home"));
+      ground.update(camera.position);
+      for (const { mesh, at, radius } of buildings) mesh.layers.mask = at.distanceTo(camera.position) - radius < BUILDINGS_SEEN ? 1 : 0;
+      trees?.update(camera as THREE.PerspectiveCamera, isNear);
       details.forEach((group) => { group.visible = isNear("home"); });
       worlds.forEach((part) => part.update({ dt, seconds, dark, awake, focus, camera, isNear }));
       fireflies.update(seconds, isUnderSky ? dark : 0, focus);
@@ -238,6 +279,11 @@ export function makeIsland(scene: THREE.Scene, quality: Quality, season: Season,
       materials.plain.dispose();
       materials.glow.dispose();
       worlds.forEach((part) => part.dispose());
+      bay?.dispose();
+      sailing?.dispose();
+      villa?.dispose();
+      masons?.dispose();
+      trees?.dispose();
       [weather, wonders, fireflies, sea, grass, plants, ground, sky, maps].forEach((part) => part.dispose());
     },
   };

@@ -1,12 +1,14 @@
 // The other players on the island: tells them where you are, and shows where they are.
 
 import * as THREE from "three";
-import { Animal, standingStill, type AnimalLook, type Motion } from "../animal/animal";
+import { standingStill, type AnimalLook, type Creature, type Motion } from "../animal/animal";
+import { makeAnimal } from "../animal/make";
 import { LANGUAGE, MessageJoiner, packState, readMessage, splitMessage, type Message, type Outgoing, type SharedLook, type State } from "../rules/messages";
 import type { Marks } from "../rules/progress";
 import { packRecords, type Entry, type Records } from "../rules/records";
 import { Smoother } from "../rules/smoothing";
 import type { Solids } from "../rules/solids";
+import { groundHeight } from "../rules/terrain";
 import type { Seat, Walker } from "../walker";
 import type { Wire } from "./wire";
 
@@ -18,7 +20,7 @@ const wholeLook = (look: SharedLook): AnimalLook => ({ ...look, eyes: null });
 
 /** Another player's animal. It has what a Walker has, so that both can be used the same way. */
 export class Partner {
-  animal: Animal;
+  animal: Creature;
   readonly position = new THREE.Vector3(0, -50, 0);
   readonly motion: Motion = standingStill();
   heading = 0;
@@ -35,8 +37,9 @@ export class Partner {
   private readonly label: THREE.Sprite;
   private readonly euler = new THREE.Euler(0, 0, 0, "YXZ");
 
-  constructor(private readonly scene: THREE.Scene, readonly id: string, readonly name: string, readonly person: string, look: SharedLook) {
-    this.animal = new Animal(wholeLook(look));
+  constructor(private readonly scene: THREE.Scene, readonly id: string, readonly name: string, readonly person: string, look: SharedLook, solids: Solids) {
+    this.motion.floor = (x, z) => Math.max(groundHeight(x, z), solids.floorAt(x, z, this.position.y));
+    this.animal = makeAnimal(wholeLook(look));
     this.animal.group.visible = false;
     this.label = makeLabel(name);
     scene.add(this.animal.group, this.label);
@@ -48,7 +51,7 @@ export class Partner {
 
   setLook(look: SharedLook) {
     this.animal.dispose();
-    this.animal = new Animal(wholeLook(look));
+    this.animal = makeAnimal(wholeLook(look));
     this.scene.add(this.animal.group);
   }
 
@@ -61,7 +64,7 @@ export class Partner {
     this.heading = shown.heading;
     this.isSwimming = shown.isSwimming;
     this.isDiving = shown.isDiving;
-    Object.assign(motion, { speed: shown.speed, turning: shown.turning, isInAir: shown.isInAir, verticalSpeed: shown.verticalSpeed, lookYaw: shown.lookYaw || 0.001 });
+    Object.assign(motion, { speed: shown.speed, turning: shown.turning, isInAir: shown.isInAir, verticalSpeed: shown.verticalSpeed, isSwimming: shown.isSwimming || shown.isDiving, lookYaw: shown.lookYaw || 0.001 });
     // Whoever looks at another tab for a moment has fallen asleep on the island
     motion.pose = this.isAway ? "nap" : shown.pose;
     // Whoever sits and still moves is in a boat: the boat has the speed, and not the paws
@@ -216,7 +219,7 @@ export class Partners {
     if (known && known.name === hello.name) known.setLook(hello.look);
     else {
       known?.dispose();
-      const partner = new Partner(this.scene, id, hello.name || "Your friend", hello.person, hello.look);
+      const partner = new Partner(this.scene, id, hello.name || "Your friend", hello.person, hello.look, this.solids);
       this.all.set(id, partner);
       this.sharing.onArrive(partner);
     }

@@ -2,8 +2,10 @@
 // basket, ropes, a flame, and all that hangs about.
 
 import * as THREE from "three";
+import { randomFrom } from "../rules/random";
 import { Solids } from "../rules/solids";
 import { Builder, type BuildingMaterials } from "../world/builder";
+import { realLook } from "../world/real/mode";
 
 const GORES = 16;
 const PENNANTS = 2.24; // their height above the floor
@@ -19,7 +21,9 @@ export const PLACES = [
   { x: 0.4, z: -0.5, turn: Math.PI + 0.1 }, { x: -0.4, z: -0.5, turn: Math.PI - 0.1 },
 ];
 
-const CREAM = "#fff3dc", CORAL = "#f2785c", ROSE = "#e8557a", DEEP = "#b93a5e", GOLD = "#f2c14e";
+const TOY = { CREAM: "#fff3dc", CORAL: "#f2785c", ROSE: "#e8557a", DEEP: "#b93a5e", GOLD: "#f2c14e" };
+/** Cloth that has seen many summers. */
+const WORN: typeof TOY = { CREAM: "#d9ccb0", CORAL: "#a4543a", ROSE: "#8c3a34", DEEP: "#5c2b2a", GOLD: "#a8843f" };
 
 /** How wide the envelope is, from its mouth (0) to its top (1). */
 function radiusAt(t: number): number {
@@ -29,11 +33,54 @@ function radiusAt(t: number): number {
   return round * WIDEST;
 }
 
+/** Panels sewn together, no two of them bleached alike, and dirt that ran down from the top. */
+function wear(g: CanvasRenderingContext2D, w: number, h: number) {
+  const random = randomFrom(31), rows = 13;
+  for (let i = 0; i < GORES; i++) for (let k = 0; k < rows; k++) {
+    g.fillStyle = random() < 0.5 ? `rgba(255,240,215,${0.1 * random()})` : `rgba(40,25,15,${0.13 * random()})`;
+    g.fillRect((i * w) / GORES, (k * h) / rows, w / GORES + 1, h / rows + 1);
+    g.fillStyle = "rgba(40,25,20,0.22)";
+    g.fillRect((i * w) / GORES, (k * h) / rows, w / GORES, 1.5);
+  }
+  for (let i = 0; i < 1300; i++) {
+    const long = 40 + random() * 260;
+    g.fillStyle = random() < 0.4 ? "rgba(255,245,225,0.028)" : "rgba(50,32,20,0.035)";
+    g.fillRect(random() * w, random() * h - long * 0.3, 1 + random() * 9, long);
+  }
+}
+
+/** Folds that the seams pull into the cloth, as heights. */
+function paintFolds(): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  const [w, h] = [canvas.width = 1024, canvas.height = 512], g = canvas.getContext("2d")!, random = randomFrom(5);
+  g.fillStyle = "#808080";
+  g.fillRect(0, 0, w, h);
+  const gore = w / GORES;
+  for (let i = 0; i < GORES; i++) for (let k = 0; k < 90; k++) {
+    // Short at the seams, slanting down into the middle of a gore
+    const side = random() < 0.5 ? 1 : -1, x = (i + (side > 0 ? 0 : 1)) * gore, y = random() * h, long = gore * (0.15 + random() * 0.4), light = random() < 0.5;
+    const way = g.createLinearGradient(x, 0, x + side * long, 0);
+    way.addColorStop(0, light ? "rgba(255,255,255,0.35)" : "rgba(0,0,0,0.35)");
+    way.addColorStop(1, "rgba(128,128,128,0)");
+    g.strokeStyle = way;
+    g.lineWidth = 1 + random() * 3;
+    g.beginPath();
+    g.moveTo(x, y);
+    g.quadraticCurveTo(x + side * long * 0.5, y + 3, x + side * long, y + 4 + random() * 9);
+    g.stroke();
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.anisotropy = 4;
+  return texture;
+}
+
 /** The cloth: stripes, a zigzag band and two hearts. u goes round, v from the mouth to the top. */
 function paintCloth(): THREE.CanvasTexture {
   const canvas = document.createElement("canvas");
   const [w, h] = [canvas.width = 2048, canvas.height = 1024];
   const g = canvas.getContext("2d")!;
+  const { CREAM, CORAL, ROSE, DEEP, GOLD } = realLook.isOn ? WORN : TOY;
   const gore = w / GORES;
   for (let i = 0; i < GORES; i++) {
     g.fillStyle = [CREAM, CORAL, CREAM, ROSE][i % 4];
@@ -68,20 +115,24 @@ function paintCloth(): THREE.CanvasTexture {
     g.fillStyle = CREAM;
     g.beginPath();
     g.arc(0, 0, 1, 0, Math.PI * 2);
-    g.fill();
-    g.lineWidth = 0.045;
-    g.strokeStyle = GOLD;
-    g.stroke();
+    if (!realLook.isOn) {
+      g.fill();
+      g.lineWidth = 0.045;
+      g.strokeStyle = GOLD;
+      g.stroke();
+    }
     g.fillStyle = ROSE;
     g.beginPath();
     g.moveTo(0, 0.66);
     g.bezierCurveTo(-1.05, -0.05, -0.62, -0.78, 0, -0.3);
     g.bezierCurveTo(0.62, -0.78, 1.05, -0.05, 0, 0.66);
     g.fill();
-    g.fillStyle = "rgba(255,255,255,0.55)";
-    g.beginPath();
-    g.ellipse(-0.31, -0.24, 0.11, 0.17, 0.6, 0, Math.PI * 2);
-    g.fill();
+    if (!realLook.isOn) {
+      g.fillStyle = "rgba(255,255,255,0.55)";
+      g.beginPath();
+      g.ellipse(-0.31, -0.24, 0.11, 0.17, 0.6, 0, Math.PI * 2);
+      g.fill();
+    }
     g.restore();
   }
   // Seams between the gores, and a few across
@@ -90,6 +141,7 @@ function paintCloth(): THREE.CanvasTexture {
   for (let i = 0; i < GORES; i++) g.strokeRect(i * gore, -10, gore, h + 20);
   g.lineWidth = 2;
   for (const v of [0.2, 0.45, 0.78]) g.strokeRect(-10, at(v), w + 20, 0.1);
+  if (realLook.isOn) wear(g, w, h);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.wrapS = THREE.RepeatWrapping;
@@ -98,7 +150,7 @@ function paintCloth(): THREE.CanvasTexture {
 }
 
 function envelopeShape(): THREE.BufferGeometry {
-  const around = GORES * 6, rows = 40;
+  const around = GORES * (realLook.isLight ? 4 : 6), rows = realLook.isLight ? 20 : 40;
   const points: number[] = [], uvs: number[] = [], index: number[] = [];
   for (let j = 0; j <= rows; j++) {
     const t = j / rows;
@@ -137,12 +189,12 @@ function buildBasket(b: Builder) {
   const reeds = ["#c99a5b", "#b98848", "#d6ab6c"];
   b.box(0, 0, 0, wide - 0.04, FLOOR, wide - 0.04, "#9a7040");
   for (let i = 0; i < 6; i++) b.box(-half + 0.2 + i * 0.38, FLOOR, 0, 0.34, 0.015, wide - 0.2, i % 2 ? "#c08f58" : "#b3834d");
-  const rows = 7;
+  const [rows, count] = realLook.isLight ? [4, 6] : [7, 9];
   for (let side = 0; side < 4; side++) {
     b.at(0, 0, 0, (side * Math.PI) / 2, () => {
       // Reeds that go in and out round upright canes
       for (let r = 0; r < rows; r++) {
-        const count = 9, piece = wide / count;
+        const piece = wide / count;
         for (let i = 0; i < count; i++) {
           const out = (i + r) % 2 ? 0.022 : -0.012;
           b.box(-half + (i + 0.5) * piece, 0.04 + (r * high) / rows, half + out, piece + 0.02, high / rows - 0.006, 0.05, reeds[(i * 2 + r + side) % 3]);
@@ -172,6 +224,7 @@ function buildBasket(b: Builder) {
   b.box(0, 2.38, 0, 0.05, 0.05, 0.98, "#6d7079");
   b.tube(0, 2.3, 0, 0.17, 0.21, 0.26, "#8b8f99", {}, 14);
   b.tube(0, 2.56, 0, 0.22, 0.24, 0.05, "#5d5f66", {}, 14);
+  const { CORAL, CREAM, ROSE, GOLD } = realLook.isOn ? WORN : TOY;
   const flags = [CORAL, CREAM, ROSE, GOLD];
   const corner = half - 0.12;
   for (const [sx, sz, tx, tz] of [[-1, 1, 1, 1], [1, -1, -1, -1], [1, 1, 1, -1], [-1, -1, -1, 1]]) {
@@ -195,12 +248,14 @@ function rope(b: Builder, from: THREE.Vector3, to: THREE.Vector3, radius: number
 /** What all balloons share, made once. */
 export class BalloonKit {
   readonly cloth = paintCloth();
+  readonly folds = realLook.isOn ? paintFolds() : null;
   readonly envelope = envelopeShape();
   readonly flame = new THREE.ConeGeometry(0.2, 1.15, 12, 1, true).translate(0, 0.575, 0);
   constructor(readonly materials: BuildingMaterials) {}
 
   dispose() {
     this.cloth.dispose();
+    this.folds?.dispose();
     this.envelope.dispose();
     this.flame.dispose();
   }
@@ -218,7 +273,7 @@ export class BalloonShape {
     const b = new Builder(new Solids());
     buildBasket(b);
     this.basket = b.finish(kit.materials);
-    this.envelope = new THREE.Mesh(kit.envelope, new THREE.MeshStandardMaterial({ map: kit.cloth, emissiveMap: kit.cloth, emissive: "#ffb27a", emissiveIntensity: 0, roughness: 0.62, side: THREE.DoubleSide }));
+    this.envelope = new THREE.Mesh(kit.envelope, new THREE.MeshStandardMaterial({ map: kit.cloth, emissiveMap: kit.cloth, emissive: "#ffb27a", emissiveIntensity: 0, bumpMap: kit.folds, bumpScale: 5, roughness: 0.62, side: THREE.DoubleSide }));
     this.envelope.castShadow = this.envelope.receiveShadow = true;
     this.flames = (["#ff8a2e", "#ffe7a0"] as const).map((color, i) => {
       const flame = new THREE.Mesh(kit.flame, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.75, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false }));

@@ -28,7 +28,17 @@ export const box = (x: number, z: number, width: number, depth: number, bottom: 
 export const post = (x: number, z: number, radius: number, bottom: number, top: number): Solid =>
   ({ x, z, bottom, top, halfWidth: radius, halfDepth: radius, yaw: 0, rise: 0, radius });
 
+/** Things that move by themselves, see physics/physics.ts. */
+export interface LooseThings {
+  floorAt(x: number, z: number, y: number): number;
+  /** How much of its speed an animal keeps while it pushes something, and how far that pushes back. */
+  meet(key: string, heading: number): { ease: number; x: number; z: number };
+  readonly snow: number;
+}
+
 export class Solids {
+  /** Null while nothing on the island is loose. */
+  loose: LooseThings | null = null;
   private readonly cells = new Map<number, Solid[]>();
   readonly all: Solid[] = [];
 
@@ -77,7 +87,7 @@ export class Solids {
 
   /** The highest surface here that something at height y can stand on, or -Infinity. */
   floorAt(x: number, z: number, y: number): number {
-    let floor = -Infinity;
+    let floor = this.loose?.floorAt(x, z, y) ?? -Infinity;
     for (const solid of this.near(x, z)) {
       const [lx, lz] = toLocal(solid, x, z);
       const isOver = solid.radius
