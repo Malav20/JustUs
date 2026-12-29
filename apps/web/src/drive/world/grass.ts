@@ -2,17 +2,16 @@
 // other side of the field when you leave it behind. The graphics card does all of that by itself.
 
 import * as THREE from "three";
-import type { Ground } from "../rules/ground.ts";
+import type { HeightMap, Land } from "../rules/ground.ts";
 import { dice } from "../rules/forest.ts";
-import { trenchAt } from "../rules/tunnel.ts";
 import { LAND_LIGHT, addLandLight, type LandLight } from "./land-light";
+import { HEIGHT_STEP as STEP } from "../rules/height-map.ts";
 import { FIELD, NOISE } from "./ground-look";
 
 /** One field of tufts around the eye. reach: metres. per: how many on a square metre. */
 interface Field { reach: number; from: number; per: number; cards: number; wide: number }
 export type GrassQuality = Field[];
 
-const STEP = 4; // metres between the heights of the land, as in shapes.ts
 const HIGHEST = 0.5; // metres, what white means in the picture
 
 export class Grass {
@@ -20,17 +19,7 @@ export class Grass {
   private readonly things: { dispose(): void }[] = [];
   private readonly time = { value: 0 };
 
-  constructor(ground: Ground, light: LandLight, fields: GrassQuality) {
-    const { fine } = ground.place.lands[0], nx = Math.round((fine.x[1] - fine.x[0]) / STEP) + 1, nz = Math.round((fine.z[1] - fine.z[0]) / STEP) + 1;
-    // Red: how high. Green: 1 where the land is dug out behind the mouth of a tunnel, so that no grass hangs in the air there
-    const heights = new Float32Array(nx * nz * 2);
-    for (let i = 0; i < nz; i++) for (let j = 0; j < nx; j++) {
-      const x = fine.x[0] + j * STEP, z = fine.z[0] + i * STEP;
-      heights[(i * nx + j) * 2] = ground.heightAt(x, z);
-      if (!ground.tunnels.some((tunnel) => trenchAt(tunnel, x, z) !== null)) continue;
-      // The four squares that this corner belongs to
-      for (const [up, left] of [[0, 0], [0, 1], [1, 0], [1, 1]]) if (i >= up && j >= left) heights[((i - up) * nx + j - left) * 2 + 1] = 1;
-    }
+  constructor(fine: Land["fine"], { heights, wide: nx, deep: nz }: HeightMap, light: LandLight, fields: GrassQuality, isCoast = false) {
     const high = new THREE.DataTexture(heights, nx, nz, THREE.RGFormat, THREE.FloatType);
     high.needsUpdate = true;
     this.things.push(high);
@@ -84,7 +73,7 @@ export class Grass {
             float kind = floor(own.w * 2.0) + (tall > 0.22 && fract(own.z * 7.0) > 0.62 ? 2.0 : 0.0);
             vAt = vec2((min(kind, 3.0) + 0.02 + side * 0.96) / 4.0, position.y);
             vSpot = transformed;
-            vGround = field0(spot, vec3(0.0771, 0.1108, 0.0318)) * mix(0.95, 1.22, position.y) * (0.9 + 0.2 * fract(own.w * 13.0));`)
+            vGround = ${isCoast ? "coast0(spot, " : "("}field0(spot, vec3(0.0771, 0.1108, 0.0318))) * mix(0.95, 1.22, position.y) * (0.9 + 0.2 * fract(own.w * 13.0));`)
           .replace("#include <project_vertex>", "vec4 mvPosition = viewMatrix * vec4(transformed, 1.0);\ngl_Position = projectionMatrix * mvPosition;")
           .replace("#include <worldpos_vertex>", "vec4 worldPosition = vec4(transformed, 1.0);");
         shader.fragmentShader = `uniform sampler2D uTufts;\nvarying vec3 vSpot, vGround;\nvarying vec2 vAt;\n${LAND_LIGHT}\n${shader.fragmentShader}`
@@ -97,7 +86,7 @@ export class Grass {
           .replace("#include <normal_fragment_begin>", THREE.ShaderChunk.normal_fragment_begin.replace("gl_FrontFacing ? 1.0 : - 1.0", "1.0"));
         addLandLight(shader, light, THREE.ShaderChunk.lights_fragment_begin, 0.12);
       };
-      look.customProgramCacheKey = () => `grass ${reach} ${from} ${wide}`;
+      look.customProgramCacheKey = () => `grass ${reach} ${from} ${wide} ${light.x} ${light.z}`;
       const mesh = new THREE.Mesh(shape, look);
       mesh.frustumCulled = false;
       mesh.receiveShadow = true;

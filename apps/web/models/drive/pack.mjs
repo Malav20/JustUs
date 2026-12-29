@@ -35,9 +35,10 @@ function weld(rows, count, columns) {
 /**
  * rows: numbers for each corner of each triangle. allowed: metres that a surface may move. isShiny: paint
  * and glass, where a wrong direction shows. isFree: may also close gaps and seams to save triangles.
+ * bend: how far off a surface may face when the place is off by as much as allowed.
  * hasOwnColors: has a picture and colours too. Returns null when nothing is left. scale: metres that the largest whole number stands for. dark: how much light the darkest corner keeps.
  */
-export function shape(rows, { name, hasPicture, isColored, hasOwnColors, allowed, isShiny, isClear, isFree, scale, dark }) {
+export function shape(rows, { name, hasPicture, isColored, hasOwnColors, allowed, isShiny, isClear, isFree, scale, dark, bend = isShiny ? 0.05 : 0.18 }) {
   const count = rows.length / WIDTH;
   const { remap, unique } = weld(rows, count, [[0, 1e-5], [1, 1e-5], [2, 1e-5], [3, 0.02], [4, 0.02], [5, 0.02], ...(hasPicture ? [[6, 1e-4], [7, 1e-4], ...(hasOwnColors ? [[8, 0.002], [9, 0.002], [10, 0.002]] : [])] : [[12, 0.01], [13, 0.01], [8, 0.004], [9, 0.004], [10, 0.004]])]);
   const vertices = new Float32Array(unique * WIDTH), shade = new Float32Array(unique), times = new Float32Array(unique);
@@ -53,7 +54,7 @@ export function shape(rows, { name, hasPicture, isColored, hasOwnColors, allowed
     extra.set([vertices[i * WIDTH + 3], vertices[i * WIDTH + 4], vertices[i * WIDTH + 5], shade[i] / times[i], hasPicture ? vertices[i * WIDTH + 6] : 0, hasPicture ? vertices[i * WIDTH + 7] : 0], i * 6);
   }
   // On paint and glass a wrong direction shows in the reflection long before a wrong place does
-  const straight = allowed / (isShiny ? 0.05 : 0.18);
+  const straight = allowed / bend;
   const [fewer] = MeshoptSimplifier.simplifyWithAttributes(index, position, 3, extra, 6, [straight, straight, straight, allowed / 0.4, allowed / 0.02, allowed / 0.02], null, 0, allowed, ["ErrorAbsolute", "Prune", ...(isFree ? ["Permissive"] : [])]);
   if (!fewer.length) return null; // too small to be seen
   index = new Uint32Array(fewer);

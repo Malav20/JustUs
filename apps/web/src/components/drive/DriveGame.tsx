@@ -8,7 +8,8 @@ import { TabWire } from "@/call/wire";
 import { CallWindow } from "@/components/call/CallWindow";
 import { lastParty, playAs, rememberParty, whoAmI } from "@/components/cats/saved";
 import { TurnPhone } from "@/components/cats/TurnPhone";
-import { startDrive, type CarChoice, type Drive, type PlaceId } from "@/drive/engine";
+import { startDrive, type CarChoice, type Drive } from "@/drive/engine";
+import { toPlace, type PlaceId } from "@/drive/rules/starts";
 import { mayTilt } from "@/drive/input";
 import { findCar } from "@/drive/rules/cars";
 import { needsFreshPage } from "@/components/fresh-page";
@@ -31,7 +32,7 @@ interface Running { drive: Drive; id: string; party: PartySettings; choice: CarC
  * The car game.
  *
  * In development, the address takes options: ?pair=1 shows two players side by side, ?touch the
- * controls of a phone or tablet, ?car=bmw a car, ?place=city where, ?in=1 drives at once.
+ * controls of a phone or tablet, ?car=bmw a car, ?place=coast where (see rules/starts.ts), ?in=1 drives at once.
  */
 export default function DriveGame() {
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -62,7 +63,7 @@ export default function DriveGame() {
       rememberParty(party);
       const id = options.has("as") ? Math.random().toString(36).slice(2, 12) : callerId();
       const mine = loadCar(party.name), choice = options.has("car") ? { ...mine, car: findCar(options.get("car")!).id } : mine;
-      const settings = loadDriving(touch), place: PlaceId = options.has("place") ? (options.get("place") === "city" ? "city" : "circuit") : loadPlace();
+      const settings = loadDriving(touch), place: PlaceId = options.has("place") ? toPlace(options.get("place")) : loadPlace();
       try {
         const drive = await startDrive(canvas.current, {
           id, choice, place, settings, volume: settings.volume, bests: loadBests(), onBests: saveBests, isTouch: touch, isMouseLook: loadMouseLook(),

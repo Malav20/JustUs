@@ -4,7 +4,8 @@ import { Camera, CameraOff, Mic, MicOff } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { NamePicker } from "@/components/NamePicker";
-import type { CarChoice, Drive, PlaceId } from "@/drive/engine";
+import type { CarChoice, Drive } from "@/drive/engine";
+import { PLACES, type PlaceId } from "@/drive/rules/starts";
 import { withEmoji } from "@/lib/party";
 import { CarPicker } from "./CarPicker";
 import { hasSeenHomeHint, rememberHomeHint } from "./saved";
@@ -65,7 +66,7 @@ export function Garage({ drive, name, onName, choice, onChoice, place, onPlace, 
           <div className="flex flex-col gap-4 phone:gap-3">
           <div className={isNaming ? "phone:order-2" : ""}><CarPicker choice={choice} onChoice={onChoice} isShort /></div>
           <div role="group" aria-label="Where to drive" className={`flex rounded-xl bg-white/10 p-1 ${isNaming ? "phone:order-1" : "phone:-order-1"}`}>
-            {([["circuit", "Circuit"], ["city", "City"]] as const).map(([id, text]) => (
+            {PLACES.map(([id, text]) => (
               <button key={id} type="button" aria-pressed={id === place} onClick={() => onPlace(id)} className={`min-h-[44px] flex-1 rounded-lg px-2 text-[15px] font-semibold ${id === place ? "bg-white text-slate-950" : "text-slate-200 hover:bg-white/10"}`}>{text}</button>
             ))}
           </div>

@@ -20,6 +20,10 @@ export interface Land {
   fine: { x: [number, number]; z: [number, number] };
 }
 
+/** For each point two numbers: how high it is, and 1 where the land is dug out behind the mouth of a tunnel, so that no
+ * grass hangs in the air there. */
+export interface HeightMap { heights: Float32Array; wide: number; deep: number }
+
 export interface Place {
   id: string;
   name: string;
@@ -29,6 +33,11 @@ export interface Place {
   lands: Land[];
   city?: CityPlan;
   hills(x: number, z: number): number;
+  /** The height of the sea, and what lies where it isn't grass: sand at the beach, bare rock at the cliffs. */
+  sea?: number;
+  cover?(x: number, z: number): "sand" | "rock" | null;
+  /** How much of a wood is there, or null where the usual rule holds. */
+  wood?(x: number, z: number): number | null;
   /** Areas without trees. */
   clearings?: { x: number; z: number; wide: number; deep: number }[];
   /** Walls instead of rails: pieces of 4 metres. Their front is to the left of the way from here to there. */
@@ -39,6 +48,8 @@ export interface Place {
   over?: { model: string; along: number }[];
   /** Where cars start, one after the other. */
   starts: { x: number; z: number; heading: number }[];
+  /** And at other places of the same world, by name. */
+  more?: Record<string, { x: number; z: number; heading: number }[]>;
 }
 
 const BESIDE = 7; // the land goes on as flat as the road for this far
@@ -46,6 +57,7 @@ const FADE = 9; // metres in which the lean of a road fades out beside it
 const UNDER = 0.16; // how much lower the land is under a road and the level ground beside it
 const SLOPE = 30; // and then needs this far to become a hill again
 const STEEP = 9, NARROW = 3; // the same two where a road goes into a tunnel: a narrow cutting
+const DECK = 1.6; // how far a bridge goes on beside its road
 const YARDS = 20; // level ground behind the last houses of the city
 const smooth = (t: number) => { const c = Math.max(0, Math.min(1, t)); return c * c * (3 - 2 * c); };
 
@@ -54,6 +66,7 @@ export class Ground {
   readonly roads: Road[];
   readonly city: City | null;
   readonly tunnels: Tunnel[];
+  readonly bridges: Road[];
   readonly streetThings: CityThing[];
   readonly streetTrees: CityTree[];
   private readonly flats = new Map<Road, { x: number; z: number; wide: number }[]>();
@@ -64,6 +77,7 @@ export class Ground {
     this.city = place.city ? new City(place.city) : null;
     ({ things: this.streetThings, trees: this.streetTrees } = this.city ? fillCity(this.city) : { things: [], trees: [] });
     this.tunnels = this.roads.flatMap((road) => (road.tunnel ? [{ road, from: road.tunnel[0], to: road.tunnel[1] }] : []));
+    this.bridges = this.roads.filter((road) => road.bridge);
     for (const road of this.roads) {
       const list: { x: number; z: number; wide: number }[] = [], every = Math.max(1, Math.round(6 / road.spacing));
       for (let i = 0; i < road.count; i += every) for (const side of [0, 1] as const) {
@@ -80,8 +94,22 @@ export class Ground {
     return dx > 0 && dz > 0 ? Math.hypot(dx, dz) : Math.max(dx, dz);
   }
 
-  /** The hill over a tunnel, not the road in it: see floorAt. */
+  /** The hill over a tunnel, not the road in it: see floorAt. But a bridge, not the water under it. */
   heightAt(x: number, z: number): number {
+    return this.deckAt(x, z) ?? this.hillAt(x, z);
+  }
+
+  /** How high the bridge is there, if there is one. */
+  deckAt(x: number, z: number): number | null {
+    for (const road of this.bridges) {
+      const spot = road.find(x, z);
+      if (spot && Ground.within(road.bridge, spot.along) > 0 && Math.abs(spot.across) < spot.half + DECK) return spot.height;
+    }
+    return null;
+  }
+
+  /** The ground without bridges. */
+  private hillAt(x: number, z: number): number {
     const { city } = this, outside = city ? city.outside(x, z) : Infinity;
     if (outside <= 0) return city!.heightAt(x, z);
     let height = this.place.hills(x, z);
@@ -96,7 +124,7 @@ export class Ground {
       const spot = road.find(x, z);
       if (!spot) continue;
       const out = Math.abs(spot.across) - spot.half, deep = Ground.depth(road, spot.along);
-      if (deep > 0) continue; // under the hill
+      if (deep > 0 || Ground.within(road.bridge, spot.along) > 0) continue; // under the hill, or over the water
       const open = smooth(-deep / 60);
       let share = 1 - smooth((out - NARROW - (BESIDE - NARROW) * open) / (STEEP + (SLOPE - STEEP) * open));
       // Beside gravel the land stays flat up to the barrier, or a car would jump over it. As these are round
@@ -122,7 +150,11 @@ export class Ground {
 
   /** How far a place on a road is inside its tunnel. Negative before it. */
   private static depth({ tunnel }: Road, along: number): number {
-    return tunnel ? Math.min(along - tunnel[0], tunnel[1] - along) : -Infinity;
+    return Ground.within(tunnel, along);
+  }
+
+  private static within(part: [number, number] | null, along: number): number {
+    return part ? Math.min(along - part[0], part[1] - along) : -Infinity;
   }
 
   /** What is under something at this height: in a tunnel the road, not the hill above it. */
@@ -153,8 +185,8 @@ export class Ground {
       if (trench !== null) return trench;
     }
     if (this.city && this.city.outside(x, z) < 3) return this.city.plan.y - 0.35;
-    const height = this.heightAt(x, z), road = this.nearest(x, z);
-    if (!road || this.outsidePads(x, z) < 5) return height;
+    const height = this.hillAt(x, z), road = this.nearest(x, z);
+    if (!road || Ground.within(road.road.bridge, road.along) > 0 || this.outsidePads(x, z) < 5) return height;
     const out = Math.abs(road.across) - road.half, i = road.road.step(Math.round(road.along / road.road.spacing), 0);
     return height - UNDER * (1 - smooth((out - runOff(road.road, i, road.across > 0 ? 1 : 0) + 4) / 3.5));
   }
@@ -178,7 +210,9 @@ export class Ground {
       if (cover === "gravel") isGravel = true;
     }
     if (this.isPaved(x, z)) return SURFACES.asphalt;
-    return isGravel ? SURFACES.gravel : SURFACES.grass;
+    if (this.deckAt(x, z) !== null) return SURFACES.concrete;
+    const cover = this.place.cover?.(x, z);
+    return isGravel || cover === "rock" ? SURFACES.gravel : cover === "sand" ? SURFACES.sand : SURFACES.grass;
   }
 
   isPaved(x: number, z: number): boolean {
@@ -199,7 +233,7 @@ export class Ground {
     return best;
   }
 
-  /** Where to put a car back on the road: the middle of the nearest one, or of a lane in the city. */
+  /** Where to put a car back on the road: the middle of the nearest one, or of a lane in the city and on the highway. */
   wayBack(x: number, z: number, heading: number): { x: number; z: number; heading: number } | null {
     if (this.city && this.city.outside(x, z) < 12) return this.city.laneAt(x, z, heading);
     let best: RoadSpot | null = null;
@@ -207,8 +241,16 @@ export class Ground {
       const spot = road.find(x, z);
       if (spot && (!best || Math.abs(spot.across) - spot.half < Math.abs(best.across) - best.half)) best = spot;
     }
-    if (!best) return null;
-    const at = best.road.at(best.along);
-    return { x: at.x, z: at.z, heading: at.heading + (Math.cos(at.heading - heading) < 0 ? Math.PI : 0) };
+    // Out at sea, say, no road is close: then the nearest of all, but not inside a tunnel
+    let on = best ? { road: best.road, along: best.along } : null, least = Infinity;
+    if (!on) for (const road of this.roads) for (let along = 0; along <= road.length; along += 8) {
+      const at = road.at(along), away = (at.x - x) ** 2 + (at.z - z) ** 2;
+      if (away < least && Ground.depth(road, along) < 0) [on, least] = [{ road, along }, away];
+    }
+    if (!on) return null;
+    const { road, along } = on, middle = road.at(along), isBack = Math.cos(middle.heading - heading) < 0;
+    // The middle of the highway is a barrier
+    const at = road.kind === "highway" ? road.at(along, (isBack ? -0.5 : 0.5) * road.half[road.step(Math.round(along / road.spacing), 0)]) : middle;
+    return { x: at.x, z: at.z, heading: middle.heading + (isBack ? Math.PI : 0) };
   }
 }

@@ -33,7 +33,8 @@ export const LAND_LIGHT = /* glsl */ `
   vec2 landAt(vec3 spot) { return vec2(spot.x - uLand.z, uLand.w - spot.z) / (2.0 * uLand.x) + 0.5; }`;
 
 /** shine: how much it mirrors. Blades of grass hide each other's shine. */
-export function addLandLight(shader: Shader, { pictures, x, z, reach, shadowReach }: LandLight, chunk: string, shine = 1) {
+export function addLandLight(shader: Shader, { pictures, x, z, reach, shadowReach }: LandLight, chunk: string, shine: number | string = 1) {
+  const much = typeof shine === "number" ? shine.toFixed(2) : shine;
   Object.assign(shader.uniforms, { uLandSun: { value: pictures.sun }, uLandMore: { value: pictures.more }, uLand: { value: [reach, shadowReach, x, z] } });
   const lights = chunk.replace("getSunLightInfo( sunLight, directLight );", /* glsl */ `getSunLightInfo( sunLight, directLight );
       directLight.color *= mix(1.0, texture2D(uLandSun, landAt(vSpot)).r, smoothstep(uLand.y * 0.72, uLand.y * 0.95, vViewPosition.z));`);
@@ -41,6 +42,6 @@ export function addLandLight(shader: Shader, { pictures, x, z, reach, shadowReac
   shader.fragmentShader = shader.fragmentShader.replace("#include <lights_fragment_begin>", lights).replace("#include <aomap_fragment>", /* glsl */ `
     float skyLight = texture2D(uLandMore, landAt(vSpot)).r;
     reflectedLight.indirectDiffuse *= skyLight;
-    reflectedLight.indirectSpecular *= skyLight * ${shine.toFixed(2)};
-    reflectedLight.directSpecular *= ${shine.toFixed(2)};`);
+    reflectedLight.indirectSpecular *= skyLight * ${much};
+    reflectedLight.directSpecular *= ${much};`);
 }

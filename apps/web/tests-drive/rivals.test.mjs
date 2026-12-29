@@ -11,10 +11,10 @@ import { lineUp } from "../src/drive/rules/line-up.ts";
 import { isCar, packCar, readMessage } from "../src/drive/rules/messages.ts";
 import { gridPlace, placeName } from "../src/drive/rules/race.ts";
 import { racingLine, speedsFor } from "../src/drive/rules/racing-line.ts";
-import { makeWorld } from "./drive.mjs";
+import { bakedLand, makeWorld } from "./drive.mjs";
 
 const ground = new Ground(CIRCUIT), [course] = ground.roads, line = racingLine(course), world = makeWorld();
-new LandBodies(world, ground, makeShapes(ground));
+new LandBodies(world, ground, makeShapes(ground, await bakedLand()));
 const START = course.find(...Object.values((({ x, z }) => ({ x, z }))(ground.place.things.find(({ model }) => model === "gantry")))).along;
 
 /** Puts drivers on the grid, and lets them race for a lap. */

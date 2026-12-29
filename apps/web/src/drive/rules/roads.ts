@@ -18,10 +18,14 @@ export interface RoadPlan {
   points: RoadPoint[];
   isClosed: boolean;
   width: number;
-  /** A race track has kerbs, gravel and rails. */
-  kind: "track" | "street";
+  /** A race track has kerbs, gravel and rails. A highway has a barrier in its middle. */
+  kind: "track" | "street" | "highway";
   /** Where it goes through a tunnel: metres from its start. */
   tunnel?: [from: number, to: number];
+  /** And over a bridge. */
+  bridge?: [from: number, to: number];
+  /** Where the line goes on before its first and after its last point, on the roads that it joins end to end. */
+  lead?: [before?: RoadPoint, after?: RoadPoint];
 }
 
 /** Where something is, seen from a road. */
@@ -55,6 +59,7 @@ export class Road {
   readonly kind: RoadPlan["kind"];
   readonly isClosed: boolean;
   readonly tunnel: [from: number, to: number] | null;
+  readonly bridge: [from: number, to: number] | null;
   readonly length: number;
   readonly count: number;
   readonly x: Float64Array;
@@ -77,9 +82,11 @@ export class Road {
     this.kind = plan.kind;
     this.isClosed = plan.isClosed;
     this.tunnel = plan.tunnel ?? null;
+    this.bridge = plan.bridge ?? null;
     const { points, isClosed } = plan;
     const n = points.length;
-    const point = (i: number) => (isClosed ? points[((i % n) + n) % n] : points[Math.max(0, Math.min(n - 1, i))]);
+    const [before, after] = plan.lead ?? [];
+    const point = (i: number) => (isClosed ? points[((i % n) + n) % n] : (i < 0 && before) || (i >= n && after) || points[Math.max(0, Math.min(n - 1, i))]);
 
     // Many small steps first, then samples at equal distances
     const fine: number[][] = [];
@@ -124,6 +131,8 @@ export class Road {
     // It leans little by little: a road that tips over quickly throws a fast car about
     const leans = this.curve.map((curve) => Math.max(-MOST_LEAN, Math.min(MOST_LEAN, curve * LEAN)));
     const lean = this.blur(leans, 20);
+    // The next road goes on level
+    if (!isClosed) lean.forEach((value, i) => { lean[i] = value * smooth((Math.min(i, this.count - 1 - i) * spacing) / 45); });
     for (let i = 0; i < this.count; i++) this.bank[i] = Number.isNaN(given[i]) ? lean[i] : Math.tan((given[i] * Math.PI) / 180) * Math.sign(lean[i] || 1);
     for (let i = 0; i < this.count; i++) this.bank[i] += tilt[i];
 

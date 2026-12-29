@@ -82,20 +82,23 @@ interface Strip {
   on: "road" | "land";
 }
 
+/** Whether one road goes on where the other ends. */
+const isJoined = (a: Road, b: Road): boolean => [0, a.count - 1].some((i) => [0, b.count - 1].some((j) => Math.hypot(a.x[i] - b.x[j], a.z[i] - b.z[j]) < 1));
+
 /** A band along a road. */
 export function stripShape(ground: Ground, road: Road, { profile, isOn, on }: Strip): Shape {
   const positions: number[] = [], place: number[] = [], index: number[] = [];
   const rows = road.isClosed ? road.count + 1 : road.count;
-  // Where a road joins a race track, it goes underneath: the track has no edges across it
-  const [main] = ground.roads;
-  const under = (x: number, z: number) => {
-    const spot = road.kind === "track" ? null : main.find(x, z);
-    return spot && main.kind === "track" && Math.abs(spot.across) < spot.half + VERGE ? spot.height - 0.03 : Infinity;
-  };
+  // Where a road joins another one from the side, it goes underneath: the other has no edges across it
+  const mains = road.kind === "track" ? [] : ground.roads.slice(0, ground.roads.indexOf(road)).filter((other) => (other.kind === "track" || road.id === "pass" || road.id.startsWith("yard")) && !isJoined(other, road));
+  const under = (x: number, z: number) => Math.min(Infinity, ...mains.map((main) => {
+    const spot = main.find(x, z);
+    return spot && Math.abs(spot.across) < spot.half + (main.kind === "track" ? VERGE : 0) ? spot.height - 0.03 : Infinity;
+  }));
   let before = -1;
   for (let k = 0; k < rows; k++) {
     const i = road.step(k, 0), along = k * road.spacing;
-    if ((isOn && !isOn(i)) || (on === "land" && road.tunnel && along > road.tunnel[0] && along < road.tunnel[1])) {
+    if ((isOn && !isOn(i)) || (on === "land" && [road.tunnel, road.bridge].some((part) => part && along > part[0] && along < part[1]))) {
       before = -1;
       continue;
     }
@@ -127,6 +130,15 @@ export const roadShape = (ground: Ground, road: Road): Shape =>
       return [[-wide - 0.25, -0.2], [-wide, ROAD_LIFT], ...points, [wide, ROAD_LIFT], [wide + 0.25, -0.2]];
     },
   });
+
+/** The bridge itself: what the road lies on, its two edges and its underside. */
+export const deckShape = (ground: Ground, road: Road): Shape => {
+  const [from, to] = road.bridge!;
+  return stripShape(ground, road, {
+    on: "road", isOn: (i) => i * road.spacing > from - 16 && i * road.spacing < to + 16,
+    profile: (i) => { const wide = road.half[i] + 1.05; return [[-6, -2.9], [-wide, -1.3], [-wide, 0], [-wide + 1.2, 0], [wide - 1.2, 0], [wide, 0], [wide, -1.3], [6, -2.9], [-6, -2.9]]; },
+  });
+};
 
 /** The level ground beside a road. It goes on from the asphalt at the same height and with the same lean, out to
  * behind the barriers, as at a real circuit: whoever runs wide rolls out, without a step. */

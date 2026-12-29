@@ -19,8 +19,8 @@ export interface CityPlan {
   across: StreetPlan[];
   /** The large roundabout, at a crossing of the grid. */
   circle: { x: number; z: number; radius: number; island: number };
-  /** Where the road from outside meets the ring, on its west side. */
-  gate: { z: number; width: number };
+  /** Where the roads from outside meet the ring: how far south on its west side, how far east on its north side. */
+  gates: { west: { at: number; width: number }; north: { at: number; width: number } };
   /** Rows from north to south, one letter for each block. The same letter side by side means one large block. */
   map: string[];
   uses: Record<string, BlockUse>;
@@ -167,10 +167,10 @@ export class City {
 
   /** How far a place is on a pavement, counted from the kerb. Negative on the street. */
   walkAt(x: number, z: number): number {
-    const { circle, gate, ring } = this.plan, out = this.beyondRing(x, z);
+    const { circle, gates: { west, north }, ring } = this.plan, out = this.beyondRing(x, z);
     if (out > 0) {
       // Where the road comes in, there is no kerb
-      const mouth = x < ring.x[0] ? Math.abs(z - gate.z) - gate.width / 2 : Infinity;
+      const mouth = x < ring.x[0] ? Math.abs(z - west.at) - west.width / 2 : z < ring.z[0] ? Math.abs(x - north.at) - north.width / 2 : Infinity;
       if (mouth >= FILLET) return out;
       const a = FILLET - out, b = FILLET - mouth;
       return mouth <= 0 ? mouth - 0.01 : a > 0 && b > 0 ? FILLET - Math.hypot(a, b) : Math.min(out, mouth);
@@ -290,17 +290,19 @@ export function blockOutline(block: Block, { circle }: CityPlan): Outline {
   return { points, isClosed: true };
 }
 
-/** The kerb outside the ring: from the road that comes in, all the way round, and back to it. */
-export function outerOutline({ ring, gate }: CityPlan): Outline {
+/** The kerb outside the ring: from one road that comes in to the other, and back. */
+export function outerOutlines({ ring, gates }: CityPlan): Outline[] {
   const h = ring.width / 2, r = ring.radius + h, x0 = ring.x[0] - h, x1 = ring.x[1] + h, z0 = ring.z[0] - h, z1 = ring.z[1] + h;
-  const south = gate.z + gate.width / 2, north = gate.z - gate.width / 2;
+  const south = gates.west.at + gates.west.width / 2, north = gates.west.at - gates.west.width / 2, east = gates.north.at + gates.north.width / 2, west = gates.north.at - gates.north.width / 2;
   // Against the clock, so that the inside of the pavement is on the left here too
-  return { isClosed: false, points: [
+  return [{ isClosed: false, points: [
     ...arc(x0 - FILLET, south + FILLET, FILLET, -Math.PI / 2, 0),
     ...arc(x0 + r, z1 - r, r, Math.PI, Math.PI / 2, 2), ...arc(x1 - r, z1 - r, r, Math.PI / 2, 0, 2),
-    ...arc(x1 - r, z0 + r, r, 0, -Math.PI / 2, 2), ...arc(x0 + r, z0 + r, r, -Math.PI / 2, -Math.PI, 2),
+    ...arc(x1 - r, z0 + r, r, 0, -Math.PI / 2, 2), ...arc(east + FILLET, z0 - FILLET, FILLET, Math.PI / 2, Math.PI),
+  ] }, { isClosed: false, points: [
+    ...arc(west - FILLET, z0 - FILLET, FILLET, 0, Math.PI / 2), ...arc(x0 + r, z0 + r, r, -Math.PI / 2, -Math.PI, 2),
     ...arc(x0 - FILLET, north - FILLET, FILLET, 0, Math.PI / 2),
-  ] };
+  ] }];
 }
 
 /** The planted strips of the avenue: straight sides and round ends. */

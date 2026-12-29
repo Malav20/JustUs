@@ -1,7 +1,7 @@
 // The city's ground as triangles: streets, kerbs, pavements, lawns. The picture draws them and the wheels roll on them.
 
 import { ShapeUtils, Vector2 } from "three";
-import { KERB_RAMP, KERB_UP, LOT_EDGE, OUTER, PARK_EDGE, STONE, blockOutline, islandOutline, medianOutline, outerOutline, type City, type Outline } from "./city.ts";
+import { KERB_RAMP, KERB_UP, LOT_EDGE, OUTER, PARK_EDGE, STONE, blockOutline, islandOutline, medianOutline, outerOutlines, type City, type Outline } from "./city.ts";
 import type { Shape } from "./shapes.ts";
 
 /** Streets have a second list of numbers: how long the piece is, and what it is like (see STREET in world/city-ground.ts). */
@@ -81,11 +81,13 @@ const walk = (to: number): [number, number, number][] => [[STONE, KERB_UP, 0], [
 export function cityShapes(city: City): CityShapes {
   const { plan } = city, { y } = plan;
   const floor = new Builder(), kerbs = new Builder(), walks = new Builder(), lawns = new Builder(), lots = new Builder();
-  const outer = edges(outerOutline(plan));
-  fill(floor, [...outer, outer[0]], 0, y, () => [0, 0, 0]);
-  band(kerbs, outer, y, 0, KERB);
-  // It reaches under the houses, where the land begins
-  band(walks, outer, y, 0, [...walk(OUTER), [OUTER + 3.5, KERB_UP - 0.01, 0], [OUTER + 3.8, -0.4, 0]]);
+  const outer = outerOutlines(plan).map(edges), all = outer.flat();
+  fill(floor, [...all, all[0]], 0, y, () => [0, 0, 0]);
+  for (const line of outer) {
+    band(kerbs, line, y, 0, KERB);
+    // It reaches under the houses, where the land begins
+    band(walks, line, y, 0, [...walk(OUTER), [OUTER + 3.5, KERB_UP - 0.01, 0], [OUTER + 3.8, -0.4, 0]]);
+  }
 
   for (const block of city.blocks) {
     const line = edges(blockOutline(block, plan)), middle = { x: (block.x[0] + block.x[1]) / 2, z: (block.z[0] + block.z[1]) / 2 };

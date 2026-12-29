@@ -31,6 +31,7 @@ export interface Tree {
 
 const GAP = 7.6; // metres between two trees in a wood, about
 const EDGE = 21; // metres from a road to the first tree
+const NEAR_EDGE: Record<string, number> = { pass: 6.5, coast: 9, highway: 13 }; // in the north they come closer
 
 /** How much of a wood is here: above 0 trees grow. */
 function wood(x: number, z: number): number {
@@ -51,17 +52,18 @@ function woods(ground: Ground, land: Land, seed: number): Tree[] {
     // Always the same number of throws, so that a change here doesn't move the trees there
     const [a, b, own, which, big, turn] = [roll(), roll(), roll(), roll(), roll(), roll()];
     const x = land.x - land.reach * 0.98 + (j + a) * GAP, z = land.z - land.reach * 0.98 + (i + b) * GAP;
-    const density = wood(x, z);
+    const density = place.wood?.(x, z) ?? wood(x, z);
     if (density < -0.13) continue;
     const isEdge = density < 0.1;
     if (own > (isEdge ? 0.3 : Math.min(0.94, 0.55 + density))) continue;
     if (city && city.outside(x, z) < 26) continue;
     if (ground.outsidePads(x, z) < 14 || inClearing(x, z, 5)) continue;
     const spot = ground.nearest(x, z), away = spot ? Math.abs(spot.across) - spot.half : 99;
-    if (away < EDGE + 5 * big) continue;
+    const edge = (spot && NEAR_EDGE[spot.road.id]) ?? EDGE;
+    if (away < edge + 5 * big || ground.deckAt(x, z) !== null) continue;
     // Spruces keep together, and so do beeches
     const isSpruce = Math.sin(x * 0.0068 + 2.1) + Math.cos(z * 0.0081 + x * 0.002) + (which - 0.5) * 1.1 > 0.12;
-    const kind = isEdge || (away < EDGE + 16 && which < 0.35) ? BUSH : isSpruce ? (which < 0.55 ? 0 : 1) : which < 0.45 ? 2 : which < 0.8 ? 3 : 4;
+    const kind = isEdge || (away < edge + 16 && which < 0.35) ? BUSH : isSpruce ? (which < 0.55 ? 0 : 1) : which < 0.45 ? 2 : which < 0.8 ? 3 : 4;
     const size = kind === BUSH ? 0.55 + 0.75 * big : 0.72 + 0.55 * big;
     trees.push({ x, y: ground.heightAt(x, z) - 0.12, z, kind, size, turn: turn * 2 * Math.PI, own: roll() });
   }

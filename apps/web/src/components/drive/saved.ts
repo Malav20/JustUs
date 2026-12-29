@@ -1,7 +1,8 @@
 // What this device remembers of the car game.
 
 import { read, write } from "@/components/cats/saved";
-import type { CarChoice, DriveSettings, PlaceId } from "@/drive/engine";
+import type { CarChoice, DriveSettings } from "@/drive/engine";
+import { toPlace, type PlaceId } from "@/drive/rules/starts";
 import { findCar, findPaint, PAINTS } from "@/drive/rules/cars";
 import { readBests, type Best } from "@/drive/rules/records";
 import { VIEWS } from "@/drive/view/cameras";
@@ -47,7 +48,7 @@ export const hasSeenHomeHint = () => read(HOME_HINT) === true;
 export const rememberHomeHint = () => write(HOME_HINT, true);
 
 /** Where you drove last. */
-export const loadPlace = (): PlaceId => (read(PLACE) === "city" ? "city" : "circuit");
+export const loadPlace = (): PlaceId => toPlace(read(PLACE));
 export const savePlace = (place: PlaceId) => write(PLACE, place);
 
 /** Best laps and drag races, with the way they were driven. */

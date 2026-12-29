@@ -22,6 +22,9 @@ export interface Stepping {
 }
 
 /** Of the engine's numbers: a shape's corners and triangles. */
+/** Trunks, walls, lamps and pieces of ground that there may be at once. The world has about 13,000. */
+const MOST_THINGS = 24000;
+
 export interface MeshData { positions: ArrayLike<number>; index: ArrayLike<number> }
 
 export class PhysicsWorld {
@@ -43,6 +46,7 @@ export class PhysicsWorld {
     this.kit = kit;
     const settings = new kit.JoltSettings();
     settings.mMaxWorkerThreads = 1;
+    settings.mMaxBodies = MOST_THINGS;
     const pairs = new kit.ObjectLayerPairFilterTable(LAYERS);
     pairs.EnableCollision(FIXED, MOVING);
     pairs.EnableCollision(MOVING, MOVING);
@@ -131,6 +135,7 @@ export class PhysicsWorld {
       settings.mMassPropertiesOverride.mMass = mass;
     }
     const id = this.bodies.CreateAndAddBody(settings, mass && !isAsleep ? kit.EActivation_Activate : kit.EActivation_DontActivate);
+    if (id.GetIndexAndSequenceNumber() >>> 0 === 0xffffffff) throw new Error("There are too many solid things in the world");
     // The ID belongs to a place that the next call uses again
     const own = new kit.BodyID(id.GetIndexAndSequenceNumber());
     [place, rotation, settings].forEach((thing) => kit.destroy(thing));

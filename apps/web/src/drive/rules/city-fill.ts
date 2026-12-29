@@ -130,11 +130,11 @@ export function fillCity(city: City): { things: CityThing[]; trees: CityTree[] }
   }
 
   // ── outside the ring ───────────────────────────────────────────────────────
-  const { ring, gate, circle } = plan, h = ring.width / 2 + OUTER, r = ring.radius + 14;
+  const { ring, gates: { west, north }, circle } = plan, h = ring.width / 2 + OUTER, r = ring.radius + 14;
   const [wx, ex, nz, sz] = [ring.x[0] - h, ring.x[1] + h, ring.z[0] - h, ring.z[1] + h];
   const rows: [Point, Point, number][] = [
-    [{ x: ring.x[0] + r, z: nz }, { x: ring.x[1] - r, z: nz }, FRONTS[2]], [{ x: ring.x[0] + r, z: sz }, { x: ring.x[1] - r, z: sz }, FRONTS[0]], [{ x: ex, z: ring.z[0] + r }, { x: ex, z: ring.z[1] - r }, FRONTS[3]],
-    [{ x: wx, z: ring.z[0] + r }, { x: wx, z: gate.z - 24 }, FRONTS[1]], [{ x: wx, z: gate.z + 24 }, { x: wx, z: ring.z[1] - r }, FRONTS[1]],
+    [{ x: ring.x[0] + r, z: nz }, { x: north.at - 34, z: nz }, FRONTS[2]], [{ x: north.at + 34, z: nz }, { x: ring.x[1] - r, z: nz }, FRONTS[2]], [{ x: ring.x[0] + r, z: sz }, { x: ring.x[1] - r, z: sz }, FRONTS[0]], [{ x: ex, z: ring.z[0] + r }, { x: ex, z: ring.z[1] - r }, FRONTS[3]],
+    [{ x: wx, z: ring.z[0] + r }, { x: wx, z: west.at - 24 }, FRONTS[1]], [{ x: wx, z: west.at + 24 }, { x: wx, z: ring.z[1] - r }, FRONTS[1]],
   ];
   for (const [a, b, heading] of rows) {
     const long = Math.hypot(b.x - a.x, b.z - a.z), parts = Math.max(1, Math.round(long / 130)), GAP = 11;

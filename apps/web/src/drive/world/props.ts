@@ -5,14 +5,17 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import { mixPicture, patched } from "../car/looks";
 import type { Thing } from "../rules/trackside.ts";
+import { NOISE } from "./ground-look";
+import { rockLook, type WildPictures } from "./shore-look";
 import { TINTED, cityLook, isCityKind, streetLight, type CityLight, type CityPictures } from "./city-look";
 
-const FOLDER = "/drive/track", CITY = "/drive/city/city.glb";
+const FOLDER = "/drive/track", CITY = "/drive/city/city.glb", NORTH = "/drive/wild/wild.glb";
 type Level = "near" | "far";
+type Zone = "plain" | "city" | number;
 
 export interface PropModels {
   shapes: Map<string, { kind: string; geometry: THREE.BufferGeometry }[]>;
-  about: Record<string, { reach: number; scale: number }>;
+  about: Record<string, { reach: number; scale: number; isWild?: boolean }>;
   pictures: Map<string, THREE.Texture>;
 }
 
@@ -26,19 +29,19 @@ export async function loadProps(isRich: boolean, sharpness: number): Promise<Pro
     picture.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
     pictures.set(name, picture);
   };
-  const [{ scene }, city] = await Promise.all([
-    new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(`${FOLDER}/track.glb`), new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(CITY),
+  const [{ scene }, city, north] = await Promise.all([
+    new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(`${FOLDER}/track.glb`), new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(CITY), new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(NORTH),
     load("signs", true, isRich ? "signs" : "signs-small"), load("concrete", true), load("sheet", true), load("fence", true),
     ...(isRich ? [load("concrete-slope", false), load("sheet-slope", false)] : []),
   ]);
   const shapes: PropModels["shapes"] = new Map();
   const about: PropModels["about"] = {};
-  for (const file of [scene, city.scene]) file.traverse((thing) => {
+  for (const file of [scene, city.scene, north.scene]) file.traverse((thing) => {
     if (!(thing instanceof THREE.Mesh)) return;
     const [model, level, kind] = (thing.userData.name as string).split("/"), key = `${model}/${level}`;
     if (!shapes.has(key)) shapes.set(key, []);
     shapes.get(key)!.push({ kind, geometry: thing.geometry });
-    about[model] = { reach: file.userData.about[model].reach, scale: thing.scale.x };
+    about[model] = { reach: file.userData.about[model].reach, scale: thing.scale.x, isWild: file === north.scene };
   });
   return { shapes, about, pictures };
 }
@@ -78,12 +81,16 @@ export class Props {
   private readonly matrix = new THREE.Matrix4();
   private readonly time = { value: 0 };
 
-  constructor({ shapes, about, pictures }: PropModels, things: Thing[], quality: PropQuality, city: { pictures: CityPictures; light: CityLight }) {
+  constructor({ shapes, about, pictures }: PropModels, things: Thing[], quality: PropQuality, city: { pictures: CityPictures; light: CityLight; wild: WildPictures; /** For each piece of land, and which one a place is on. */ wildLights: CityLight[]; landOf(x: number, z: number): number }) {
     const mix = mixPicture(), looks = new Map<string, THREE.Material>();
     const plain = { vertexColors: true } as const;
-    const make = (kind: string, isInCity: boolean): THREE.Material => {
-      if (isCityKind(kind)) return cityLook(kind, city.pictures, city.light);
-      const inStreet = (shader: Parameters<typeof streetLight>[0]) => { if (isInCity) streetLight(shader, city.light); }, key = isInCity ? " city" : "";
+    /** Whose light it gets: nobody's, that of the city, or that of one of the pieces of land in the north. */
+    const lightOf = (zone: Zone) => (typeof zone === "number" ? city.wildLights[zone] : zone === "city" ? city.light : null);
+    const make = (kind: string, zone: Zone): THREE.Material => {
+      const light = lightOf(zone);
+      if (isCityKind(kind)) return cityLook(kind, city.pictures, light ?? city.light);
+      if (kind === "rock") return rockLook(city.wild, light ?? city.light, NOISE);
+      const inStreet = (shader: Parameters<typeof streetLight>[0]) => { if (light) streetLight(shader, light); }, key = light ? " city" : "";
       const map = pictures.get(kind) ?? null, normalMap = pictures.get(`${kind}-slope`) ?? null;
       if (kind === "fence") return new THREE.MeshStandardMaterial({ map, roughness: 0.45, metalness: 0.5, transparent: true, depthWrite: false });
       if (kind === "cloth") return this.waving(new THREE.MeshStandardMaterial({ ...plain, map: pictures.get("signs") ?? null, roughness: 0.8, side: THREE.DoubleSide }), about.flag0.scale);
@@ -96,32 +103,39 @@ export class Props {
       if (kind === "sheet") return patched(new THREE.MeshStandardMaterial({ ...plain, map, normalMap, roughness: 0.45, metalness: 0.55 }), "world picture", () => {});
       return patched(new THREE.MeshStandardMaterial({ ...plain, roughness: 1, metalness: 1, roughnessMap: mix, metalnessMap: mix }), `world trim${key}`, inStreet);
     };
-    const look = (kind: string, isInCity: boolean) => { const key = `${kind} ${isInCity}`; if (!looks.has(key)) {
-      const made = make(kind, isInCity);
+    const look = (kind: string, zone: Zone) => { const key = `${kind} ${zone}`; if (!looks.has(key)) {
+      const made = make(kind, zone), programKey = made.customProgramCacheKey;
+      // The height of the ground is written into the shader
+      if (typeof zone === "number") made.customProgramCacheKey = () => `${programKey.call(made)} ${zone}`;
       // With their far sides alone, light would leak in along the foot of the houses
-      if (isInCity) made.shadowSide = THREE.DoubleSide;
+      if (zone !== "plain") made.shadowSide = THREE.DoubleSide;
       looks.set(key, made);
     } return looks.get(key)!; };
     const byModel = new Map<string, Thing[]>();
-    for (const thing of things) { if (!byModel.has(thing.model)) byModel.set(thing.model, []); byModel.get(thing.model)!.push(thing); }
+    for (const thing of things) {
+      const key = about[thing.model].isWild ? `${thing.model} ${city.landOf(thing.x, thing.z)}` : thing.model;
+      if (!byModel.has(key)) byModel.set(key, []);
+      byModel.get(key)!.push(thing);
+    }
     const spotOf = new Map<Thing, Spot>();
     const turn = new THREE.Quaternion(), way = new THREE.Euler(0, 0, 0, "YXZ"), at = new THREE.Vector3(), size = new THREE.Vector3();
-    for (const [model, list] of byModel) {
-      const { reach, scale } = about[model], isInCity = scale !== about.flag0.scale || !!list[0].loose, isHouse = reach > 14 && !!list[0].tint;
+    for (const list of byModel.values()) {
+      const { model } = list[0], { scale, isWild } = about[model], zone: Zone = isWild ? city.landOf(list[0].x, list[0].z) : scale !== about.flag0.scale || list[0].loose ? "city" : "plain", isInCity = zone === "city";
+      const larger = ({ long = 1, wide = 1 }: Thing) => Math.max(1, long, wide), reach = about[model].reach * (isWild ? Math.max(...list.map(larger)) : 1), isHouse = reach > 14 && !!list[0].tint && !isWild;
       const spots = list.map((thing) => {
         const { x, y, z, heading, climb = 0, long = 1, wide = 1, tint } = thing;
         this.matrix.compose(at.set(x, y, z), turn.setFromEuler(way.set(-climb, heading, 0)), size.set(scale * wide, scale, scale * long));
         const color = tint ? new THREE.Color(tint) : null;
         // The shader takes the square of it
         if (color) color.setRGB(Math.sqrt(color.r), Math.sqrt(color.g), Math.sqrt(color.b));
-        const spot: Spot = { matrix: new Float32Array(this.matrix.elements), sphere: new THREE.Sphere(at.clone(), reach), tint: color, size: size.clone() };
+        const spot: Spot = { matrix: new Float32Array(this.matrix.elements), sphere: new THREE.Sphere(at.clone(), about[model].reach * (isWild ? larger(thing) : 1)), tint: color, size: size.clone() };
         spotOf.set(thing, spot);
         return spot;
       });
       const count = { shades: 0 };
       const throwsShadow = (kind: string) => quality.shadows > 0 && !["fence", "bars", "panes", "shops", "posters", "lights"].includes(kind) && !model.startsWith("crowd");
       const meshes = (level: Level, isShade = false) => (shapes.get(`${model}/${level}`) ?? []).filter(({ kind }) => !isShade || throwsShadow(kind)).map(({ kind, geometry }) => {
-        const mesh = new THREE.InstancedMesh(geometry, look(kind, isInCity), spots.length);
+        const mesh = new THREE.InstancedMesh(geometry, look(kind, zone), spots.length);
         if (spots[0].tint && !isShade && TINTED.includes(kind)) {
           mesh.setColorAt(0, spots[0].tint);
           mesh.instanceColor!.setUsage(THREE.DynamicDrawUsage);
@@ -140,7 +154,7 @@ export class Props {
         return mesh;
       });
       // A crowd is large, but made of small things: it doesn't need the fine model from as far away
-      this.batches.push({ spots, near: meshes("near"), far: meshes("far"), shades: meshes("far", true), count, nearTo: model.startsWith("crowd") ? Math.max(0, quality.near - 18) : quality.near > 0 ? quality.near + reach * 3 : 0, farTo: isHouse ? quality.far * (reach > 60 ? 5 : 2.6) : quality.far * Math.min(1.6, (isInCity ? 0.2 : 0.35) + reach / 8), shadowTo: isHouse ? quality.shadows + reach : Math.min(quality.shadows, 50 + reach * 25), shadowBehind: isHouse ? Math.min(110, quality.shadows) + reach * 1.8 : 0 });
+      this.batches.push({ spots, near: meshes("near"), far: meshes("far"), shades: meshes("far", true), count, nearTo: model.startsWith("crowd") ? Math.max(0, quality.near - 18) : quality.near > 0 ? quality.near + reach * 3 : 0, farTo: isHouse ? quality.far * (reach > 60 ? 5 : 2.6) : quality.far * Math.min(isWild && reach > 20 ? 4 : 1.6, (isInCity ? 0.2 : 0.35) + reach / 8), shadowTo: isHouse ? quality.shadows + reach : Math.min(quality.shadows, 50 + reach * 25), shadowBehind: isHouse ? Math.min(110, quality.shadows) + reach * 1.8 : 0 });
     }
     this.spots = things.map((thing) => spotOf.get(thing)!);
     this.things.push(mix, ...looks.values());
