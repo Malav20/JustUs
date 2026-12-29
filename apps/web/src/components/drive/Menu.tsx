@@ -5,6 +5,7 @@ import type { CarChoice } from "@/drive/engine";
 import type { Help } from "@/drive/physics/car";
 import type { ViewId } from "@/drive/view/cameras";
 import { CarPicker } from "./CarPicker";
+import { Credits } from "./Credits";
 import type { MySettings, Steering } from "./saved";
 
 interface MenuProps {
@@ -49,6 +50,7 @@ export function Menu({ settings, onSettings, choice, onChoice, isTouch, callVolu
           <div className="space-y-5">
             <CarPicker choice={choice} onChoice={onChoice} />
             {!isTouch && <Keys />}
+            <Credits />
           </div>
         </div>
       </div>

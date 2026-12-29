@@ -5,6 +5,7 @@ import { Store } from "@/game/store";
 import { Sharpness } from "@/game/rules/sharpness";
 import type { Wire } from "@/game/net/wire";
 import { CarView, newPoses } from "./car/car-view";
+import { disposeCars, loadCars } from "./car/models";
 import { DriveInput, type Press } from "./input";
 import { Drivers } from "./net/drivers";
 import { CarBody, type Help } from "./physics/car";
@@ -83,7 +84,9 @@ export async function startDrive(canvas: HTMLCanvasElement, options: DriveOption
   useToneCurve(renderer);
   const quality = isPhone ? { shadowSize: 1536, shadowReach: 34, trees: 0.35, hasTreeShadows: false } : isTouch ? { shadowSize: 2048, shadowReach: 45, trees: 0.55, hasTreeShadows: true } : { shadowSize: 4096, shadowReach: 70, trees: 1, hasTreeShadows: true };
 
-  const [physics, pictures] = await Promise.all([loadPhysics(), loadPictures({ isSmall: isPhone, sharpness: Math.min(isPhone ? 4 : 8, renderer.capabilities.getMaxAnisotropy()) }, (share) => options.onProgress(share * 0.8))]);
+  const loaded = { pictures: 0, cars: 0 }, sharpest = Math.min(isPhone ? 4 : 8, renderer.capabilities.getMaxAnisotropy());
+  const progress = (what: keyof typeof loaded) => (share: number) => { loaded[what] = share; options.onProgress(loaded.pictures * 0.5 + loaded.cars * 0.3); };
+  const [physics, pictures, models] = await Promise.all([loadPhysics(), loadPictures({ isSmall: isPhone, sharpness: sharpest }, progress("pictures")), loadCars(isPhone ? "phone" : isTouch ? "tablet" : "pc", sharpest, progress("cars"))]);
   const pause = () => new Promise((done) => setTimeout(done, 0)); // lets the page breathe
   const ground = new Ground(PROVING_GROUND);
   await pause();
@@ -108,7 +111,7 @@ export async function startDrive(canvas: HTMLCanvasElement, options: DriveOption
   const starts = ground.place.starts;
   let start = starts[parseInt(options.id.slice(0, 4), 36) % starts.length];
   let choice = options.choice;
-  let car = new CarView(findCar(choice.car), choice.paint, isRich);
+  let car = new CarView(findCar(choice.car), models, choice.paint, isRich);
   const standAt = () => ({ x: start.x, y: ground.heightAt(start.x, start.z) + 0.02, z: start.z });
   let body = new CarBody(physics, car.spec, standAt(), start.heading);
   let poses = newPoses();
@@ -126,7 +129,7 @@ export async function startDrive(canvas: HTMLCanvasElement, options: DriveOption
     onArrive: ({ name, view: { spec } }) => { showFriends(); tell(`${name} is here, in a ${spec.name}`); },
     onLeave: ({ name }) => { showFriends(); tell(`${name} left`); },
     onOldVersion: () => tell("The other device has another version of the game. Reload both."),
-  }, isRich);
+  }, models, isRich);
 
   const choose = (next: CarChoice) => {
     if (next.car === choice.car) car.repaint(next.paint);
@@ -136,7 +139,7 @@ export async function startDrive(canvas: HTMLCanvasElement, options: DriveOption
       const heading = isDriving ? Math.atan2(body.ahead.x, body.ahead.z) : start.heading;
       car.dispose();
       body.dispose();
-      car = new CarView(findCar(next.car), next.paint, isRich);
+      car = new CarView(findCar(next.car), models, next.paint, isRich);
       body = new CarBody(physics, car.spec, place, heading);
       drivers.makeWay();
       poses = newPoses();
@@ -290,6 +293,7 @@ export async function startDrive(canvas: HTMLCanvasElement, options: DriveOption
       sound.dispose();
       drivers.dispose();
       car.dispose();
+      disposeCars(models);
       body.dispose();
       scenery.dispose();
       land.dispose();

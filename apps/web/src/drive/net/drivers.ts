@@ -4,6 +4,7 @@ import * as THREE from "three";
 import { MessageJoiner, splitMessage } from "@/game/rules/messages";
 import type { Wire } from "@/game/net/wire";
 import { CarView, newPoses } from "../car/car-view";
+import type { CarModels } from "../car/models";
 import type { CarBody } from "../physics/car";
 import { OtherCar } from "../physics/other-car";
 import type { PhysicsWorld } from "../physics/world";
@@ -34,7 +35,7 @@ export class Driver {
   private poses = newPoses();
   private readonly label: THREE.Sprite;
 
-  constructor(private readonly scene: THREE.Scene, private readonly physics: PhysicsWorld, readonly id: string, readonly name: string, readonly person: string, private choice: Choice, private readonly isRich: boolean) {
+  constructor(private readonly scene: THREE.Scene, private readonly physics: PhysicsWorld, readonly id: string, readonly name: string, readonly person: string, private choice: Choice, private readonly models: CarModels, private readonly isRich: boolean) {
     this.label = makeLabel(name);
     [this.view, this.body] = this.build();
     scene.add(this.label);
@@ -43,7 +44,7 @@ export class Driver {
 
   private build(): [CarView, OtherCar] {
     const spec = findCar(this.choice.car);
-    const view = new CarView(spec, this.choice.paint, this.isRich), body = new OtherCar(this.physics, spec);
+    const view = new CarView(spec, this.models, this.choice.paint, this.isRich), body = new OtherCar(this.physics, spec);
     view.group.visible = false;
     body.aim = (ahead) => this.guess.at(performance.now() + ahead * 1000);
     this.scene.add(view.group);
@@ -152,7 +153,7 @@ export class Drivers {
   private pings = 0;
   private count = 0;
 
-  constructor(private readonly scene: THREE.Scene, private readonly physics: PhysicsWorld, readonly myId: string, private readonly sharing: Sharing, private readonly isRich: boolean) {
+  constructor(private readonly scene: THREE.Scene, private readonly physics: PhysicsWorld, readonly myId: string, private readonly sharing: Sharing, private readonly models: CarModels, private readonly isRich: boolean) {
     document.addEventListener("visibilitychange", () => {
       this.send({ type: "away", isAway: document.hidden });
       this.sentAt = 0;
@@ -212,7 +213,7 @@ export class Drivers {
     const known = this.all.get(id);
     if (known?.name === hello.name) return known.choose(hello.choice);
     known?.dispose();
-    const driver = new Driver(this.scene, this.physics, id, hello.name || "Your friend", hello.person, hello.choice, this.isRich);
+    const driver = new Driver(this.scene, this.physics, id, hello.name || "Your friend", hello.person, hello.choice, this.models, this.isRich);
     this.all.set(id, driver);
     this.sharing.onArrive(driver);
   }

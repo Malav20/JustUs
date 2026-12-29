@@ -84,6 +84,10 @@ video call as everything else. So far there is a proving ground with a closed co
   the game offers to be added to the Home Screen.
 - **To try it alone:** in development, `/drive?pair=1` shows two players side by side, `/drive?touch` the controls of a
   phone or tablet.
+- **Cars:** "[Porsche 911 with interior](https://sketchfab.com/3d-models/porsche-911-with-interior-877b1bc1739f4a2bb65d62fd7ffd9f75)"
+  by n.brizitskaya (CC BY 4.0) and "[2021 BMW M4 Competition](https://sketchfab.com/3d-models/2021-bmw-m4-competition-d3f07b471d9f4a2c9a2acf79d88a3645)"
+  by Ricy (CC BY-NC 4.0, so **not for commercial use**), both changed. `models/drive/car.py` takes them apart in Blender,
+  `car-pack.mjs` and `car-pictures.py` make the files in `public/drive/cars`. The originals aren't in the repository.
 - **Ground and sky** are CC0 pictures from [Poly Haven](https://polyhaven.com): asphalt_track, leafy_grass, gravel_floor_02,
   concrete_floor_worn_001 and kloofendal_48d_partly_cloudy_puresky. `models/drive/pictures.py` prepares them.
 
