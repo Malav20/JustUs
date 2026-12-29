@@ -59,8 +59,8 @@ const RPM = 60 / (2 * Math.PI);
 /** What the systems do. slip: how far the car may drift before they step in, in radians. front: how much of
  * its share the front axle may get; with little, the rear can be steered with the gas. */
 const HELPS: Record<Help, { abs: boolean; traction: number; slip: number; firmness: number; counter: number; steerRoom: number; front: number }> = {
-  easy: { abs: true, traction: 0.96, slip: 6 * DEGREE, firmness: 1, counter: 0.75, steerRoom: 0.7, front: 1 },
-  sport: { abs: true, traction: 1.02, slip: 15 * DEGREE, firmness: 0.6, counter: 0.6, steerRoom: 1, front: 0.8 },
+  easy: { abs: true, traction: 0.96, slip: 4 * DEGREE, firmness: 1, counter: 0.75, steerRoom: 0.62, front: 1 },
+  sport: { abs: true, traction: 0.98, slip: 6 * DEGREE, firmness: 0.85, counter: 0.7, steerRoom: 0.78, front: 0.9 },
   off: { abs: false, traction: Infinity, slip: Infinity, firmness: 0, counter: 0.4, steerRoom: 1.25, front: 0.2 },
 };
 
@@ -264,7 +264,8 @@ export class CarBody implements Stepping {
     // ── steering ────────────────────────────────────────────────────────────
     // The faster, the less: at most what the front tyres can still use
     const most = spec.maxSteer * DEGREE;
-    const useful = Math.atan((spec.wheelbase * GRAVITY * spec.front.gripAcross) / Math.max(1, speed * speed)) + spec.front.bestAngle * DEGREE * help.steerRoom;
+    const pressed = GRAVITY - (AIR * speed * speed * (spec.liftFront + spec.liftRear)) / spec.mass; // the wings add to the weight
+    const useful = Math.atan((spec.wheelbase * pressed * spec.front.gripAcross) / Math.max(1, speed * speed)) + spec.front.bestAngle * DEGREE * help.steerRoom;
     let steer = clamp(controls.steer, -1, 1) * Math.min(most, useful);
     // Sliding, the front wheels follow the road by themselves, as they do in a real car
     if (this.speed > 4) steer += this.drift * help.counter * clamp((this.speed - 4) / 6, 0, 1);

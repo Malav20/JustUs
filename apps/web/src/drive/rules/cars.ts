@@ -1,5 +1,7 @@
 // The cars, in numbers. Sizes, weights, gears, power and tyres follow what the makers and road tests
 // publish; what nobody publishes (springs, grip) is set so that the car reaches the published times.
+// In corners they hold more than the cars you can buy: they are set up for the race track, with track tyres
+// (about 1.4 g instead of 1.1) and wings that press them down about as much as those of a 911 GT3 RS.
 // tests-drive/figures.test.mjs drives each car and compares.
 
 export type CarId = "porsche" | "bmw";
@@ -84,8 +86,8 @@ export const CARS: Record<CarId, CarSpec> = {
     width: 1.9,
     height: 1.303,
     frontOverhang: 1.01,
-    front: { track: 1.583, tyreRadius: 0.343, tyreWidth: 0.255, rideFrequency: 2.05, antiRoll: 11000, brakeTorque: 4600, gripAlong: 1.42, gripAcross: 1.19, bestAngle: 7 },
-    rear: { track: 1.6, tyreRadius: 0.361, tyreWidth: 0.315, rideFrequency: 2.2, antiRoll: 6000, brakeTorque: 3300, gripAlong: 1.5, gripAcross: 1.29, bestAngle: 6.5 },
+    front: { track: 1.583, tyreRadius: 0.343, tyreWidth: 0.255, rideFrequency: 2.05, antiRoll: 11000, brakeTorque: 4600, gripAlong: 1.48, gripAcross: 1.42, bestAngle: 6.5 },
+    rear: { track: 1.6, tyreRadius: 0.361, tyreWidth: 0.315, rideFrequency: 2.2, antiRoll: 6000, brakeTorque: 3300, gripAlong: 1.56, gripAcross: 1.6, bestAngle: 6 },
     engine: {
       torque: [[900, 260], [1500, 460], [2000, 640], [2500, 800], [4000, 800], [5000, 785], [6000, 738], [6750, 676], [7200, 610], [7400, 0]],
       idle: 800, redline: 7200, inertia: 0.16, drag: 95, lag: 0.16, cylinders: "flat-six",
@@ -98,8 +100,8 @@ export const CARS: Record<CarId, CarSpec> = {
     launchRpm: 4500,
     frontDrive: { usual: 0.22, most: 0.5 },
     dragArea: 0.75,
-    liftFront: -0.02,
-    liftRear: -0.12,
+    liftFront: -0.36,
+    liftRear: -0.64,
     maxSteer: 36,
     speedLimit: null,
     published: { to100: 2.7, to200: 8.9, topSpeed: 330, brake100: 30.5, power: 650 },
@@ -116,8 +118,8 @@ export const CARS: Record<CarId, CarSpec> = {
     width: 1.887,
     height: 1.393,
     frontOverhang: 0.89,
-    front: { track: 1.617, tyreRadius: 0.338, tyreWidth: 0.275, rideFrequency: 2.0, antiRoll: 11000, brakeTorque: 4500, gripAlong: 1.3, gripAcross: 1.16, bestAngle: 7.5 },
-    rear: { track: 1.605, tyreRadius: 0.34, tyreWidth: 0.285, rideFrequency: 2.1, antiRoll: 8000, brakeTorque: 2900, gripAlong: 1.3, gripAcross: 1.17, bestAngle: 7.5 },
+    front: { track: 1.617, tyreRadius: 0.338, tyreWidth: 0.275, rideFrequency: 2.0, antiRoll: 11000, brakeTorque: 4500, gripAlong: 1.36, gripAcross: 1.4, bestAngle: 6.5 },
+    rear: { track: 1.605, tyreRadius: 0.34, tyreWidth: 0.285, rideFrequency: 2.1, antiRoll: 8000, brakeTorque: 2900, gripAlong: 1.36, gripAcross: 1.52, bestAngle: 6 },
     engine: {
       torque: [[900, 240], [1500, 400], [2000, 540], [2750, 650], [5500, 650], [6250, 573], [7200, 470], [7400, 0]],
       idle: 750, redline: 7200, inertia: 0.18, drag: 85, lag: 0.2, cylinders: "straight-six",
@@ -130,8 +132,8 @@ export const CARS: Record<CarId, CarSpec> = {
     launchRpm: 3000,
     frontDrive: { usual: 0.08, most: 0.45 },
     dragArea: 0.765,
-    liftFront: 0.03,
-    liftRear: 0.0,
+    liftFront: -0.42,
+    liftRear: -0.5,
     maxSteer: 38,
     speedLimit: 290,
     published: { to100: 3.5, to200: 11.8, topSpeed: 290, brake100: 33.5, power: 510 },

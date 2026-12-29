@@ -26,6 +26,7 @@ export class DriveCamera {
   private shake = 0;
   private seconds = 0;
   private wide = 55;
+  private aspect = 1;
 
   /** Turned by hand: in radians. */
   look(yaw: number, pitch: number) {
@@ -107,17 +108,19 @@ export class DriveCamera {
     if (turned.for < 0) this.yaw += dt * 0.16;
     const yaw = this.yaw + turned.yaw, pitch = 0.2 + turned.pitch * 0.8;
     // The panel takes some of the picture, and the whole car has to fit into the rest
-    const free = (camera.aspect * (1 + 2 * shift.x)) / Math.max(0.3, 1 - 2 * shift.y);
+    const free = (this.aspect * (1 + 2 * shift.x)) / Math.max(0.3, 1 - 2 * shift.y);
     const distance = 6.2 * Math.max(1, 1.16 / free) * (1 + shift.y * 1.3);
     camera.position.set(middle.x + Math.sin(yaw) * Math.cos(pitch) * distance, middle.y + 0.35 + Math.sin(pitch) * distance, middle.z + Math.cos(yaw) * Math.cos(pitch) * distance);
     camera.lookAt(middle.x, middle.y + 0.55, middle.z);
     camera.fov = 40;
-    // Moves the picture aside, next to the panel
-    camera.setViewOffset(1, 1, shift.x, shift.y, 1, 1);
+    // Moves the picture aside, next to the panel. Three takes the shape of the picture from these numbers, so
+    // they need the real one: with a square, the car would be stretched
+    const { aspect } = this;
+    camera.setViewOffset(aspect, 1, shift.x * aspect, shift.y, aspect, 1);
   }
 
   setAspect(aspect: number) {
-    this.camera.aspect = aspect;
+    this.aspect = this.camera.aspect = aspect;
     this.camera.updateProjectionMatrix();
   }
 }

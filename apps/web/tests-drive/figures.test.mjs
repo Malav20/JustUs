@@ -58,7 +58,8 @@ for (const { id, name, published, spec = CARS[id] } of Object.values(CARS)) {
 
   test(`${name}: brakes, and better with ABS and on a dry road`, () => {
     const dry = brakeFrom(id, 100, "sport");
-    near(dry, published.brake100, 0.08, "100 to 0");
+    // On its track tyres it stops a little earlier than the car you can buy
+    assert.ok(dry < published.brake100 && dry > published.brake100 * 0.86, `100 to 0: ${dry.toFixed(1)} m, published ${published.brake100}`);
     assert.ok(brakeFrom(id, 100, "off") > dry * 1.05);
     assert.ok(brakeFrom(id, 100, "sport", { wetness: 1 }) > dry * 1.25);
     assert.ok(brakeFrom(id, 60, "sport", { surface: SURFACES.gravel }) < 45, "gravel stops it");
@@ -67,11 +68,29 @@ for (const { id, name, published, spec = CARS[id] } of Object.values(CARS)) {
   test(`${name}: grip in corners, and leans like a sports car`, () => {
     for (const kmh of [60, 100]) {
       const { grip, lean } = circle(id, kmh);
-      assert.ok(grip > 0.98 && grip < 1.14, `${grip.toFixed(2)} g at ${kmh}`);
+      assert.ok(grip > 1.18 && grip < 1.45, `${grip.toFixed(2)} g at ${kmh}`);
       // Also notices when Jolt's anti-roll bars change, see BAR_ERROR in car.ts
       assert.ok(lean > 1.2 && lean < 2.6, `${lean.toFixed(2)} degrees at ${kmh}`);
     }
-    assert.ok(circle(id, 60, { wetness: 1 }).grip < 0.85);
+    assert.ok(circle(id, 60, { wetness: 1 }).grip < 1);
+    assert.ok(circle(id, 220).grip > circle(id, 60).grip + 0.12, "the wings press it down at speed");
+  });
+
+  for (const help of ["easy", "sport"]) test(`${name}: holding an arrow key at speed turns it without a slide, in ${help}`, () => {
+    for (const kmh of [120, 170, 220]) {
+      const { car, run } = track(id);
+      car.controls.help = help;
+      car.placeAt({ x: 0, y: 0, z: 0 }, 0, kmh / 3.6);
+      let steer = 0, worst = 0, turned = 0, after = 0;
+      run(5, (c, _, t) => {
+        steer = t < 3 ? Math.min(1, steer + STEP * 1.6) : Math.max(0, steer - STEP * 2.8);
+        Object.assign(c, { steer, gas: 0.7 });
+        worst = Math.max(worst, Math.abs(car.drift) * DEGREES);
+        if (t > 1.5 && t < 3) turned = Math.max(turned, (car.speed * Math.abs(car.spin.y)) / 9.81);
+        if (t > 4) after = Math.max(after, Math.abs(car.drift) * DEGREES);
+      });
+      assert.ok(worst < 5.5 && turned > 1.25 && after < 0.6, `${kmh} km/h: ${worst.toFixed(1)} degrees, ${turned.toFixed(2)} g, ${after.toFixed(1)} degrees afterwards`);
+    }
   });
 
   test(`${name}: somebody hammering the arrow keys at 130 km/h doesn't spin in Easy`, () => {
