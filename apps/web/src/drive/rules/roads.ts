@@ -32,7 +32,7 @@ export interface RoadSpot {
 }
 
 export const SPACING = 2; // metres between two samples
-const CELL = 48; // a place further away than this from a road isn't found
+const CELL = 64; // a place further away than this from a road isn't found
 const KERB = 1.1;
 const LEAN = 14; // how much a bend leans: 14 times its curve, so 100 m radius gives 8 %
 const MOST_LEAN = 0.07;
@@ -242,8 +242,9 @@ export class Road {
 
   /** Where the gravel starts and ends, in metres from the edge of the road. */
   trapAt(i: number, side: 0 | 1 | number): { from: number; to: number } {
-    return { from: 3.2, to: 3.2 + 15 * this.gravel[side][i] };
+    return { from: 3.2, to: 3.2 + GRAVEL_WIDE * this.gravel[side][i] };
   }
 }
 
 export const KERB_WIDTH = KERB;
+export const GRAVEL_WIDE = 15; // metres, where it is widest

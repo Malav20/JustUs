@@ -51,7 +51,15 @@ export function disposeProps({ shapes, pictures }: PropModels) {
 /** near: metres up to where things of ordinary size are drawn in full. Large ones stay longer. */
 export interface PropQuality { near: number; far: number; hasShadows: boolean }
 
-interface Batch { spots: { matrix: Float32Array; sphere: THREE.Sphere }[]; near: THREE.InstancedMesh[]; far: THREE.InstancedMesh[]; nearTo: number; farTo: number }
+interface Batch {
+  spots: { matrix: Float32Array; sphere: THREE.Sphere }[];
+  near: THREE.InstancedMesh[];
+  far: THREE.InstancedMesh[];
+  /** The far models also throw the shadows of the near ones, which come after them in the list. */
+  count: { far: number; all: number };
+  nearTo: number;
+  farTo: number;
+}
 
 export class Props {
   readonly group = new THREE.Group();
@@ -81,18 +89,23 @@ export class Props {
         this.matrix.compose(at.set(x, y, z), turn.setFromEuler(way.set(-climb, heading, 0)), size.set(scale, scale, scale * long));
         return { matrix: new Float32Array(this.matrix.elements), sphere: new THREE.Sphere(at.clone(), reach) };
       });
+      const count = { far: 0, all: 0 };
       const meshes = (level: Level) => (shapes.get(`${model}/${level}`) ?? []).map(({ kind, geometry }) => {
         const mesh = new THREE.InstancedMesh(geometry, look(kind), spots.length);
         mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
         mesh.frustumCulled = false;
-        mesh.castShadow = quality.hasShadows && kind !== "fence";
+        mesh.castShadow = quality.hasShadows && kind !== "fence" && level === "far";
+        if (mesh.castShadow) {
+          mesh.onBeforeShadow = () => { mesh.count = count.all; };
+          mesh.onAfterShadow = () => { mesh.count = count.far; };
+        }
         mesh.receiveShadow = true;
         mesh.count = 0;
         this.group.add(mesh);
         this.things.push(mesh);
         return mesh;
       });
-      this.batches.push({ spots, near: meshes("near"), far: meshes("far"), nearTo: quality.near > 0 ? quality.near + reach * 3 : 0, farTo: quality.far * Math.min(1.6, 0.35 + reach / 8) });
+      this.batches.push({ spots, near: meshes("near"), far: meshes("far"), count, nearTo: quality.near > 0 ? quality.near + reach * 3 : 0, farTo: quality.far * Math.min(1.6, 0.35 + reach / 8) });
     }
     this.things.push(mix, ...looks.values());
   }
@@ -100,21 +113,25 @@ export class Props {
   update(camera: THREE.Camera) {
     this.frustum.setFromProjectionMatrix(this.matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     const eye = camera.position;
-    for (const { spots, near, far, nearTo, farTo } of this.batches) {
+    for (const { spots, near, far, count, nearTo, farTo } of this.batches) {
       let n = 0, f = 0;
+      const close: Float32Array[] = [];
       for (const { matrix, sphere } of spots) {
         const away = sphere.center.distanceTo(eye) - sphere.radius;
         // What is close by may throw a shadow into the picture
-        if (away > farTo || (away > 45 && !this.frustum.intersectsSphere(sphere))) continue;
-        if (away < nearTo) { for (const { instanceMatrix } of near) instanceMatrix.array.set(matrix, n * 16); n++; }
+        if (away > farTo || (away > 25 && !this.frustum.intersectsSphere(sphere))) continue;
+        if (away < nearTo) { for (const { instanceMatrix } of near) instanceMatrix.array.set(matrix, n * 16); n++; close.push(matrix); }
         else { for (const { instanceMatrix } of far) instanceMatrix.array.set(matrix, f * 16); f++; }
       }
-      for (const [list, count] of [[near, n], [far, f]] as const) for (const mesh of list) {
-        mesh.count = count;
-        mesh.visible = count > 0;
-        if (!count) continue;
+      count.far = f;
+      count.all = f;
+      for (const matrix of close) { for (const { instanceMatrix } of far) instanceMatrix.array.set(matrix, count.all * 16); count.all++; }
+      for (const [list, shown, used] of [[near, n, n], [far, f, count.all]] as const) for (const mesh of list) {
+        mesh.count = shown;
+        mesh.visible = used > 0;
+        if (!used) continue;
         mesh.instanceMatrix.clearUpdateRanges();
-        mesh.instanceMatrix.addUpdateRange(0, count * 16);
+        mesh.instanceMatrix.addUpdateRange(0, used * 16);
         mesh.instanceMatrix.needsUpdate = true;
       }
     }

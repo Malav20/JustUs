@@ -34,10 +34,19 @@ const smooth = (t: number) => { const c = Math.max(0, Math.min(1, t)); return c 
 export class Ground {
   readonly place: Place;
   readonly roads: Road[];
+  private readonly flats = new Map<Road, { x: number; z: number; wide: number }[]>();
 
   constructor(place: Place) {
     this.place = place;
     this.roads = place.roads.map((plan) => new Road(plan));
+    for (const road of this.roads) {
+      const list: { x: number; z: number; wide: number }[] = [], every = Math.max(1, Math.round(6 / road.spacing));
+      for (let i = 0; i < road.count; i += every) for (const side of [0, 1] as const) {
+        const gravel = road.gravel[side][i], wide = (BESIDE + 14 * gravel) / 2;
+        if (gravel > 0.1) list.push({ ...road.at(i * road.spacing, (side ? 1 : -1) * (road.half[i] + wide)), wide: wide + 0.6 });
+      }
+      this.flats.set(road, list);
+    }
   }
 
   /** How far outside the pad a place is. Negative inside. */
@@ -58,7 +67,13 @@ export class Ground {
       const spot = road.find(x, z);
       if (!spot) continue;
       const out = Math.abs(spot.across) - spot.half;
-      const share = 1 - smooth((out - BESIDE) / SLOPE);
+      let share = 1 - smooth((out - BESIDE) / SLOPE);
+      // Beside gravel the land stays flat up to the barrier, or a car would jump over it. As these are round
+      // areas, there are no steps where the nearest part of the road changes.
+      for (const flat of this.flats.get(road)!) {
+        const away = Math.abs(flat.x - x) + Math.abs(flat.z - z) > 60 ? 60 : Math.hypot(flat.x - x, flat.z - z);
+        share = Math.max(share, 1 - smooth((away - flat.wide) / (SLOPE + 4)));
+      }
       if (share <= 0) continue;
       const level = Math.sign(spot.across) * Math.min(Math.abs(spot.across), spot.half + BESIDE);
       const bank = spot.across ? (spot.height - road.at(spot.along).y) / spot.across : 0;

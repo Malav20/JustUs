@@ -85,13 +85,13 @@ export async function startDrive(canvas: HTMLCanvasElement, options: DriveOption
   renderer.toneMappingExposure = 1.25;
   useToneCurve(renderer);
   // near and mid: metres up to where trees are whole models, and light ones
-  const quality = isPhone ? { shadowSize: 1024, shadowReach: 60, forest: { share: 0.3, near: 0, mid: 55, isRich, hasShadows: false }, props: { near: 0, far: 260, hasShadows: false } }
-    : isTouch ? { shadowSize: 1536, shadowReach: 110, forest: { share: 0.55, near: 0, mid: 110, isRich, hasShadows: true }, props: { near: 12, far: 450, hasShadows: true } }
-      : { shadowSize: 3072, shadowReach: 210, forest: { share: 1, near: 55, mid: 190, isRich, hasShadows: true }, props: { near: 45, far: 800, hasShadows: true } };
+  const quality = isPhone ? { shadowSize: 1024, shadowReach: 60, forest: { share: 0.3, near: 0, mid: 55, isRich, shadows: 0 }, props: { near: 0, far: 260, hasShadows: false }, grass: [] }
+    : isTouch ? { shadowSize: 1536, shadowReach: 110, forest: { share: 0.55, near: 0, mid: 110, isRich, shadows: 70 }, props: { near: 12, far: 450, hasShadows: true }, grass: [{ reach: 26, from: 0, per: 3, cards: 2, wide: 0.42 }] }
+      : { shadowSize: 3072, shadowReach: 210, forest: { share: 1, near: 85, mid: 190, isRich, shadows: 150 }, props: { near: 45, far: 800, hasShadows: true }, grass: [{ reach: 20, from: 0, per: 11, cards: 3, wide: 0.34 }, { reach: 70, from: 19, per: 2.6, cards: 2, wide: 0.7 }] };
 
   const loaded = { pictures: 0, cars: 0 }, sharpest = Math.min(isPhone ? 4 : 8, renderer.capabilities.getMaxAnisotropy());
   const progress = (what: keyof typeof loaded) => (share: number) => { loaded[what] = share; options.onProgress(loaded.pictures * 0.5 + loaded.cars * 0.3); };
-  const [physics, pictures, models, trees, props] = await Promise.all([loadPhysics(), loadPictures({ isSmall: isPhone, sharpness: sharpest }, progress("pictures")), loadCars(isPhone ? "phone" : isTouch ? "tablet" : "pc", sharpest, progress("cars")), loadTrees(isRich, sharpest), loadProps(isRich, sharpest)]);
+  const [physics, pictures, models, trees, props] = await Promise.all([loadPhysics(), loadPictures({ isSmall: isPhone, hasGrass: !isPhone, sharpness: sharpest }, progress("pictures")), loadCars(isPhone ? "phone" : isTouch ? "tablet" : "pc", sharpest, progress("cars")), loadTrees(isRich, sharpest), loadProps(isRich, sharpest)]);
   const pause = () => new Promise((done) => setTimeout(done, 0)); // lets the page breathe
   const ground = new Ground(CIRCUIT);
   await pause();
@@ -103,7 +103,7 @@ export async function startDrive(canvas: HTMLCanvasElement, options: DriveOption
 
   const scene = new THREE.Scene();
   const sky = new Sky(renderer, scene, pictures.sky, quality);
-  const scenery = new Scenery(scene, ground, shapes, pictures.ground, trees, props, land, physics, quality);
+  const scenery = new Scenery(scene, ground, shapes, pictures.ground, pictures.land, trees, props, land, physics, quality);
   const view = new DriveCamera();
   view.view = options.settings.view;
   const screen = new Store<DriveState>({ view: view.view, needsReset: false, friends: [], news: null });

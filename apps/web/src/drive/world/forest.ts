@@ -55,11 +55,13 @@ type Fade = { from: [number, number] | null; to: [number, number] | null };
 function leafLight(shader: Shader) {
   shader.fragmentShader = shader.fragmentShader
     .replace("#include <lights_physical_pars_fragment>", THREE.ShaderChunk.lights_physical_pars_fragment
-      .replace("float dotNL = saturate( dot( geometryNormal, directLight.direction ) );\n\n\tvec3 irradiance = dotNL * directLight.color;", /* glsl */ `
+      .replace(/float dotNL = saturate\( dot\( geometryNormal, directLight\.direction \) \);\s*vec3 irradiance = dotNL \* directLight\.color;/, /* glsl */ `
         float lean = dot( geometryNormal, directLight.direction );
-        float dotNL = saturate( lean * 0.72 + 0.28 );
+        float dotNL = saturate( lean );
+        vec3 irradiance = dotNL * directLight.color;
         float behind = pow( saturate( - dot( geometryViewDir, directLight.direction ) ), 3.0 );
-        vec3 irradiance = ( dotNL + vec3( 0.9, 1.0, 0.25 ) * ( 0.16 * saturate( 0.4 - lean ) + 0.55 * behind ) ) * directLight.color;`));
+        // Only the leaf's own colour: nothing shines on the side away from the sun
+        reflectedLight.directDiffuse += ( saturate( lean * 0.72 + 0.28 ) - dotNL + vec3( 0.9, 1.0, 0.25 ) * ( 0.14 * saturate( 0.4 - lean ) + 0.42 * behind ) ) * directLight.color * BRDF_Lambert( material.diffuseContribution );`));
   if (!shader.fragmentShader.includes("float behind")) console.warn("Leaves: the light of three.js changed");
 }
 
@@ -68,20 +70,28 @@ const DITHER = /* glsl */ `
   if (vFade.x < grain || vFade.y < 1.0 - grain) discard;`;
 const fadeOf = ({ from, to }: Fade, far: string) => `vFade = vec2(${from ? `smoothstep(${from[0].toFixed(1)}, ${from[1].toFixed(1)}, ${far})` : "1.0"}, ${to ? `1.0 - smoothstep(${to[0].toFixed(1)}, ${to[1].toFixed(1)}, ${far})` : "1.0"});`;
 
+/** Many trees of one kind. */
 class Group {
   readonly meshes: THREE.InstancedMesh[];
   count = 0;
 
-  constructor(readonly most: number, shapes: [THREE.BufferGeometry, THREE.Material][], hasShadow: boolean) {
+  /** isShadow: throws shadows, but isn't seen itself. */
+  constructor(readonly most: number, shapes: [THREE.BufferGeometry, THREE.Material][], private readonly isShadow = false) {
     this.meshes = shapes.map(([shape, look]) => {
       const mesh = new THREE.InstancedMesh(shape, look, most);
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-      mesh.setColorAt(0, new THREE.Color());
-      mesh.instanceColor!.setUsage(THREE.DynamicDrawUsage);
+      if (!isShadow) {
+        mesh.setColorAt(0, new THREE.Color());
+        mesh.instanceColor!.setUsage(THREE.DynamicDrawUsage);
+      }
       mesh.frustumCulled = false;
-      mesh.castShadow = hasShadow;
-      mesh.receiveShadow = true;
+      mesh.castShadow = isShadow;
+      mesh.receiveShadow = !isShadow;
       mesh.count = 0;
+      if (isShadow) {
+        mesh.onBeforeShadow = () => { mesh.count = this.count; };
+        mesh.onAfterShadow = () => { mesh.count = 0; };
+      }
       return mesh;
     });
   }
@@ -92,16 +102,18 @@ class Group {
     if (this.count >= this.most) return;
     for (const { instanceMatrix, instanceColor } of this.meshes) {
       for (let k = 0; k < 16; k++) instanceMatrix.array[this.count * 16 + k] = matrix[m + k];
-      for (let k = 0; k < 3; k++) instanceColor!.array[this.count * 3 + k] = color[c + k];
+      if (instanceColor) for (let k = 0; k < 3; k++) instanceColor.array[this.count * 3 + k] = color[c + k];
     }
     this.count++;
   }
 
   end() {
     for (const mesh of this.meshes) {
-      mesh.count = this.count;
+      mesh.count = this.isShadow ? 0 : this.count;
       mesh.visible = this.count > 0;
-      for (const list of [mesh.instanceMatrix, mesh.instanceColor!]) {
+      if (!this.count) continue;
+      for (const list of [mesh.instanceMatrix, mesh.instanceColor]) {
+        if (!list) continue;
         list.clearUpdateRanges();
         list.addUpdateRange(0, this.count * list.itemSize);
         list.needsUpdate = true;
@@ -110,21 +122,29 @@ class Group {
   }
 }
 
-/** near, mid: metres up to where these models are drawn. share: how many of the trees. */
-export interface ForestQuality { share: number; near: number; mid: number; isRich: boolean; hasShadows: boolean }
+/** near, mid: metres up to where these models are drawn. shadows: metres up to where they throw one. share: how
+ * many of the trees. */
+export interface ForestQuality { share: number; near: number; mid: number; shadows: number; isRich: boolean }
 
 export class Forest {
   readonly group = new THREE.Group();
   private readonly things: { dispose(): void }[] = [];
-  private readonly groups: Record<Level, Group[]>;
+  private readonly groups: Record<Level | "shadow", Group[]>;
   private readonly time = { value: 0 };
   private readonly matrices: Float32Array;
   private readonly colors: Float32Array;
   private readonly trees: Tree[];
   private readonly last = new THREE.Vector3(1e9, 0, 0);
+  /** The trees near enough to be models. */
+  private around: number[] = [];
+  private readonly frustum = new THREE.Frustum();
+  private readonly matrix = new THREE.Matrix4();
+  private readonly sphere = new THREE.Sphere();
+  private readonly highest: number[];
 
   constructor(models: TreeModels, trees: Tree[], private readonly quality: ForestQuality) {
     this.trees = trees.filter(({ own }) => own < quality.share);
+    this.highest = TREE_NAMES.map((name) => models.about[name].high);
     const { shapes, pictures, about, scale } = models, { near, mid, isRich } = quality;
     const wide = near * 0.18, far = mid * 0.14;
     const fades: Record<Level, Fade> = { near: { from: null, to: [near - wide, near] }, mid: { from: near > 0 ? [near - wide, near] : null, to: [mid - far, mid] } };
@@ -164,11 +184,12 @@ export class Forest {
     };
     this.things.push(...Object.values(looks).flatMap((set) => Object.values(set)));
     const most = (reach: number) => Math.min(this.trees.length, Math.ceil((reach * reach * Math.PI) / 105) + 20);
-    const make = (level: Level, reach: number) => TREE_NAMES.map((name) => new Group(reach > 0 ? most(reach) : 0, [
+    const make = (level: Level, reach: number, isShadow = false) => TREE_NAMES.map((name) => new Group(reach > 0 ? most(reach) : 0, [
       [shapes.get(`${name}/${level}/leaves`)!, looks[level].leaves], [shapes.get(`${name}/${level}/bark`)!, looks[level][name.startsWith("spruce") ? "spruce" : "broad"]],
-    ], quality.hasShadows));
-    this.groups = { near: make("near", near), mid: make("mid", mid) };
-    for (const { meshes } of [...this.groups.near, ...this.groups.mid]) {
+    ], isShadow));
+    // The light models are good enough for shadows
+    this.groups = { near: make("near", near), mid: make("mid", mid), shadow: make("mid", quality.shadows, true) };
+    for (const { meshes } of Object.values(this.groups).flat()) {
       this.group.add(...meshes);
       this.things.push(...meshes);
     }
@@ -181,8 +202,8 @@ export class Forest {
     this.trees.forEach(({ x, y, z, kind, size, turn, own }, i) => {
       const s = size * scale;
       matrix.compose(new THREE.Vector3(x, y, z), turned.setFromAxisAngle(up, turn), new THREE.Vector3(s, s, s)).toArray(this.matrices, i * 16);
-      const mood = (own * 7.31) % 1, light = 0.62 + 0.42 * ((own * 3.77) % 1);
-      color.setRGB(light * (0.86 + 0.34 * mood), light, light * (0.98 - 0.22 * mood)).toArray(this.colors, i * 3);
+      const mood = (own * 7.31) % 1, light = 0.5 + 0.36 * ((own * 3.77) % 1);
+      color.setRGB(light * (0.92 + 0.32 * mood), light * 0.95, light * (0.92 - 0.2 * mood)).toArray(this.colors, i * 3);
       spots.set([x, y, z, size * about[TREE_NAMES[kind]].frame], i * 4);
       more.set([turn, kind, i], i * 3);
     });
@@ -226,20 +247,31 @@ export class Forest {
     this.things.push(card, photo);
   }
 
-  update(dt: number, eye: THREE.Vector3) {
+  update(dt: number, camera: THREE.Camera) {
     this.time.value += dt;
-    if (this.last.distanceToSquared(eye) < 9) return;
-    this.last.copy(eye);
-    const { near, mid } = this.quality, wide = near * 0.18, all = [...this.groups.near, ...this.groups.mid];
+    const { near, mid, shadows } = this.quality, wide = near * 0.18, { groups, frustum, sphere, trees, last } = this, eye = camera.position;
+    // Which trees are around only changes slowly
+    if (last.distanceToSquared(eye) > 64) {
+      last.copy(eye);
+      this.around = [];
+      trees.forEach(({ x, z }, i) => { if ((x - eye.x) ** 2 + (z - eye.z) ** 2 < (mid + 9) ** 2) this.around.push(i); });
+    }
+    frustum.setFromProjectionMatrix(this.matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    const all = Object.values(groups).flat();
     all.forEach((group) => group.begin());
-    // A little more than needed, as this only runs every 3 metres
-    const most = (mid + 5) ** 2, nearTo = near > 0 ? (near + 5) ** 2 : 0, midFrom = Math.max(0, near - wide - 5) ** 2;
-    this.trees.forEach(({ x, y, z, kind }, i) => {
-      const d = (x - eye.x) ** 2 + (y - eye.y) ** 2 + (z - eye.z) ** 2;
-      if (d > most) return;
-      if (d < nearTo) this.groups.near[kind].add(this.matrices, i * 16, this.colors, i * 3);
-      if (d >= midFrom) this.groups.mid[kind].add(this.matrices, i * 16, this.colors, i * 3);
-    });
+    for (const i of this.around) {
+      const { x, y, z, kind, size } = trees[i], high = this.highest[kind] * size, d = Math.hypot(x - eye.x, y - eye.y, z - eye.z);
+      if (d > mid) continue;
+      sphere.center.set(x, y + high / 2, z);
+      sphere.radius = high * 0.62;
+      if (frustum.intersectsSphere(sphere)) {
+        if (d < near) groups.near[kind].add(this.matrices, i * 16, this.colors, i * 3);
+        if (d >= near - wide) groups.mid[kind].add(this.matrices, i * 16, this.colors, i * 3);
+      }
+      // A shadow can be in view when its tree isn't
+      sphere.radius = high * 1.6;
+      if (d < shadows && frustum.intersectsSphere(sphere)) groups.shadow[kind].add(this.matrices, i * 16, this.colors, i * 3);
+    }
     all.forEach((group) => group.end());
   }
 

@@ -13,7 +13,7 @@ export const Credits = () => (
       {CARS.map(({ name, by, at, licence, terms }) => (
         <li key={name}><a href={at} target="_blank" rel="noreferrer" className={link}>{name}</a> by {by}, <a href={terms} target="_blank" rel="noreferrer" className={link}>{licence}</a>, changed for this game</li>
       ))}
-      <li>Ground and sky: <a href="https://polyhaven.com" target="_blank" rel="noreferrer" className={link}>Poly Haven</a>, CC0</li>
+      <li>Photos for the ground, sky, bark, leaves and walls: <a href="https://polyhaven.com" target="_blank" rel="noreferrer" className={link}>Poly Haven</a> and <a href="https://ambientcg.com" target="_blank" rel="noreferrer" className={link}>ambientCG</a>, CC0</li>
     </ul>
   </details>
 );

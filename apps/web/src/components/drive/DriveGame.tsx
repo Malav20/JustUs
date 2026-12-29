@@ -196,7 +196,7 @@ function Screens({ running, isTouch, options }: { running: Running; isTouch: boo
   return (
     <>
       {!isMenu && <Dashboard drive={drive} isTouch={isTouch} />}
-      {isTouch && !isMenu && <TouchControls drive={drive} settings={settings} />}
+      {isTouch && !isMenu && <TouchControls drive={drive} settings={settings} car={choice.car} />}
       <div className={`absolute top-[max(0.75rem,env(safe-area-inset-top))] flex gap-2 ${isBesideCross ? "left-20" : "left-[max(0.75rem,env(safe-area-inset-left))]"}`}>
         <Round label="Menu" onTap={() => openMenu(true)}><MenuIcon size={22} /></Round>
         {isTouch && <Round label="Next view" onTap={() => drive.input.onPress("camera")}><Video size={21} /></Round>}

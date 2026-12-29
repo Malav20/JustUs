@@ -42,7 +42,7 @@ export function Menu({ settings, onSettings, choice, onChoice, isTouch, callVolu
           <div className="space-y-4">
             <Pick label="Help" value={settings.help} options={[["easy", "Easy"], ["sport", "Sport"], ["off", "Off"]]} onPick={(help) => set({ help })} note={HELPS[settings.help]} />
             <Pick label="Gears" value={settings.isManual ? "manual" : "auto"} options={[["auto", "Automatic"], ["manual", "Manual"]]} onPick={(gears) => set({ isManual: gears === "manual" })} />
-            {isTouch && <Pick<Steering> label="Steering" value={settings.steering} options={[["thumb", "Thumb"], ["tilt", "Tilt"]]} onPick={(steering) => set({ steering })} note={settings.steering === "tilt" ? "Hold it the way you like before you drive on: that is straight ahead." : undefined} />}
+            {isTouch && <Pick<Steering> label="Steering" value={settings.steering} options={[["thumb", "Wheel"], ["tilt", "Tilt"]]} onPick={(steering) => set({ steering })} note={settings.steering === "tilt" ? "Hold it the way you like before you drive on: that is straight ahead." : undefined} />}
             <Pick<ViewId> label="View" value={settings.view} options={[["behind", "Behind"], ["near", "Near"], ["bonnet", "Bonnet"], ["inside", "Inside"]]} onPick={(view) => set({ view })} />
             <Volume label="Sound of the cars" value={settings.volume} onChange={(volume) => set({ volume })} />
             {callVolume !== null && <Volume label="Voices in the call" value={callVolume} onChange={onCallVolume} />}
@@ -78,7 +78,7 @@ const Volume = ({ label, value, onChange }: { label: string; value: number; onCh
   </label>
 );
 
-const KEYS = [["W A S D or arrows", "Drive"], ["Space", "Handbrake"], ["Q / E", "Gear down / up"], ["C", "Next view"], ["B", "Look back"], ["R", "Back to the road"], ["H", "Horn"], ["F", "Full screen"]];
+const KEYS = [["↑ ↓ ← → or W A S D", "Drive"], ["Space", "Handbrake"], ["Q / E", "Gear down / up"], ["C", "Next view"], ["B", "Look back"], ["R", "Back to the road"], ["H", "Horn"], ["F", "Full screen"]];
 
 export const Keys = () => (
   <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">

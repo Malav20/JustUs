@@ -1,14 +1,15 @@
 "use client";
 
-import { ChevronLeft, ChevronRight, Megaphone } from "lucide-react";
+import { Megaphone } from "lucide-react";
 import { useEffect, useRef, type PointerEvent, type ReactNode } from "react";
 import type { Drive } from "@/drive/engine";
+import type { CarId } from "@/drive/rules/cars";
 import type { MySettings } from "./saved";
 
-const FULL_PX = 84; // the thumb moves this far for all of the steering
+const FULL_TURN = 115; // degrees that the wheel turns for all of the steering
 
 /** Steering on the left, pedals on the right. With tilting, both thumbs are free for the pedals. */
-export function TouchControls({ drive, settings }: { drive: Drive; settings: MySettings }) {
+export function TouchControls({ drive, settings, car }: { drive: Drive; settings: MySettings; car: CarId }) {
   const { touch } = drive.input;
   const isTilt = settings.steering === "tilt";
   useEffect(() => () => { Object.assign(touch, { steer: null, gas: 0, brake: 0, handbrake: 0, hasHorn: false }); }, [touch, isTilt]);
@@ -17,7 +18,7 @@ export function TouchControls({ drive, settings }: { drive: Drive; settings: MyS
   const brake = <Pedal label="Brake" onPress={(share) => { touch.brake = share; }} className="h-28 w-20 phone:h-24 phone:w-[4.5rem]" />;
   return (
     <div className="pointer-events-none absolute inset-0 touch-none select-none text-white [-webkit-touch-callout:none]">
-      {isTilt ? <div className="absolute bottom-[max(1rem,env(safe-area-inset-bottom))] left-[max(1.25rem,env(safe-area-inset-left))]">{brake}</div> : <Steer onSteer={(steer) => { touch.steer = steer; }} />}
+      {isTilt ? <div className="absolute bottom-[max(1rem,env(safe-area-inset-bottom))] left-[max(1.25rem,env(safe-area-inset-left))]">{brake}</div> : <Wheel car={car} onSteer={(steer) => { touch.steer = steer; }} />}
       <div className="absolute bottom-[max(1rem,env(safe-area-inset-bottom))] right-[max(1.25rem,env(safe-area-inset-right))] flex items-end gap-3">
         <div className="flex flex-col items-center gap-3">
           <div className="flex gap-2">
@@ -42,41 +43,50 @@ export function TouchControls({ drive, settings }: { drive: Drive; settings: MyS
 
 const grab = (e: PointerEvent<HTMLElement>) => { try { e.currentTarget.setPointerCapture(e.pointerId); } catch {} }; // the finger may be gone already
 
-function Steer({ onSteer }: { onSteer: (steer: number | null) => void }) {
-  const knob = useRef<HTMLDivElement>(null), rail = useRef<HTMLDivElement>(null);
-  const from = useRef<{ id: number; x: number } | null>(null);
-  const show = (px: number) => { if (knob.current) knob.current.style.transform = `translateX(${px}px)`; };
+/** The steering wheel of your own car. It turns with the thumb, wherever that holds it, and springs back. */
+function Wheel({ car, onSteer }: { car: CarId; onSteer: (steer: number | null) => void }) {
+  const area = useRef<HTMLDivElement>(null), wheel = useRef<HTMLImageElement>(null);
+  const held = useRef<{ id: number; x: number; y: number; turn: number } | null>(null);
+  const show = (turn: number) => {
+    wheel.current!.style.transform = `rotate(${turn}deg)`;
+    area.current!.setAttribute("aria-valuenow", String(Math.round((turn / FULL_TURN) * 100)));
+  };
   const end = (e: PointerEvent) => {
-    if (from.current?.id !== e.pointerId) return;
-    from.current = null;
-    rail.current!.style.transform = "";
+    if (held.current?.id !== e.pointerId) return;
+    held.current = null;
+    wheel.current!.style.transition = "transform 220ms ease-out";
     show(0);
     onSteer(null);
   };
   return (
     <div
-      aria-label="Steer: put your thumb down and move it left or right" role="slider" aria-valuenow={0}
+      ref={area} aria-label="Steering wheel: hold it with your thumb and turn it" role="slider" aria-valuemin={-100} aria-valuemax={100} aria-valuenow={0}
       className="pointer-events-auto absolute bottom-0 left-0 h-[68%] w-[42%] touch-none"
       onPointerDown={(e) => {
-        if (from.current) return;
+        if (held.current) return;
         grab(e);
-        from.current = { id: e.pointerId, x: e.clientX };
-        // The rail comes to the thumb, wherever that is
-        const box = rail.current!.getBoundingClientRect();
-        rail.current!.style.transform = `translate(${e.clientX - box.left - box.width / 2}px, ${e.clientY - box.top - box.height / 2}px)`;
+        held.current = { id: e.pointerId, x: e.clientX, y: e.clientY, turn: 0 };
+        wheel.current!.style.transition = "none";
         onSteer(0);
       }}
       onPointerMove={(e) => {
-        if (from.current?.id !== e.pointerId) return;
-        const px = Math.max(-FULL_PX, Math.min(FULL_PX, e.clientX - from.current.x)), share = Math.abs(px) / FULL_PX;
-        show(px);
-        onSteer(Math.sign(px) * share ** 1.35); // finer around the middle
+        const hold = held.current;
+        if (hold?.id !== e.pointerId) return;
+        // How far the thumb went round the middle. Close to the middle or far outside it counts as on the rim
+        const { offsetWidth: size } = wheel.current!, box = wheel.current!.parentElement!.getBoundingClientRect();
+        const x = hold.x - box.left - box.width / 2, y = hold.y - box.top - box.height / 2, away = Math.max(1, Math.hypot(x, y));
+        const along = (x * (e.clientY - hold.y) - y * (e.clientX - hold.x)) / away;
+        const turn = hold.turn + ((along / Math.max(size * 0.3, Math.min(size * 0.55, away))) * 180) / Math.PI;
+        held.current = { ...hold, x: e.clientX, y: e.clientY, turn: Math.max(-FULL_TURN, Math.min(FULL_TURN, turn)) };
+        show(held.current.turn);
+        const share = Math.abs(held.current.turn) / FULL_TURN;
+        onSteer(Math.sign(held.current.turn) * share ** 1.25); // finer around the middle
       }}
       onPointerUp={end} onPointerCancel={end}
     >
-      <div ref={rail} className="pointer-events-none absolute bottom-[max(1.75rem,env(safe-area-inset-bottom))] left-[max(1.5rem,env(safe-area-inset-left))] flex h-16 w-[232px] items-center justify-between rounded-full border border-white/25 bg-slate-950/35 px-2 text-white/70">
-        <ChevronLeft size={26} /><ChevronRight size={26} />
-        <div ref={knob} className="absolute left-1/2 top-1/2 -ml-7 -mt-7 h-14 w-14 rounded-full border-2 border-white/80 bg-white/25" />
+      <div className="pointer-events-none absolute bottom-[max(0.75rem,env(safe-area-inset-bottom))] left-[max(1rem,env(safe-area-inset-left))] h-[min(46vh,15rem)] w-[min(46vh,15rem)]">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img ref={wheel} src={`/drive/cars/${car}/wheel.webp`} alt="" draggable={false} className="h-full w-full opacity-95 drop-shadow-[0_6px_14px_rgba(0,0,0,0.55)] will-change-transform" />
       </div>
     </div>
   );

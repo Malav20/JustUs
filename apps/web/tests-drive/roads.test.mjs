@@ -37,13 +37,13 @@ test("bends lean inwards: the outside is higher", () => {
 });
 
 test("the land has no steps: neither at the edge of the road nor beside it", () => {
-  for (let i = 0; i < course.count; i += 5) {
+  for (let i = 0; i < course.count; i += 12) {
     const along = i * course.spacing;
     let before = null;
-    for (let across = -45; across <= 45; across += 0.5) {
+    for (let across = -45; across <= 45; across += 0.1) {
       const { x, z } = course.at(along, across);
       const height = ground.heightAt(x, z);
-      if (before !== null) assert.ok(Math.abs(height - before) < 0.4, `${along} ${across}: ${height - before}`);
+      if (before !== null) assert.ok(Math.abs(height - before) < 0.16, `${along} ${across}: ${height - before}`);
       before = height;
     }
   }

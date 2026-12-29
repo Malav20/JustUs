@@ -14,7 +14,7 @@ export function dice(seed: number): () => number {
 }
 
 export const TREE_NAMES = ["spruce-a", "spruce-b", "beech-a", "beech-b", "oak-a", "bush-a"] as const;
-const BUSH = 5;
+export const BUSH = 5;
 
 export interface Tree {
   x: number;

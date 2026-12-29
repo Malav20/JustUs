@@ -1,5 +1,6 @@
 "use client";
 
+import { Navigation2 } from "lucide-react";
 import { useEffect, useRef } from "react";
 import type { Drive } from "@/drive/engine";
 
@@ -53,7 +54,7 @@ export function Dashboard({ drive, isTouch }: { drive: Drive; isTouch: boolean }
   const lamps = [["abs", "ABS"], ["traction", "TC"], ["stability", "ESC"]].map(([key, text]) => <span key={key} {...{ [`data-${key}`]: "" }} className="text-xs font-bold text-amber-300">{text}</span>);
   const friend = (
     <p data-friend hidden className="absolute left-1/2 top-[max(0.75rem,env(safe-area-inset-top))] -translate-x-1/2 whitespace-nowrap rounded-full bg-slate-950/55 px-3 py-1 text-sm font-semibold text-white backdrop-blur-sm phone:text-xs">
-      <span data-arrow aria-hidden="true" className="mr-2 inline-block">▲</span><span data-away />
+      <span data-arrow aria-hidden="true" className="mr-2 inline-block align-[-3px]"><Navigation2 size={17} fill="currentColor" /></span><span data-away />
     </p>
   );
 

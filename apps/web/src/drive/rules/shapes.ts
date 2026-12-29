@@ -111,7 +111,7 @@ export const gravelShape = (ground: Ground, road: Road, side: 0 | 1): Shape => {
     on: "land", isOn: (i) => road.gravel[side][i] > 0.04,
     profile: (i) => {
       const { from, to } = road.trapAt(i, side);
-      const points = [0, 0.15, 0.3, 0.5, 0.7, 0.85, 1].map((t): [number, number] => [sign * (road.half[i] + from + (to - from) * t), 0.015]);
+      const points = Array.from({ length: 13 }, (_, k): [number, number] => [sign * (road.half[i] + from + ((to - from) * k) / 12), 0.03]);
       return side ? points : points.reverse();
     },
   });

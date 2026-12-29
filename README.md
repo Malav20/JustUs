@@ -68,7 +68,7 @@ call. It runs in any browser and in the apps, and uses the party ID like the mov
 ## Drive
 
 `/drive` is a car simulator for two: a Porsche 911 Turbo S and a BMW M4 Competition, in the same party and
-video call as everything else. So far there is a proving ground with a closed course of about 2 km.
+video call as everything else. So far there is a race circuit of 3.8 km in the woods.
 
 - **`src/drive/rules/`** has what can be tested without a browser: the cars in numbers, roads, messages, and
   where the other car is at this moment. A road is described once; its surface, its look and the ground under
@@ -90,6 +90,18 @@ video call as everything else. So far there is a proving ground with a closed co
   `car-pack.mjs` and `car-pictures.py` make the files in `public/drive/cars`. The originals aren't in the repository.
 - **Ground and sky** are CC0 pictures from [Poly Haven](https://polyhaven.com): asphalt_track, leafy_grass, gravel_floor_02,
   concrete_floor_worn_001 and kloofendal_48d_partly_cloudy_puresky. `models/drive/pictures.py` prepares them.
+- **The circuit** is one description, `rules/circuit.ts`. The road, kerbs, gravel, walls, rails, stands, signs (`rules/trackside.ts`)
+  and the woods (`rules/forest.ts`) follow from it, for the picture and for the physics. `tests-drive/circuit.test.mjs`
+  drives a lap with both cars and into the barriers.
+- **Everything around it is made in Blender** by the scripts in `models/drive/world`. Each says at its top how to run it.
+  They go in this order:
+  - trees: `leaves.py`, `sprays.py`, `sheet.py`, `trees.py`, `tree-pack.mjs`, `tree-pictures.py`
+  - things at the track: `signs.py`, `props.py`, `prop-pack.mjs`, `prop-pictures.py`
+  - light on the land, and grass: `map.mjs`, `map.py`, `grass.py`, `map-pictures.py`. **Run these four again after every
+    change to the circuit, the land or the woods**, or shadows stay where trees no longer are.
+  - the steering wheels for iPad and phone: `../steering.py`, `../steering-pictures.py`
+- **Their photos** are CC0: pine_bark, jolcham_oak_bark_01, forrest_ground_03, concrete_wall_009, corrugated_iron_02 and
+  clean_asphalt from Poly Haven, and LeafSet005/010/016/019/026 and Foliage001/002/006 from [ambientCG](https://ambientcg.com).
 
 ## Working on it
 

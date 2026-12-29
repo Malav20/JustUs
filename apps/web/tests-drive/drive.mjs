@@ -30,3 +30,24 @@ export function track(id, { wetness = 0, surface = SURFACES.asphalt } = {}) {
   run(1.5); // settles on its springs
   return { world, car, run };
 }
+
+/** Follows the middle of the road, or the line that racers take, and brakes before bends. */
+export function follow(course, car, most, { grip = 7, isOnLine = false } = {}) {
+  const { x, z } = car.position;
+  const spot = course.find(x, z);
+  if (!spot) return null;
+  const speed = Math.max(3, car.speed);
+  const to = spot.along + 5 + speed * 0.55, aim = course.at(to, isOnLine ? course.lineAt(to) * 0.8 : 0);
+  const wanted = Math.atan2(aim.x - x, aim.z - z), heading = Math.atan2(car.ahead.x, car.ahead.z);
+  const off = Math.atan2(Math.sin(wanted - heading), Math.cos(wanted - heading));
+  let limit = most;
+  for (let far = 0; far < 130; far += 6) {
+    const i = course.step(Math.round((spot.along + far) / course.spacing), 0);
+    const inBend = Math.sqrt(grip / Math.max(1e-4, Math.abs(course.curve[i])));
+    limit = Math.min(limit, Math.sqrt(inBend ** 2 + 2 * grip * 0.85 * far));
+  }
+  car.controls.steer = Math.max(-1, Math.min(1, -off * 2.2));
+  car.controls.gas = speed < limit ? 1 : 0;
+  car.controls.brake = speed > limit + 1 ? Math.min(1, (speed - limit) / 5) : 0;
+  return spot;
+}

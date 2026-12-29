@@ -15,6 +15,8 @@ export type Press = "camera" | "reset" | "gear-up" | "gear-down" | "fullscreen" 
 
 const KEYS: Record<string, Press> = { KeyC: "camera", KeyR: "reset", KeyE: "gear-up", KeyQ: "gear-down", KeyF: "fullscreen", Escape: "menu" };
 const PAD: Record<number, Press> = { 3: "camera", 1: "reset", 5: "gear-up", 4: "gear-down", 9: "menu" };
+// The number pad's arrows, without Num Lock, count as arrows too
+const nameOf = (e: KeyboardEvent) => (e.key.startsWith("Arrow") ? e.key : e.code);
 const DEAD = 0.09; // a stick at rest is never quite in the middle
 const TILT_FULL = 26; // degrees for all of the steering
 
@@ -43,12 +45,13 @@ export class DriveInput {
     const { signal } = this.listeners;
     window.addEventListener("keydown", (e) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.ctrlKey || e.metaKey || e.altKey) return;
-      if (e.code === "Space" || e.code.startsWith("Arrow")) { if (!this.isPaused) e.preventDefault(); }
+      const code = nameOf(e);
+      if (code === "Space" || code.startsWith("Arrow")) { if (!this.isPaused) e.preventDefault(); }
       if (e.repeat) return;
-      this.held.add(e.code);
-      if (KEYS[e.code]) this.onPress(KEYS[e.code]);
+      this.held.add(code);
+      if (KEYS[code]) this.onPress(KEYS[code]);
     }, { signal });
-    window.addEventListener("keyup", (e) => this.held.delete(e.code), { signal });
+    window.addEventListener("keyup", (e) => { this.held.delete(e.code); this.held.delete(nameOf(e)); }, { signal });
     window.addEventListener("blur", () => { this.held.clear(); this.from = null; }, { signal });
 
     canvas.addEventListener("pointerdown", (e) => {

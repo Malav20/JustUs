@@ -6,33 +6,12 @@ import { STEP } from "../src/drive/physics/world.ts";
 import { CARS } from "../src/drive/rules/cars.ts";
 import { Ground } from "../src/drive/rules/ground.ts";
 import { PROVING_GROUND } from "../src/drive/rules/places.ts";
-import { makeWorld } from "./drive.mjs";
+import { follow, makeWorld } from "./drive.mjs";
 
 const ground = new Ground(PROVING_GROUND);
 const [course] = ground.roads;
 const world = makeWorld();
 const land = new LandBodies(world, ground, makeShapes(ground));
-
-/** Follows the middle of the road, and brakes before bends. */
-function follow(car, most) {
-  const { x, z } = car.position;
-  const spot = course.find(x, z);
-  if (!spot) return null;
-  const speed = Math.max(3, car.speed);
-  const aim = course.at(spot.along + 5 + speed * 0.55);
-  const wanted = Math.atan2(aim.x - x, aim.z - z), heading = Math.atan2(car.ahead.x, car.ahead.z);
-  const off = Math.atan2(Math.sin(wanted - heading), Math.cos(wanted - heading));
-  let limit = most;
-  for (let far = 0; far < 130; far += 6) {
-    const i = course.step(Math.round((spot.along + far) / course.spacing), 0);
-    const inBend = Math.sqrt(7 / Math.max(1e-4, Math.abs(course.curve[i])));
-    limit = Math.min(limit, Math.sqrt(inBend ** 2 + 2 * 6 * far));
-  }
-  car.controls.steer = Math.max(-1, Math.min(1, -off * 2.2));
-  car.controls.gas = speed < limit ? 1 : 0;
-  car.controls.brake = speed > limit + 1 ? Math.min(1, (speed - limit) / 5) : 0;
-  return spot;
-}
 
 for (const id of ["porsche", "bmw"]) {
   test(`${id}: a careful driver gets round the course without leaving the road`, () => {
@@ -41,7 +20,7 @@ for (const id of ["porsche", "bmw"]) {
     car.controls.help = "easy";
     let gone = 0, before = 20, most = 0, seconds = 0, widest = 0;
     while (gone < course.length && seconds < 150) {
-      const spot = follow(car, 60);
+      const spot = follow(course, car, 60);
       assert.ok(spot, "it is on the course");
       world.step();
       seconds += STEP;

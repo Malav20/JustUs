@@ -2,14 +2,15 @@
 
 import * as THREE from "three";
 import type { GroundName, GroundSet } from "./ground-look";
+import type { LandPictures } from "./land-light";
 
 const FOLDER = "/drive";
 
-export async function loadPictures({ isSmall, sharpness }: { isSmall: boolean; sharpness: number }, onProgress: (share: number) => void): Promise<{ ground: GroundSet; sky: THREE.Texture }> {
+export async function loadPictures({ isSmall, hasGrass, sharpness }: { isSmall: boolean; hasGrass: boolean; sharpness: number }, onProgress: (share: number) => void): Promise<{ ground: GroundSet; sky: THREE.Texture; land: LandPictures }> {
   const loader = new THREE.TextureLoader();
   let done = 0;
   const names: GroundName[] = ["asphalt", "grass", "gravel", "concrete"];
-  const all = names.length * 2 + 1;
+  const all = names.length * 2 + 4 + (hasGrass ? 2 : 0);
   const load = async (file: string, isColor: boolean) => {
     const picture = await loader.loadAsync(`${FOLDER}/${file}`);
     onProgress(++done / all);
@@ -18,12 +19,19 @@ export async function loadPictures({ isSmall, sharpness }: { isSmall: boolean; s
     picture.anisotropy = sharpness;
     return picture;
   };
-  const [sky, ...pairs] = await Promise.all([
+  /** Lies over the land once. */
+  const once = async (file: string, isColor = false) => {
+    const picture = await load(`ground/${file}.webp`, isColor);
+    picture.wrapS = picture.wrapT = THREE.ClampToEdgeWrapping;
+    return picture;
+  };
+  const [[sun, more, woods, grass, tufts], sky, ...pairs] = await Promise.all([
+    Promise.all([once("land-sun"), once("land-more"), load("ground/woods.webp", true), hasGrass ? once("land-grass") : null, hasGrass ? once("tufts", true) : null]),
     load(`sky/${isSmall ? "day-small" : "day"}.webp`, false),
     ...names.map(async (name) => {
       const [color, shape] = await Promise.all([load(`ground/${name}.webp`, true), load(`ground/${name}-shape.jpg`, false)]);
       return [name, { color, shape }] as const;
     }),
   ]);
-  return { ground: Object.fromEntries(pairs) as GroundSet, sky };
+  return { ground: Object.fromEntries(pairs) as GroundSet, sky, land: { sun, more, woods, grass, tufts } };
 }

@@ -20,6 +20,8 @@ const GONE_QUIET_S = 6;
 const APART_M = 5.6; // two cars that appear in one place can't touch until they are this far apart
 const LEAP_M = 7;
 
+const seenFrom = new THREE.Vector3(), turnBack = new THREE.Quaternion();
+
 /** Another player's car. */
 export class Driver {
   view: CarView;
@@ -81,8 +83,10 @@ export class Driver {
     this.isApart ||= body.position.distanceTo(me) > APART_M;
     body.setSolid(!isQuiet && !isGhost && this.isApart);
     const { group, spec } = view;
-    group.visible = true;
     body.show(group.position, group.quaternion);
+    // Right behind you, your camera would sit in its roof and see little else
+    const inside = seenFrom.copy(camera).sub(group.position).applyQuaternion(turnBack.copy(group.quaternion).invert());
+    group.visible = !(Math.abs(inside.x) < spec.width / 2 + 0.25 && Math.abs(inside.z) < spec.length / 2 + 0.35 && inside.y < spec.height + 1.1);
     const ahead = new THREE.Vector3(0, 0, 1).applyQuaternion(group.quaternion), speed = body.velocity.dot(ahead);
     this.poses.forEach((pose, i) => {
       const axle = i < 2 ? spec.front : spec.rear;
