@@ -130,12 +130,13 @@ export class DriveInput {
       const rate = (isBack ? 8.5 : 6) / (1 + Math.abs(speed) * 0.006);
       this.steer = towards(this.steer, keySteer, rate * dt);
     }
-    const keyGas = this.on("KeyW", "ArrowUp"), keyBrake = this.on("KeyS", "ArrowDown");
+    // Keys and the buttons on the screen are all or nothing, so the pedal goes down over a moment
+    const keyGas = this.on("KeyW", "ArrowUp") || touch.gas, keyBrake = this.on("KeyS", "ArrowDown") || touch.brake;
     this.gas = keyGas ? towards(this.gas, 1, 6 * dt) : towards(this.gas, 0, 12 * dt);
     this.brake = keyBrake ? towards(this.brake, 1, 7 * dt) : towards(this.brake, 0, 14 * dt);
     controls.steer = this.steer;
-    controls.gas = Math.max(this.gas, touch.gas, pad?.gas ?? 0);
-    controls.brake = Math.max(this.brake, touch.brake, pad?.brake ?? 0);
+    controls.gas = Math.max(this.gas, pad?.gas ?? 0);
+    controls.brake = Math.max(this.brake, pad?.brake ?? 0);
     controls.handbrake = Math.max(this.on("Space"), touch.handbrake, pad?.handbrake ?? 0);
   }
 

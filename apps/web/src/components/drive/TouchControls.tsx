@@ -15,8 +15,8 @@ export function TouchControls({ drive, settings, car, isDrag }: { drive: Drive; 
   const isTilt = settings.steering === "tilt" && !isDrag;
   useEffect(() => () => { Object.assign(touch, { steer: null, gas: 0, brake: 0, handbrake: 0, hasHorn: false }); }, [touch, isTilt]);
 
-  const gas = <Pedal label="Gas" onPress={(share) => { touch.gas = share; }} className="h-40 w-20 phone:h-32 phone:w-[4.5rem]" />;
-  const brake = <Pedal label="Brake" onPress={(share) => { touch.brake = share; }} className="h-28 w-20 phone:h-24 phone:w-[4.5rem]" />;
+  const gas = <Pedal label="Gas" onHold={(isOn) => { touch.gas = isOn ? 1 : 0; }} className="h-28 w-24 phone:h-24 phone:w-20" />;
+  const brake = <Pedal label="Brake" onHold={(isOn) => { touch.brake = isOn ? 1 : 0; }} className="h-28 w-24 phone:h-24 phone:w-20" />;
   return (
     <div className="pointer-events-none absolute inset-0 touch-none select-none text-white [-webkit-touch-callout:none]">
       {isDrag ? null : isTilt ? <div className="absolute bottom-[max(1rem,env(safe-area-inset-bottom))] left-[max(1.25rem,env(safe-area-inset-left))]">{brake}</div> : <Wheel car={car} onSteer={(steer) => { touch.steer = steer; }} />}
@@ -93,26 +93,22 @@ function Wheel({ car, onSteer }: { car: CarId; onSteer: (steer: number | null) =
   );
 }
 
-/** The higher the thumb is on it, the more it gives. */
-function Pedal({ label, onPress, className }: { label: string; onPress: (share: number) => void; className: string }) {
-  const level = useRef<HTMLSpanElement>(null), held = useRef<number | null>(null);
-  const set = (share: number) => { onPress(share); if (level.current) level.current.style.transform = `scaleY(${share})`; };
-  const read = (e: PointerEvent<HTMLElement>) => {
-    const box = e.currentTarget.getBoundingClientRect(), up = (box.bottom - e.clientY) / box.height;
-    set(Math.max(0.2, Math.min(1, 0.2 + up * 1.35)));
+/** On while a thumb is on it, also when that slips off the edge. */
+function Pedal({ label, onHold, className }: { label: string; onHold: (isOn: boolean) => void; className: string }) {
+  const held = useRef<number | null>(null);
+  const set = (e: PointerEvent<HTMLElement>, isOn: boolean) => {
+    held.current = isOn ? e.pointerId : null;
+    e.currentTarget.toggleAttribute("data-held", isOn); // :active misses the second finger on some devices
+    onHold(isOn);
   };
-  const end = (e: PointerEvent) => { if (held.current === e.pointerId) { held.current = null; set(0); } };
+  const end = (e: PointerEvent<HTMLElement>) => { if (held.current === e.pointerId) set(e, false); };
   return (
     <button
       type="button" aria-label={label}
-      className={`pointer-events-auto relative touch-none overflow-hidden rounded-2xl border border-white/35 bg-slate-950/45 ${className}`}
-      onPointerDown={(e) => { grab(e); held.current = e.pointerId; read(e); }}
-      onPointerMove={(e) => { if (held.current === e.pointerId) read(e); }}
+      className={`pointer-events-auto grid touch-none place-items-center rounded-2xl border border-white/35 bg-slate-950/45 text-base font-bold data-[held]:scale-95 data-[held]:bg-white/35 ${className}`}
+      onPointerDown={(e) => { if (held.current === null) { grab(e); set(e, true); } }}
       onPointerUp={end} onPointerCancel={end} onContextMenu={(e) => e.preventDefault()}
-    >
-      <span ref={level} className="absolute inset-0 origin-bottom scale-y-0 bg-white/35" />
-      <span className="absolute inset-x-0 bottom-3 text-sm font-bold">{label}</span>
-    </button>
+    >{label}</button>
   );
 }
 
