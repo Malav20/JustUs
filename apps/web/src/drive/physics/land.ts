@@ -5,7 +5,7 @@ import { Euler, Quaternion } from "three";
 import type { Ground } from "../rules/ground.ts";
 import { BUSH, plantForest, type Tree } from "../rules/forest.ts";
 import { furnish, type Solid, type Thing } from "../rules/trackside.ts";
-import { conePlaces, kerbShape, landShapes, railLines, roadShape, type Shape } from "../rules/shapes.ts";
+import { conePlaces, kerbShape, landShapes, railLines, roadShape, runOffShape, type Shape } from "../rules/shapes.ts";
 import type { PhysicsWorld } from "./world.ts";
 
 export const CONE = { high: 0.5, wide: 0.3 };
@@ -14,6 +14,8 @@ export interface LandShapes {
   land: Shape[];
   roads: Shape[];
   kerbs: Shape[];
+  /** The level ground beside the roads. */
+  runOffs: Shape[];
   /** What stands along the roads, and what of it is solid. */
   things: Thing[];
   solids: Solid[];
@@ -26,6 +28,7 @@ export function makeShapes(ground: Ground): LandShapes {
     trees: plantForest(ground),
     land: landShapes(ground),
     roads: ground.roads.map((road) => roadShape(ground, road)),
+    runOffs: ground.roads.flatMap((road) => [runOffShape(ground, road, 0), runOffShape(ground, road, 1)]),
     kerbs: ground.roads.filter((road) => road.kind === "track").flatMap((road) => [kerbShape(ground, road, 0), kerbShape(ground, road, 1)]),
   };
 }
@@ -37,7 +40,7 @@ export class LandBodies {
 
   constructor(world: PhysicsWorld, ground: Ground, shapes: LandShapes) {
     this.world = world;
-    for (const shape of [...shapes.land, ...shapes.roads, ...shapes.kerbs]) this.fixed.push(world.addMesh(shape, 0.7));
+    for (const shape of [...shapes.land, ...shapes.runOffs, ...shapes.roads, ...shapes.kerbs]) this.fixed.push(world.addMesh(shape, 0.7));
     const turn = new Quaternion(), way = new Euler(0, 0, 0, "YXZ");
     for (const { x, y, z, heading, climb, size } of shapes.solids) this.fixed.push(world.addBox(size, { x, y, z }, turn.setFromEuler(way.set(-climb, heading, 0)), 0, 0.25));
     // The trunks that a car can get to

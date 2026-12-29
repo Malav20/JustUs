@@ -60,6 +60,8 @@ export class Scenery {
     const light: LandLight = { pictures: landPictures, reach: ground.place.reach, shadowReach: quality.forest.shadows > 0 ? quality.shadowReach : 0.1 };
     const grass = keep(groundMaterial({ light, pictures: pictures.grass, size: 3.2, bumps: 0.9, shine: 0.35, paint: GRASS_PAINT }));
     for (const shape of shapes.land) add(toGeometry(shape), grass);
+    const runOff = keep(groundMaterial({ light, pictures: pictures.grass, size: 3.2, bumps: 0.9, shine: 0.35, paint: GRASS_PAINT }, 0.8));
+    for (const shape of shapes.runOffs) add(toGeometry(shape), runOff);
 
     const gravel = keep(groundMaterial({ light, pictures: pictures.gravel, size: 2.2, bumps: 1.1, paint: GRAVEL_PAINT, hasPlace: true }, 1.9));
     for (const road of ground.roads) for (const side of [0, 1] as const) {

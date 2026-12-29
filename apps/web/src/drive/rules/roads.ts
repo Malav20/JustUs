@@ -254,5 +254,8 @@ export class Road {
   }
 }
 
+/** How far the level ground beside a road reaches, in metres from its edge: past the barriers. */
+export const runOff = (road: Road, i: number, side: 0 | 1 | number): number => (road.kind === "track" ? 8 : 3.5) + 14 * road.gravel[side][i];
+
 export const KERB_WIDTH = KERB;
 export const GRAVEL_WIDE = 15; // metres, where it is widest

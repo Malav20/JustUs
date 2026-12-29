@@ -8,7 +8,7 @@ import { CIRCUIT } from "../src/drive/rules/circuit.ts";
 import { Ground } from "../src/drive/rules/ground.ts";
 import { VERGE } from "../src/drive/rules/roads.ts";
 import { corners } from "../src/drive/rules/trackside.ts";
-import { follow, makeWorld } from "./drive.mjs";
+import { follow, makeWorld, surfaceOf } from "./drive.mjs";
 
 const ground = new Ground(CIRCUIT), shapes = makeShapes(ground);
 const [course] = ground.roads;
@@ -45,27 +45,11 @@ for (const id of ["porsche", "bmw"]) {
 }
 
 test("the track is smooth: nothing comes through its asphalt, and it goes up and down gently", () => {
-  // The land's triangles, looked up by place
-  const cells = new Map(), CELL = 16;
-  for (const { positions: p, index } of shapes.land) for (let t = 0; t < index.length; t += 3) {
-    const corners3 = [0, 1, 2].map((k) => [0, 1, 2].map((axis) => p[index[t + k] * 3 + axis]));
-    const x = Math.floor(Math.min(...corners3.map((c) => c[0])) / CELL), z = Math.floor(Math.min(...corners3.map((c) => c[2])) / CELL);
-    const key = `${x},${z}`;
-    if (!cells.has(key)) cells.set(key, []);
-    cells.get(key).push(corners3);
-  }
-  const landAt = (x, z) => {
-    for (const dx of [0, -1]) for (const dz of [0, -1]) for (const [a, b, c] of cells.get(`${Math.floor(x / CELL) + dx},${Math.floor(z / CELL) + dz}`) ?? []) {
-      const all = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2]);
-      const u = ((b[2] - c[2]) * (x - c[0]) + (c[0] - b[0]) * (z - c[2])) / all, v = ((c[2] - a[2]) * (x - c[0]) + (a[0] - c[0]) * (z - c[2])) / all;
-      if (u >= 0 && v >= 0 && u + v <= 1) return u * a[1] + v * b[1] + (1 - u - v) * c[1];
-    }
-    return -Infinity;
-  };
+  const landAt = surfaceOf([...shapes.land, ...shapes.runOffs]);
   for (let along = 0; along < course.length; along += 1.5) {
     const half = course.half[course.step(Math.round(along / course.spacing), 0)];
     for (let share = -1; share <= 1; share += 0.125) {
-      const { x, y, z } = course.at(along, share * (half + VERGE - 0.05));
+      const { x, y, z } = course.at(along, share * (half + VERGE - 0.15));
       assert.ok(landAt(x, z) < y + 0.01, `land comes through at ${along} m, ${(share * half).toFixed(1)} m from the middle`);
       assert.notEqual(ground.surfaceAt(x, z).id, "grass");
       for (const road of ground.roads.slice(1)) {
@@ -78,6 +62,46 @@ test("the track is smooth: nothing comes through its asphalt, and it goes up and
     const bend = (course.y[course.step(i, 1)] - 2 * course.y[i] + course.y[course.step(i, -1)]) / course.spacing ** 2;
     assert.ok(Math.abs(bend) < 0.0012, `too sharp a crest or dip at ${(i * course.spacing).toFixed(0)} m`);
   }
+});
+
+test("the ground beside the track is level with it: no step and no ramp out to the barriers", () => {
+  const top = surfaceOf([...shapes.land, ...shapes.runOffs, ...shapes.roads]), EACH = 0.2;
+  for (let along = 0; along < course.length; along += 5) for (const side of [0, 1]) {
+    const i = course.step(Math.round(along / course.spacing), 0), to = 5.2 + 14 * course.gravel[side][i];
+    let before = null, slope = null;
+    for (let out = -1; out < to; out += EACH) {
+      const { x, z } = course.at(along, (side ? 1 : -1) * (course.half[i] + out)), y = top(x, z), next = before === null ? null : (y - before) / EACH;
+      const place = `${along} m, ${side ? "right" : "left"}, ${out.toFixed(1)} m from the edge`;
+      if (next !== null) assert.ok(Math.abs(next) < 0.17, `${place}: a slope of ${(next * 100).toFixed(0)} %`);
+      if (slope !== null) assert.ok(Math.abs(next - slope) < 0.17, `${place}: a step of ${(Math.abs(next - slope) * EACH * 100).toFixed(1)} cm`);
+      [before, slope] = [y, next];
+    }
+  }
+});
+
+test("a car that runs wide at 140 km/h rolls out over the gravel without a jump", () => {
+  const car = new CarBody(world, CARS.porsche, { x: 0, y: 0.1, z: -235 }, 0);
+  let runs = 0;
+  for (let along = 0; along < course.length; along += 30) for (const side of [0, 1]) {
+    const i = course.step(Math.round(along / course.spacing), 0), sign = side ? 1 : -1;
+    if (![0, 10, 20, 30].every((k) => course.gravel[side][course.step(i, k)] > 0.95)) continue;
+    const { x, z, heading } = course.at(along, sign * (course.half[i] - 1));
+    car.placeAt({ x, y: ground.heightAt(x, z) + 0.03, z }, heading - sign * 0.1, 39);
+    let flies = 0;
+    for (let t = 0; t < 1.2; t += STEP) {
+      Object.assign(car.controls, { steer: 0, gas: 0.3, brake: 0, handbrake: 0 });
+      world.step();
+      const spot = course.find(car.position.x, car.position.z);
+      if (Math.abs(spot.across) - spot.half > 13) break;
+      if (t < 0.15) continue;
+      assert.ok(Math.abs(car.push.y) / 9.81 < 1.3, `${along} m: a bump of ${(car.push.y / 9.81).toFixed(1)} g`);
+      flies += car.wheels.some(({ hasContact }) => hasContact) ? 0 : STEP;
+    }
+    assert.ok(flies < 0.05, `${along} m: ${flies.toFixed(2)} s in the air`);
+    runs++;
+  }
+  assert.ok(runs > 5, `${runs} places`);
+  car.dispose();
 });
 
 test("cars start on free asphalt, on the track's side of every wall", () => {

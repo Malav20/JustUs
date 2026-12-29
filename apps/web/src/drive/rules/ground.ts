@@ -1,7 +1,7 @@
 // The land: hills, with the roads laid into them. Every place has one height and one surface, the same
 // for the picture and for the wheels.
 
-import { Road, VERGE, type RoadPlan, type RoadSpot } from "./roads.ts";
+import { Road, runOff, type RoadPlan, type RoadSpot } from "./roads.ts";
 import { SURFACES, type Surface } from "./surfaces.ts";
 
 /** A flat paved area. */
@@ -30,7 +30,8 @@ export interface Place {
 }
 
 const BESIDE = 7; // the land goes on as flat as the road for this far
-const UNDER = 0.16; // how much lower it is under a road
+const FADE = 9; // metres in which the lean of a road fades out beside it
+const UNDER = 0.16; // how much lower the land is under a road and the level ground beside it
 const SLOPE = 30; // and then needs this far to become a hill again
 const smooth = (t: number) => { const c = Math.max(0, Math.min(1, t)); return c * c * (3 - 2 * c); };
 
@@ -73,16 +74,18 @@ export class Ground {
       let share = 1 - smooth((out - BESIDE) / SLOPE);
       // Beside gravel the land stays flat up to the barrier, or a car would jump over it. As these are round
       // areas, there are no steps where the nearest part of the road changes.
-      for (const flat of this.flats.get(road)!) {
+      if (share < 1) for (const flat of this.flats.get(road)!) {
         const away = Math.abs(flat.x - x) + Math.abs(flat.z - z) > 60 ? 60 : Math.hypot(flat.x - x, flat.z - z);
         share = Math.max(share, 1 - smooth((away - flat.wide) / (SLOPE + 4)));
       }
       if (share <= 0) continue;
-      const level = Math.sign(spot.across) * Math.min(Math.abs(spot.across), spot.half + BESIDE);
+      // Beside the road its lean goes on and fades out little by little. Without that, the outside of a bend would
+      // be a crest that throws a car into the air
+      const beside = Math.max(0, out), level = Math.sign(spot.across) * (Math.min(Math.abs(spot.across), spot.half) + FADE * (1 - Math.exp(-beside / FADE)));
       const bank = spot.across ? (spot.height - road.at(spot.along).y) / spot.across : 0;
       const weight = share / Math.max(0.5, out + 1) ** 2;
       const exact = road.at(spot.along).y + bank * level;
-      const isAway = smooth((out - 1) / 14);
+      const isAway = smooth((out - runOff(road, road.step(Math.round(spot.along / road.spacing), 0), spot.across > 0 ? 1 : 0)) / 11);
       sum += (isAway ? exact + (road.heightAround(x, z) - exact) * isAway : exact) * weight;
       all += weight;
       most = Math.max(most, share);
@@ -90,13 +93,14 @@ export class Ground {
     return all ? height + (sum / all - height) * most : height;
   }
 
-  /** The land as it is drawn and driven on. It lies lower under the roads, so that no grass or earth comes
-   * through the asphalt where the land has fewer corners than the road. */
+  /** The land as it is drawn and driven on. It lies lower under the roads and under the level ground beside them
+   * (see runOffShape), so that no grass or earth comes through where the land has fewer corners than they have.
+   * What a wheel or a tuft of grass stands on is heightAt. */
   landAt(x: number, z: number): number {
     const height = this.heightAt(x, z), road = this.nearest(x, z);
     if (!road || this.outsidePads(x, z) < 5) return height;
-    const out = Math.abs(road.across) - road.half - (road.road.kind === "track" ? VERGE : 0);
-    return height - UNDER * (1 - smooth((out + 1) / 5));
+    const out = Math.abs(road.across) - road.half, i = road.road.step(Math.round(road.along / road.road.spacing), 0);
+    return height - UNDER * (1 - smooth((out - runOff(road.road, i, road.across > 0 ? 1 : 0) + 4) / 3.5));
   }
 
   surfaceAt(x: number, z: number): Surface {

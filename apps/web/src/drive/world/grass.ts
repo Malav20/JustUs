@@ -22,7 +22,7 @@ export class Grass {
   constructor(ground: Ground, light: LandLight, fields: GrassQuality) {
     const { fine } = ground.place, nx = Math.round((fine.x[1] - fine.x[0]) / STEP) + 1, nz = Math.round((fine.z[1] - fine.z[0]) / STEP) + 1;
     const heights = new Float32Array(nx * nz);
-    for (let i = 0; i < nz; i++) for (let j = 0; j < nx; j++) heights[i * nx + j] = ground.landAt(fine.x[0] + j * STEP, fine.z[0] + i * STEP);
+    for (let i = 0; i < nz; i++) for (let j = 0; j < nx; j++) heights[i * nx + j] = ground.heightAt(fine.x[0] + j * STEP, fine.z[0] + i * STEP);
     const high = new THREE.DataTexture(heights, nx, nz, THREE.RedFormat, THREE.FloatType);
     high.needsUpdate = true;
     this.things.push(high);
