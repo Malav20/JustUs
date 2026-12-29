@@ -1,6 +1,6 @@
 "use client";
 
-import { Flag, Maximize, Menu as MenuIcon, RotateCcw, Video } from "lucide-react";
+import { Flag, Maximize, Menu as MenuIcon, MousePointer2, RotateCcw, Video } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { Line } from "@/call/call";
 import { callVolume as loadCallVolume, callerId, setCallVolume as saveCallVolume, startCall, useMyCall } from "@/call/my-call";
@@ -8,7 +8,7 @@ import { TabWire } from "@/call/wire";
 import { CallWindow } from "@/components/call/CallWindow";
 import { lastParty, playAs, rememberParty, whoAmI } from "@/components/cats/saved";
 import { TurnPhone } from "@/components/cats/TurnPhone";
-import { startDrive, type CarChoice, type Drive } from "@/drive/engine";
+import { startDrive, type CarChoice, type Drive, type PlaceId } from "@/drive/engine";
 import { mayTilt } from "@/drive/input";
 import { findCar } from "@/drive/rules/cars";
 import { needsFreshPage } from "@/components/fresh-page";
@@ -19,19 +19,19 @@ import { useFullScreen } from "./fullscreen";
 import { Garage } from "./Garage";
 import { Keys, Menu } from "./Menu";
 import { RaceInfo, Shifter } from "./RaceInfo";
-import { loadBests, loadCar, loadDriving, saveBests, saveCar, saveDriving, type MySettings } from "./saved";
+import { loadBests, loadCar, loadDriving, loadMouseLook, loadPlace, saveBests, saveCar, saveDriving, saveMouseLook, savePlace, type MySettings } from "./saved";
 import { TouchControls } from "./TouchControls";
 import { TrackMap } from "./TrackMap";
 
 const isDevelopment = process.env.NODE_ENV === "development";
 
-interface Running { drive: Drive; id: string; party: PartySettings; choice: CarChoice; settings: MySettings }
+interface Running { drive: Drive; id: string; party: PartySettings; choice: CarChoice; place: PlaceId; settings: MySettings }
 
 /**
  * The car game.
  *
  * In development, the address takes options: ?pair=1 shows two players side by side, ?touch the
- * controls of a phone or tablet, ?car=bmw a car, ?in=1 drives at once.
+ * controls of a phone or tablet, ?car=bmw a car, ?place=city where, ?in=1 drives at once.
  */
 export default function DriveGame() {
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -62,16 +62,16 @@ export default function DriveGame() {
       rememberParty(party);
       const id = options.has("as") ? Math.random().toString(36).slice(2, 12) : callerId();
       const mine = loadCar(party.name), choice = options.has("car") ? { ...mine, car: findCar(options.get("car")!).id } : mine;
-      const settings = loadDriving(touch);
+      const settings = loadDriving(touch), place: PlaceId = options.has("place") ? (options.get("place") === "city" ? "city" : "circuit") : loadPlace();
       try {
         const drive = await startDrive(canvas.current, {
-          id, choice, settings, volume: settings.volume, bests: loadBests(), onBests: saveBests, isTouch: touch,
+          id, choice, place, settings, volume: settings.volume, bests: loadBests(), onBests: saveBests, isTouch: touch, isMouseLook: loadMouseLook(),
           isPhone: touch && Math.min(window.innerWidth, window.innerHeight) < 500,
           onProgress: (share) => { if (!isGone) setProgress(share); },
         });
         if (isGone) return drive.dispose();
         stop = () => { setRunning(null); drive.dispose(); };
-        setRunning({ drive, id, party, choice, settings });
+        setRunning({ drive, id, party, choice, place, settings });
       } catch (error) {
         console.error("The game could not start:", error);
         if (!isGone) setHasFailed(true);
@@ -112,9 +112,11 @@ function Screens({ running, isTouch, options }: { running: Running; isTouch: boo
   const { drive, id, party } = running;
   const screen = useSyncExternalStore(drive.screen.subscribe, drive.screen.read);
   const play = useSyncExternalStore(drive.events.screen.subscribe, drive.events.screen.read);
+  const mouse = useSyncExternalStore(drive.mouse.state.subscribe, drive.mouse.state.read);
   const full = useFullScreen(isTouch);
   const [name, setName] = useState(party.name);
   const [choice, setChoice] = useState(running.choice);
+  const [place, setPlace] = useState(running.place);
   const [settings, setSettings] = useState(running.settings);
   const [wants, setWants] = useState({ isMicOn: true, isCamOn: true });
   const { call, state: talk, isOn: isCalling } = useMyCall();
@@ -130,6 +132,11 @@ function Screens({ running, isTouch, options }: { running: Running; isTouch: boo
     setChoice(next);
     saveCar(next);
     drive.choose(next);
+  };
+  const goTo = (next: PlaceId) => {
+    setPlace(next);
+    savePlace(next);
+    drive.goTo(next);
   };
   const change = useCallback(async (next: MySettings) => {
     // Asking has to come first: an iPad allows it only right after the tap
@@ -180,6 +187,13 @@ function Screens({ running, isTouch, options }: { running: Running; isTouch: boo
     if (!isOpen) drive.input.centreTilt();
   }, [drive]);
   useEffect(() => { drive.input.isPaused = !hasEntered || isMenu || isEvents; }, [drive, hasEntered, isMenu, isEvents]);
+  // Something to click on needs the pointer
+  const needsPointer = !hasEntered || isMenu || isEvents || play.phase === "done";
+  useEffect(() => {
+    drive.mouse.setMenu(needsPointer);
+    if (hasEntered) drive.mouse.begin();
+  }, [drive, hasEntered, needsPointer]);
+  const toggleMouse = useCallback(() => saveMouseLook(drive.mouse.toggle()), [drive]);
   useEffect(() => {
     drive.onPress = (press) => {
       if (press === "fullscreen") full.toggle();
@@ -190,9 +204,10 @@ function Screens({ running, isTouch, options }: { running: Running; isTouch: boo
       }
       if (press === "events") openEvents(!isEvents);
       if (press === "map") setIsLargeMap((isLarge) => !isLarge);
+      if (press === "mouse") toggleMouse();
       if (press === "yes" || press === "no") drive.events.answer(press === "yes");
     };
-  }, [drive, full, hasEntered, isMenu, isEvents, openMenu, openEvents]);
+  }, [drive, full, hasEntered, isMenu, isEvents, openMenu, openEvents, toggleMouse]);
   // The key for the next view changes it in the game first
   useEffect(() => { setSettings((old) => (old.view === screen.view ? old : { ...old, view: screen.view })); }, [screen.view]);
   useEffect(() => { drive.change(settings); }, [drive, settings]);
@@ -209,7 +224,7 @@ function Screens({ running, isTouch, options }: { running: Running; isTouch: boo
   }, [hasEntered]);
 
   if (!hasEntered) {
-    return <>{callWindow}<Garage drive={drive} name={name} onName={setName} choice={choice} onChoice={choose} hasParty={Boolean(party.partyId)} needsIcon={isTouch && !full.isPossible && !full.isApp} wants={isCalling ? talk : wants} isCalling={isCalling} onEnter={enter} onWants={(next) => {
+    return <>{callWindow}<Garage drive={drive} name={name} onName={setName} choice={choice} onChoice={choose} place={place} onPlace={goTo} hasParty={Boolean(party.partyId)} needsIcon={isTouch && !full.isPossible && !full.isApp} wants={isCalling ? talk : wants} isCalling={isCalling} onEnter={enter} onWants={(next) => {
       if (!isCalling) return setWants(next);
       if (next.isMicOn !== talk.isMicOn) call?.toggleMic();
       if (next.isCamOn !== talk.isCamOn) call?.toggleCamera();
@@ -228,6 +243,7 @@ function Screens({ running, isTouch, options }: { running: Running; isTouch: boo
       <div className={`absolute top-[max(0.75rem,env(safe-area-inset-top))] flex gap-2 ${isBesideCross ? "left-20" : "left-[max(0.75rem,env(safe-area-inset-left))]"}`}>
         <Round label="Menu" onTap={() => openMenu(true)}><MenuIcon size={22} /></Round>
         <Round label="Races" onTap={() => openEvents(true)}><Flag size={20} /></Round>
+        {mouse.canLook && <Round label={mouse.isLooking ? "Show the mouse pointer (L)" : "Look around with the mouse (L)"} onTap={toggleMouse}><MousePointer2 size={20} /></Round>}
         {isTouch && <Round label="Next view" onTap={() => drive.input.onPress("camera")}><Video size={21} /></Round>}
         {isTouch && <Round label="Back to the road" onTap={() => drive.reset()}><RotateCcw size={20} /></Round>}
         {isTouch && full.isPossible && !full.isOn && !full.isApp && <Round label="Full screen" onTap={full.toggle}><Maximize size={20} /></Round>}
@@ -238,6 +254,9 @@ function Screens({ running, isTouch, options }: { running: Running; isTouch: boo
       {screen.needsReset && !isPanel && (
         <button type="button" onClick={() => drive.reset()} className="absolute left-1/2 top-1/3 min-h-[52px] -translate-x-1/2 rounded-xl bg-white px-6 text-lg font-bold text-slate-950 shadow-xl">Back to the road{isTouch ? "" : " (R)"}</button>
       )}
+      {mouse.canLook && mouse.isWanted && !mouse.isLooking && !mouse.isRefused && !needsPointer && (
+        <p className="pointer-events-none absolute bottom-6 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-xl bg-slate-950/70 px-4 py-2 text-sm font-semibold text-white backdrop-blur-sm">Click the picture to look around with the mouse</p>
+      )}
       {hasHelp && !isTouch && !isPanel && play.mode === "free" && <div className="pointer-events-none absolute bottom-[16.5rem] left-5 rounded-2xl bg-slate-950/60 p-4 text-white backdrop-blur-sm"><Keys /></div>}
       {callWindow}
       {isEvents && <EventsPanel drive={drive} state={play} friends={screen.friends} onClose={() => openEvents(false)} />}
@@ -245,6 +264,7 @@ function Screens({ running, isTouch, options }: { running: Running; isTouch: boo
         <Menu
           settings={settings} onSettings={change} choice={choice} onChoice={choose} isTouch={isTouch}
           callVolume={isCalling ? callVolume : null} onCallVolume={(volume) => { setCallVolume(volume); saveCallVolume(volume); }}
+          onPlace={(next) => { goTo(next); openMenu(false); }}
           onReset={() => { drive.reset(); openMenu(false); }} onClose={() => openMenu(false)}
         />
       )}

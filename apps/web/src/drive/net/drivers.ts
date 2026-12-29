@@ -9,9 +9,10 @@ import type { CarBody } from "../physics/car";
 import { OtherCar } from "../physics/other-car";
 import type { PhysicsWorld } from "../physics/world";
 import { findCar } from "../rules/cars";
-import { Guess } from "../rules/guess";
+import { Guess, type ClockGap } from "../rules/guess";
 import type { Best } from "../rules/records";
 import type { RaceNews } from "../rules/race";
+import { NameTag, showTo, type SeenCar } from "./seen-car";
 import { LANGUAGE, isCar, packCar, readMessage, type CarState, type Choice, type Message } from "../rules/messages";
 
 const MOVING_EVERY_MS = 48;
@@ -22,12 +23,10 @@ const GONE_QUIET_S = 6;
 const APART_M = 5.6; // two cars that appear in one place can't touch until they are this far apart
 const LEAP_M = 7;
 
-const seenFrom = new THREE.Vector3(), turnBack = new THREE.Quaternion();
-
-/** Another player's car. */
-export class Driver {
+/** Another player's car, or one that a computer drives on the other device. */
+export class Driver implements SeenCar {
   view: CarView;
-  readonly guess = new Guess();
+  readonly guess: Guess;
   body: OtherCar;
   readonly joiner = new MessageJoiner();
   isAway = false;
@@ -37,13 +36,12 @@ export class Driver {
   isApart = false;
   private readonly lastPlace = new THREE.Vector3();
   private poses = newPoses();
-  private readonly label: THREE.Sprite;
+  private readonly tag: NameTag;
 
-  constructor(private readonly scene: THREE.Scene, private readonly physics: PhysicsWorld, readonly id: string, readonly name: string, readonly person: string, private choice: Choice, private readonly models: CarModels, private readonly isRich: boolean) {
-    this.label = makeLabel(name);
+  constructor(private readonly scene: THREE.Scene, private readonly physics: PhysicsWorld, readonly id: string, readonly name: string, readonly person: string, public choice: Choice, private readonly models: CarModels, private readonly isRich: boolean, { clock, tagReach }: { clock?: ClockGap; tagReach?: number } = {}) {
+    this.guess = new Guess(clock);
+    this.tag = new NameTag(scene, name, tagReach);
     [this.view, this.body] = this.build();
-    scene.add(this.label);
-    this.label.visible = false;
   }
 
   private build(): [CarView, OtherCar] {
@@ -86,9 +84,7 @@ export class Driver {
     body.setSolid(!isQuiet && !isGhost && !state.isGhost && this.isApart);
     const { group, spec } = view;
     body.show(group.position, group.quaternion);
-    // Right behind you, your camera would sit in its roof and see little else
-    const inside = seenFrom.copy(camera).sub(group.position).applyQuaternion(turnBack.copy(group.quaternion).invert());
-    group.visible = !(Math.abs(inside.x) < spec.width / 2 + 0.25 && Math.abs(inside.z) < spec.length / 2 + 0.35 && inside.y < spec.height + 1.1);
+    showTo(camera, view);
     const ahead = new THREE.Vector3(0, 0, 1).applyQuaternion(group.quaternion), speed = body.velocity.dot(ahead);
     this.poses.forEach((pose, i) => {
       const axle = i < 2 ? spec.front : spec.rear;
@@ -98,42 +94,14 @@ export class Driver {
     });
     this.brakeLight += ((state.isBraking ? 1 : 0) - this.brakeLight) * Math.min(1, dt * 22);
     view.update(this.poses, { lamps: isQuiet ? 0 : 1, brake: this.brakeLight, isFlying: false });
-    const distance = camera.distanceTo(group.position), size = Math.max(0.3, distance * 0.034);
-    this.label.visible = distance > 7 && distance < 900;
-    this.label.position.copy(group.position).y += spec.height + 0.45 + size * 0.5;
-    this.label.scale.set(size * 4, size, 1);
-    this.label.material.opacity = isQuiet ? 0.5 : 1;
+    this.tag.update(camera, view, isQuiet ? 0.5 : 1);
   }
 
   dispose() {
     this.view.dispose();
     this.body.dispose();
-    this.label.removeFromParent();
-    this.label.material.map?.dispose();
-    this.label.material.dispose();
+    this.tag.dispose();
   }
-}
-
-function makeLabel(name: string): THREE.Sprite {
-  const canvas = document.createElement("canvas");
-  canvas.width = 512;
-  canvas.height = 128;
-  const g = canvas.getContext("2d")!;
-  g.font = "600 58px Arial, sans-serif";
-  g.textAlign = "center";
-  g.textBaseline = "middle";
-  const wide = Math.min(480, g.measureText(name).width + 60);
-  g.fillStyle = "rgba(10,12,18,0.62)";
-  g.beginPath();
-  g.roundRect(256 - wide / 2, 20, wide, 88, 44);
-  g.fill();
-  g.fillStyle = "#ffffff";
-  g.fillText(name, 256, 67, 440);
-  const map = new THREE.CanvasTexture(canvas);
-  map.colorSpace = THREE.SRGBColorSpace;
-  const label = new THREE.Sprite(new THREE.SpriteMaterial({ map, transparent: true, depthWrite: false, fog: false, toneMapped: false }));
-  label.renderOrder = 20;
-  return label;
 }
 
 export interface Sharing {
@@ -146,6 +114,8 @@ export interface Sharing {
   /** Races and best times, see play/play.ts. */
   onRace(driver: Driver, news: RaceNews): void;
   onBest(best: Best): void;
+  /** Where a computer driver is that the other device drives. */
+  onBot(from: Driver, number: number, state: CarState): void;
 }
 
 type Outgoing = Exclude<Message, { type: "hello" }> | (Omit<Extract<Message, { type: "hello" }>, "language">);
@@ -195,6 +165,11 @@ export class Drivers {
     if (this.all.size) this.send(news);
   }
 
+  /** The car of a computer driver that this device drives. */
+  shareBot(state: CarState) {
+    if (this.all.size) this.wire?.send(packCar(state), false);
+  }
+
   shareChoice() {
     this.send({ type: "choice", choice: this.sharing.choice() });
   }
@@ -206,7 +181,8 @@ export class Drivers {
     if (!message) return;
     const now = performance.now(), driver = this.all.get(from);
     if (isCar(message)) {
-      driver?.guess.add(message, now);
+      if (driver && message.bot) this.sharing.onBot(driver, message.bot, message);
+      else if (!message.bot) driver?.guess.add(message, now);
       return;
     }
     if (message.type === "hello") return this.meet(from, message);

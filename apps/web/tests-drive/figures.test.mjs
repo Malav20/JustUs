@@ -67,13 +67,14 @@ for (const { id, name, published, spec = CARS[id] } of Object.values(CARS)) {
 
   test(`${name}: grip in corners, and leans like a sports car`, () => {
     // At speed it holds more than any road car, so that fast bends can be driven fast
-    for (const [kmh, least, most] of [[60, 1.18, 1.5], [100, 1.7, 2.1], [200, 2.7, 3.5]]) {
+    for (const [kmh, least, most] of [[60, 1.4, 1.9], [100, 1.8, 2.3], [200, 2.9, 3.7]]) {
       const { grip, lean } = circle(id, kmh);
       assert.ok(grip > least && grip < most, `${grip.toFixed(2)} g at ${kmh}`);
       // Also notices when Jolt's anti-roll bars change, see BAR_ERROR in car.ts
       assert.ok(lean > 1.2 && lean < 3, `${lean.toFixed(2)} degrees at ${kmh}`);
     }
-    assert.ok(circle(id, 60, { wetness: 1 }).grip < 1);
+    const wet = circle(id, 60, { wetness: 1 }).grip;
+    assert.ok(wet < 1.3, `${wet.toFixed(2)} g in the wet`);
     assert.ok(circle(id, 220).grip > circle(id, 60).grip + 0.12, "the wings press it down at speed");
   });
 
@@ -90,7 +91,7 @@ for (const { id, name, published, spec = CARS[id] } of Object.values(CARS)) {
         if (t > 1.5 && t < 3) turned = Math.max(turned, (car.speed * Math.abs(car.spin.y)) / 9.81);
         if (t > 4) after = Math.max(after, Math.abs(car.drift) * DEGREES);
       });
-      assert.ok(worst < 5.5 && turned > 1.25 && after < 0.6, `${kmh} km/h: ${worst.toFixed(1)} degrees, ${turned.toFixed(2)} g, ${after.toFixed(1)} degrees afterwards`);
+      assert.ok(worst < 5.5 && turned > 1.6 && after < 1.3, `${kmh} km/h: ${worst.toFixed(1)} degrees, ${turned.toFixed(2)} g, ${after.toFixed(1)} degrees afterwards`);
     }
   });
 
@@ -108,7 +109,7 @@ for (const { id, name, published, spec = CARS[id] } of Object.values(CARS)) {
       const at = (t) => turning[Math.round(t / STEP)], held = turning.slice(-60).reduce((a, b) => a + b) / 60;
       assert.ok(at(0.3) > held * 0.7, `${kmh} km/h: only ${at(0.3).toFixed(0)} of ${held.toFixed(0)} degrees a second after 0.3 s`);
       const most = Math.max(...turning), least = Math.min(...turning.slice(Math.round(0.4 / STEP)));
-      assert.ok(most < held * 1.3 && least > held * 0.72, `${kmh} km/h: between ${least.toFixed(0)} and ${most.toFixed(0)}, held ${held.toFixed(0)}`);
+      assert.ok(most < held * 1.3 && least > held * 0.85, `${kmh} km/h: between ${least.toFixed(0)} and ${most.toFixed(0)}, held ${held.toFixed(0)}`);
     }
   });
 
@@ -177,7 +178,7 @@ for (const { id, name, published, spec = CARS[id] } of Object.values(CARS)) {
   });
 
   test(`${name}: a U-turn fits on the track, even with the gas held down`, () => {
-    for (const help of ["easy", "sport"]) for (const [kmh, room] of [[0, 12], [30, 12], [50, 21.5]]) {
+    for (const help of ["easy", "sport"]) for (const [kmh, room] of [[0, 12], [30, 12], [50, 22.5]]) {
       const { car, run } = track(id);
       car.controls.help = help;
       car.placeAt({ x: 0, y: 0, z: 0 }, 0, kmh / 3.6);
@@ -210,6 +211,37 @@ for (const { id, name, published, spec = CARS[id] } of Object.values(CARS)) {
       const { isRound, drift, speed } = pull(kmh);
       assert.ok(!isRound && drift < 45 && speed > 8, `${kmh} km/h: it spins, ${drift.toFixed(0)} degrees`);
     }
+  });
+
+  test(`${name}: the handbrake tightens a bend, and doesn't make the car slide straight on`, () => {
+    for (const help of ["easy", "sport"]) for (const kmh of [90, 120, 160]) {
+      const bent = (handbrake) => {
+        const { car, run } = track(id);
+        car.controls.help = help;
+        car.placeAt({ x: 0, y: 0, z: 0 }, 0, kmh / 3.6);
+        run(1.5, (c, _, t) => Object.assign(c, { steer: Math.min(1, t * 5), brake: 0, handbrake: handbrake && t > 0.2 && t < 0.7 ? 1 : 0, gas: t > 0.7 ? 1 : 0.3 }));
+        return { path: -Math.atan2(car.velocity.x, car.velocity.z) * DEGREES, kmh: car.speed * 3.6 };
+      };
+      const [rolling, drifting] = [bent(false), bent(true)];
+      assert.ok(drifting.path > rolling.path * 0.95, `${help}, ${kmh} km/h: ${drifting.path.toFixed(0)} degrees with the handbrake, ${rolling.path.toFixed(0)} without`);
+      assert.ok(drifting.kmh > kmh * 0.7, `${help}: a drift from ${kmh} km/h carries its speed, ${drifting.kmh.toFixed(0)}`);
+    }
+  });
+
+  test(`${name}: more steering is more angle and a tighter path in a drift`, () => {
+    const drift = (into) => {
+      const { car, run } = track(id);
+      car.placeAt({ x: 0, y: 0, z: 0 }, 0, 30);
+      let before = 0;
+      run(3, (c, _, t) => {
+        Object.assign(c, { steer: t < 1 ? 0.7 : into, handbrake: t > 0.1 && t < 0.6 ? 1 : 0, gas: t > 0.6 ? 1 : 0, brake: 0 });
+        if (t < 2) before = Math.atan2(car.velocity.x, car.velocity.z);
+      });
+      return { angle: -car.drift * DEGREES, path: (before - Math.atan2(car.velocity.x, car.velocity.z)) * DEGREES };
+    };
+    const [little, half, full] = [0.35, 0.65, 1].map(drift);
+    assert.ok(half.angle > little.angle + 3 && full.angle > half.angle + 3, `${[little, half, full].map(({ angle }) => angle.toFixed(0))} degrees`);
+    assert.ok(half.path > little.path + 4 && full.path > half.path + 4, `${[little, half, full].map(({ path }) => path.toFixed(0))} degrees a second`);
   });
 
   test(`${name}: a drift swings over to the other side, and the handbrake alone keeps the car straight`, () => {

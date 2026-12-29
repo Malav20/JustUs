@@ -2,11 +2,11 @@
 // rest of the game can trust it.
 
 import { CARS, type CarId } from "./cars.ts";
-import { readRace, type RaceNews } from "./race.ts";
+import { MOST_BOTS, readRace, type RaceNews } from "./race.ts";
 import { readBest, type Best } from "./records.ts";
 
 /** Changes when devices with different versions could no longer understand each other. */
-export const LANGUAGE = 2;
+export const LANGUAGE = 3;
 
 export interface Choice { car: CarId; paint: string }
 
@@ -26,6 +26,8 @@ export interface CarState {
   hasHorn: boolean;
   /** Drives against a ghost, or has finished: others go through it. */
   isGhost: boolean;
+  /** The number of a computer driver. Not there for the player's own car. */
+  bot?: number;
 }
 
 export type Message =
@@ -45,20 +47,22 @@ const DIGITS = [0, 3, 3, 3, 4, 4, 4, 4, 2, 2, 2, 3, 3, 3, 2, 0, 2];
 /** States come many times a second, so they are a bare list of numbers. */
 export function packCar(state: CarState): string {
   const numbers = KEYS.map((key, i) => { const share = 10 ** DIGITS[i]; return Math.round(state[key] * share) / share; });
-  return JSON.stringify([...numbers, (state.isBraking ? 1 : 0) + (state.hasHorn ? 2 : 0) + (state.isGhost ? 4 : 0)]);
+  return JSON.stringify([...numbers, (state.isBraking ? 1 : 0) + (state.hasHorn ? 2 : 0) + (state.isGhost ? 4 : 0), ...(state.bot ? [state.bot] : [])]);
 }
 
 const isNumber = (v: unknown, limit: number): v is number => typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= limit;
 
 function readCar(raw: unknown[]): CarState | null {
-  if (raw.length !== KEYS.length + 1 || !raw.every((v, i) => isNumber(v, LIMITS[i] ?? 7))) return null;
+  const isBot = raw.length === KEYS.length + 2, bot = raw[KEYS.length + 1] as number;
+  if ((!isBot && raw.length !== KEYS.length + 1) || !raw.every((v, i) => isNumber(v, LIMITS[i] ?? 7))) return null;
+  if (isBot && !(Number.isInteger(bot) && bot >= 1 && bot <= MOST_BOTS)) return null;
   const numbers = raw as number[];
   const state = Object.fromEntries(KEYS.map((key, i) => [key, numbers[i]])) as unknown as CarState;
   const long = Math.hypot(state.qx, state.qy, state.qz, state.qw);
   if (Math.abs(long - 1) > 0.02) return null;
   for (const key of ["qx", "qy", "qz", "qw"] as const) state[key] /= long;
   const flags = numbers[KEYS.length];
-  return { ...state, isBraking: (flags & 1) > 0, hasHorn: (flags & 2) > 0, isGhost: (flags & 4) > 0 };
+  return { ...state, isBraking: (flags & 1) > 0, hasHorn: (flags & 2) > 0, isGhost: (flags & 4) > 0, ...(isBot && { bot }) };
 }
 
 function readChoice(raw: unknown): Choice | null {

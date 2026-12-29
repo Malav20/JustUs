@@ -114,10 +114,10 @@ test("best times are checked, and only better ones replace them", () => {
 
 test("news of a race are checked", () => {
   const read = (m) => readMessage(JSON.stringify({ type: "race", id: "abcd12", ...m }));
-  assert.equal(read({ step: "invite", kind: "drag", laps: 1 }).kind, "drag");
+  assert.equal(read({ step: "invite", kind: "drag", laps: 1, bots: 0, strength: "easy" }).kind, "drag");
   assert.equal(read({ step: "go", at: 123.5, isFirst: true }).at, 123.5);
   assert.equal(read({ step: "done", seconds: 301.2, best: 99, speed: 0 }).seconds, 301.2);
-  for (const bad of [{ step: "invite", kind: "drag", laps: 1e9 }, { step: "invite", kind: "boat", laps: 1 }, { step: "go", at: "now" }, { step: "done", seconds: -1, best: 1, speed: 1 }, { step: "x" }, { step: "yes", id: "" }]) assert.equal(read(bad), null, JSON.stringify(bad));
+  for (const bad of [{ step: "invite", kind: "drag", laps: 1e9, bots: 0, strength: "easy" }, { step: "invite", kind: "boat", laps: 1, bots: 0, strength: "easy" }, { step: "go", at: "now" }, { step: "done", seconds: -1, best: 1, speed: 1 }, { step: "x" }, { step: "yes", id: "" }]) assert.equal(read(bad), null, JSON.stringify(bad));
   assert.notEqual(isTheirsFirst("a", "b"), isTheirsFirst("b", "a"));
 });
 

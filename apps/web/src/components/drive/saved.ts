@@ -1,7 +1,7 @@
 // What this device remembers of the car game.
 
 import { read, write } from "@/components/cats/saved";
-import type { CarChoice, DriveSettings } from "@/drive/engine";
+import type { CarChoice, DriveSettings, PlaceId } from "@/drive/engine";
 import { findCar, findPaint, PAINTS } from "@/drive/rules/cars";
 import { readBests, type Best } from "@/drive/rules/records";
 import { VIEWS } from "@/drive/view/cameras";
@@ -10,6 +10,8 @@ import { findOurName } from "@/lib/party";
 const CAR = "justus_drive_car";
 const SETTINGS = "justus_drive_settings";
 const BESTS = "justus_drive_bests";
+const MOUSE_LOOK = "justus_drive_mouse_look";
+const PLACE = "justus_drive_place";
 const HOME_HINT = "justus_drive_home_hint";
 
 export type Steering = "thumb" | "tilt";
@@ -37,8 +39,16 @@ export function loadDriving(isTouch: boolean): MySettings {
 }
 export const saveDriving = (settings: MySettings) => write(SETTINGS, settings);
 
+/** Whether the mouse turns the camera by itself. Usually yes. */
+export const loadMouseLook = () => read(MOUSE_LOOK) !== false;
+export const saveMouseLook = (isOn: boolean) => write(MOUSE_LOOK, isOn);
+
 export const hasSeenHomeHint = () => read(HOME_HINT) === true;
 export const rememberHomeHint = () => write(HOME_HINT, true);
+
+/** Where you drove last. */
+export const loadPlace = (): PlaceId => (read(PLACE) === "city" ? "city" : "circuit");
+export const savePlace = (place: PlaceId) => write(PLACE, place);
 
 /** Best laps and drag races, with the way they were driven. */
 export const loadBests = (): Best[] => readBests(read(BESTS));

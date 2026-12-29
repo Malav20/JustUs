@@ -3,8 +3,8 @@ import { CARS, CAR_IDS, PAINTS, findPaint } from "@/drive/rules/cars";
 
 const LAYOUT = { porsche: "Engine in the rear", bmw: "Engine in front" };
 
-/** Which car, and in which colour. */
-export function CarPicker({ choice, onChoice }: { choice: CarChoice; onChoice: (choice: CarChoice) => void }) {
+/** Which car, and in which colour. isShort: without the figures on a phone, where the garage has little room. */
+export function CarPicker({ choice, onChoice, isShort = false }: { choice: CarChoice; onChoice: (choice: CarChoice) => void; isShort?: boolean }) {
   const spec = CARS[choice.car], paint = findPaint(choice.car, choice.paint);
   const facts = [[`${spec.published.power}`, "hp"], [spec.published.to100.toFixed(1), "s to 100"], [`${spec.published.topSpeed}`, "km/h top"], [spec.mass.toLocaleString("en"), "kg"]];
   return (
@@ -22,7 +22,7 @@ export function CarPicker({ choice, onChoice }: { choice: CarChoice; onChoice: (
           </button>
         ))}
       </div>
-      <dl className="grid grid-cols-4 gap-1">
+      <dl className={`grid grid-cols-4 gap-1 ${isShort ? "phone:hidden" : ""}`}>
         {facts.map(([value, unit]) => (
           <div key={unit} className="flex flex-col-reverse">
             <dt className="text-xs text-slate-400">{unit}</dt>

@@ -66,7 +66,7 @@ function carryOn(s: CarState, ax: number, az: number, seconds: number): Motion {
 }
 
 export class Guess {
-  readonly clock = new ClockGap();
+  readonly clock: ClockGap;
   /** The newest news. */
   last: CarState | null = null;
   private ax = 0;
@@ -74,6 +74,11 @@ export class Guess {
   /** What was shown minus what is right, at the time of the last news. It fades. */
   private readonly off = { x: 0, y: 0, z: 0 };
   private offAt = 0;
+
+  /** clock: of the device that sends the news, if it is known already. */
+  constructor(clock = new ClockGap()) {
+    this.clock = clock;
+  }
 
   /** now by my clock, in milliseconds. False when it is older than what is known. */
   add(state: CarState, now: number): boolean {

@@ -86,7 +86,8 @@ call. It runs in any browser and in the apps, and uses the party ID like the mov
 ## Drive
 
 `/drive` is a car simulator for two: a Porsche 911 Turbo S and a BMW M4 Competition, in the same party and
-video call as everything else. So far there is a race circuit of 3.6 km between woods and mountains.
+video call as everything else. So far there is a race circuit of 3.6 km between
+woods and mountains, and a city, joined by a road with a tunnel.
 
 - **`src/drive/rules/`** has what can be tested without a browser: the cars in numbers, roads, messages, and
   where the other car is at this moment. A road is described once; its surface, its look and the ground under
@@ -100,6 +101,12 @@ video call as everything else. So far there is a race circuit of 3.6 km between 
 - **Races** (`src/drive/play/`, screens in `components/drive/`): time trials against a ghost, races over 1, 3 or 5 laps, and
   drag races over a quarter of a mile. Each device times its own car; `rules/race.ts` agrees on the start through the shared
   clock, so both see GO at the same moment. `rules/laps.ts` doesn't count laps with a shortcut or with all wheels off the road.
+- **Computer drivers** (`play/bots.ts`): 1, 3 or 5 in three strengths, alone or with your friend. Each sits in a real car and
+  only has wheel and pedals (`play/pilot.ts`). `rules/racing-line.ts` finds the quickest way round and how fast each place
+  can be taken. One device drives them, a computer if there is one, and reports them 10 times a second. If it leaves or
+  goes quiet, the other one takes over. `tests-drive/rivals.test.mjs` lets five of them race a lap.
+- **Turning and drifting** (`physics/handling.ts`): the way the car goes and the angle it stands at are led together, so
+  that a drift tightens a bend: steering sets the angle, gas keeps it going.
 - **Best times** stay in the browser with the way that was driven (`rules/trace.ts`), and go to the other device when you
   meet, so each can race the other's ghost.
 - **Drag shifts:** `rules/shift.ts` says when a shift is early, perfect or late, and what that costs. A perfect one is as good
@@ -116,6 +123,8 @@ video call as everything else. So far there is a race circuit of 3.6 km between 
   sun and contact shadows. Phones and tablets draw the same place with fewer and simpler trees, people and grass.
 - **Full screen** (`components/drive/fullscreen.ts`) comes with the tap on Drive. An iPhone doesn't allow it, so there
   the game offers to be added to the Home Screen.
+- **The mouse** turns the view on a computer and is hidden meanwhile (`src/game/mouse-look.ts`, as on Paw Island). L or Esc
+  gives it back.
 - **To try it alone:** in development, `/drive?pair=1` shows two players side by side, `/drive?touch` the controls of a
   phone or tablet.
 - **Cars:** "[Porsche 911 with interior](https://sketchfab.com/3d-models/porsche-911-with-interior-877b1bc1739f4a2bb65d62fd7ffd9f75)"
@@ -127,16 +136,22 @@ video call as everything else. So far there is a race circuit of 3.6 km between 
 - **The circuit** is one description, `rules/circuit.ts`. The road, kerbs, gravel, walls, rails, stands, signs (`rules/trackside.ts`)
   and the woods (`rules/forest.ts`) follow from it, for the picture and for the physics. `tests-drive/circuit.test.mjs`
   drives a lap with both cars and into the barriers.
-- **Everything around it is made in Blender** by the scripts in `models/drive/world`. Each says at its top how to run it.
+- **The city** is a description too: `rules/city.ts` has the streets, blocks, crossings and the roundabout, `rules/city-fill.ts`
+  puts houses, trees and street things on them, and `rules/tunnel.ts` has the way there. Its houses are made in Blender by
+  `models/drive/city`: `pack.mjs sizes`, `buildings.py`, `street.py`, `pack.mjs pack`, `pictures.py`. The rooms behind the
+  windows are only drawn in the glass (`world/city-look.ts`). All shops are made up. `tests-drive/city.test.mjs` drives there
+  through the tunnel and round the ring road. In development, `/drive?place=city` starts in it.
+- **Everything around the circuit is made in Blender** by the scripts in `models/drive/world`. Each says at its top how to run it.
   They go in this order:
   - trees: `leaves.py`, `sprays.py`, `sheet.py`, `trees.py`, `tree-pack.mjs`, `tree-pictures.py`
   - things at the track: `signs.py`, `props.py`, `prop-pack.mjs`, `prop-pictures.py`
   - light on the land, and grass: `map.mjs`, `map.py`, `grass.py`, `map-pictures.py`. **Run these four again after every
-    change to the circuit, the land or the woods**, or shadows stay where trees no longer are.
+    change to the circuit, the city, the land or the woods**, or shadows stay where trees no longer are. `map.mjs` and `map.py`
+    take the piece of land as a second number: 0 for the circuit, 1 for the city.
   - the mountains on the horizon: `mountains.py`, `mountain-picture.py`; tyre smoke: `smoke.py`, `smoke-picture.py`
   - the steering wheels for iPad and phone: `../steering.py`, `../steering-pictures.py`
-- **Their photos** are CC0: pine_bark, jolcham_oak_bark_01, forrest_ground_03, concrete_wall_009, corrugated_iron_02 and
-  clean_asphalt from Poly Haven, and LeafSet005/010/016/019/026 and Foliage001/002/006 from [ambientCG](https://ambientcg.com).
+- **Their photos** are CC0: pine_bark, jolcham_oak_bark_01, forrest_ground_03, concrete_wall_009, corrugated_iron_02,
+  clean_asphalt, brick_wall_001, painted_plaster_wall and concrete_pavement from Poly Haven, and LeafSet005/010/016/019/026 and Foliage001/002/006 from [ambientCG](https://ambientcg.com).
 
 ## Working on it
 

@@ -51,3 +51,26 @@ export function follow(course, car, most, { grip = 7, isOnLine = false } = {}) {
   car.controls.brake = speed > limit + 1 ? Math.min(1, (speed - limit) / 5) : 0;
   return spot;
 }
+
+/** How high the uppermost of some meshes is at a place. */
+export function surfaceOf(meshes) {
+  const cells = new Map(), CELL = 8, corners = (p, index, k) => [0, 1, 2].map((i) => [0, 1, 2].map((axis) => p[index[k + i] * 3 + axis]));
+  for (const { positions, index } of meshes) for (let k = 0; k < index.length; k += 3) {
+    const points = corners(positions, index, k), xs = points.map((c) => c[0]), zs = points.map((c) => c[2]);
+    for (let i = Math.floor(Math.min(...xs) / CELL); i <= Math.floor(Math.max(...xs) / CELL); i++) for (let j = Math.floor(Math.min(...zs) / CELL); j <= Math.floor(Math.max(...zs) / CELL); j++) {
+      const key = i * 1e5 + j;
+      if (!cells.has(key)) cells.set(key, []);
+      cells.get(key).push(points);
+    }
+  }
+  return (x, z) => {
+    let best = -Infinity;
+    for (const [a, b, c] of cells.get(Math.floor(x / CELL) * 1e5 + Math.floor(z / CELL)) ?? []) {
+      const all = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2]);
+      if (!all) continue;
+      const u = ((b[2] - c[2]) * (x - c[0]) + (c[0] - b[0]) * (z - c[2])) / all, v = ((c[2] - a[2]) * (x - c[0]) + (a[0] - c[0]) * (z - c[2])) / all;
+      if (u >= -1e-6 && v >= -1e-6 && u + v <= 1 + 1e-6) best = Math.max(best, u * a[1] + v * b[1] + (1 - u - v) * c[1]);
+    }
+    return best;
+  };
+}

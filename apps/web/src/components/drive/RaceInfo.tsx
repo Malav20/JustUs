@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Drive } from "@/drive/engine";
 import type { PlayState } from "@/drive/play/play";
 import { gapTime, lapTime } from "@/drive/rules/laps";
+import { placeName } from "@/drive/rules/race";
 import { useEachFrame, write } from "./frames";
 
 const short = (seconds: number) => lapTime(seconds).slice(0, -2); // tenths are enough while it runs
@@ -24,7 +25,7 @@ export function RaceInfo({ drive, state }: { drive: Drive; state: PlayState }) {
     };
     const isDrag = mode === "drag";
     find("strip")!.hidden = phase === "done" || (play.clock === null && phase === "free");
-    show("place", play.place === null ? null : play.place === 1 ? "1st" : "2nd");
+    show("place", play.place === null ? null : play.field > 2 ? `${placeName(play.place)} of ${play.field}` : placeName(play.place));
     show("lap", isDrag || !(play.lap || laps) ? null : laps ? `${Math.max(1, Math.min(laps, play.lap))}/${laps}` : String(play.lap));
     show("clock", play.clock === null ? "0:00.0" : isDrag ? play.clock.toFixed(2) : short(play.clock));
     const clock = find("clock")!.lastElementChild!;

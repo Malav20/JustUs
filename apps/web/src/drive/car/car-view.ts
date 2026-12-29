@@ -21,6 +21,8 @@ export class CarView {
   private readonly wheels: { hub: THREE.Group; turning: THREE.Group }[] = [];
   private readonly steering = new THREE.Group();
   private readonly axis: THREE.Vector3;
+  /** What nobody sees from far away. */
+  private readonly small: THREE.Object3D[] = [];
   private readonly shade: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
 
   constructor(readonly spec: CarSpec, models: CarModels, paint: string, isRich: boolean, live: Live | null = null) {
@@ -36,6 +38,7 @@ export class CarView {
         mesh.receiveShadow = !isClear;
         if (isClear) mesh.renderOrder = kind === "glass" ? 8 : 7;
         to.add(mesh);
+        if (place === "cabin" || place === "steering" || place.startsWith("still")) this.small.push(mesh);
       }
     };
     put("body", this.group);
@@ -108,11 +111,16 @@ export class CarView {
     return this.model.about.hubs.rear[2];
   }
 
+  readonly setFar = (isFar: boolean) => { for (const thing of this.small) thing.visible = !isFar; };
+
   setInside(isInside: boolean) {
     this.colors.uInside.value = isInside ? 1 : 0;
   }
 
   /** lamps and brake from 0 to 1. */
+  /** How deep in a tunnel it is, from 0 to 1. */
+  set shelter(share: number) { this.colors.uShelter.value = share; }
+
   update(wheels: WheelPose[], { lamps, brake, isFlying }: { lamps: number; brake: number; isFlying: boolean }) {
     this.wheels.forEach(({ hub, turning }, i) => {
       hub.position.y = wheels[i].height;
