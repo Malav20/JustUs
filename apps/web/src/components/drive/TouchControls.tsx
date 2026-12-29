@@ -4,9 +4,8 @@ import { Megaphone } from "lucide-react";
 import { useEffect, useRef, type PointerEvent, type ReactNode } from "react";
 import type { Drive } from "@/drive/engine";
 import type { CarId } from "@/drive/rules/cars";
+import { turnWheel, type WheelTurn } from "@/drive/rules/wheel";
 import type { MySettings } from "./saved";
-
-const FULL_TURN = 85; // degrees that the wheel turns for all of the steering
 
 /** Steering on the left, pedals on the right. With tilting, both thumbs are free for the pedals. A drag race
  * goes straight on, so there the lever takes the place of the wheel. */
@@ -19,7 +18,7 @@ export function TouchControls({ drive, settings, car, isDrag }: { drive: Drive; 
   const brake = <Pedal label="Brake" onHold={(isOn) => { touch.brake = isOn ? 1 : 0; }} className="h-28 w-24 phone:h-24 phone:w-20" />;
   return (
     <div className="pointer-events-none absolute inset-0 touch-none select-none text-white [-webkit-touch-callout:none]">
-      {isDrag ? null : isTilt ? <div className="absolute bottom-[max(1rem,env(safe-area-inset-bottom))] left-[max(1.25rem,env(safe-area-inset-left))]">{brake}</div> : <Wheel car={car} onSteer={(steer) => { touch.steer = steer; }} />}
+      {isDrag ? null : isTilt ? <div className="absolute bottom-[max(1rem,env(safe-area-inset-bottom))] left-[max(1.25rem,env(safe-area-inset-left))]">{brake}</div> : <Wheel car={car} speedNow={() => drive.dash.speed / 3.6} onSteer={(steer) => { touch.steer = steer; }} />}
       <div className="absolute bottom-[max(1rem,env(safe-area-inset-bottom))] right-[max(1.25rem,env(safe-area-inset-right))] flex items-end gap-3">
         <div className="flex flex-col items-center gap-3">
           <div className="flex gap-2">
@@ -45,18 +44,18 @@ export function TouchControls({ drive, settings, car, isDrag }: { drive: Drive; 
 const grab = (e: PointerEvent<HTMLElement>) => { try { e.currentTarget.setPointerCapture(e.pointerId); } catch {} }; // the finger may be gone already
 
 /** The steering wheel of your own car. It turns with the thumb, wherever that holds it, and springs back. */
-function Wheel({ car, onSteer }: { car: CarId; onSteer: (steer: number | null) => void }) {
+function Wheel({ car, speedNow, onSteer }: { car: CarId; speedNow: () => number; onSteer: (steer: number | null) => void }) {
   const area = useRef<HTMLDivElement>(null), wheel = useRef<HTMLImageElement>(null);
-  const held = useRef<{ id: number; x: number; y: number; turn: number } | null>(null);
-  const show = (turn: number) => {
+  const held = useRef<({ id: number; x: number; y: number } & WheelTurn) | null>(null);
+  const show = ({ turn, steer }: WheelTurn) => {
     wheel.current!.style.transform = `rotate(${turn}deg)`;
-    area.current!.setAttribute("aria-valuenow", String(Math.round((turn / FULL_TURN) * 100)));
+    area.current!.setAttribute("aria-valuenow", String(Math.round(steer * 100)));
   };
   const end = (e: PointerEvent) => {
     if (held.current?.id !== e.pointerId) return;
     held.current = null;
     wheel.current!.style.transition = "transform 220ms ease-out";
-    show(0);
+    show({ turn: 0, steer: 0 });
     onSteer(null);
   };
   return (
@@ -66,7 +65,7 @@ function Wheel({ car, onSteer }: { car: CarId; onSteer: (steer: number | null) =
       onPointerDown={(e) => {
         if (held.current) return;
         grab(e);
-        held.current = { id: e.pointerId, x: e.clientX, y: e.clientY, turn: 0 };
+        held.current = { id: e.pointerId, x: e.clientX, y: e.clientY, turn: 0, steer: 0 };
         wheel.current!.style.transition = "none";
         onSteer(0);
       }}
@@ -77,11 +76,11 @@ function Wheel({ car, onSteer }: { car: CarId; onSteer: (steer: number | null) =
         const { offsetWidth: size } = wheel.current!, box = wheel.current!.parentElement!.getBoundingClientRect();
         const x = hold.x - box.left - box.width / 2, y = hold.y - box.top - box.height / 2, away = Math.max(1, Math.hypot(x, y));
         const along = (x * (e.clientY - hold.y) - y * (e.clientX - hold.x)) / away;
-        const turn = hold.turn + ((along / Math.max(size * 0.3, Math.min(size * 0.55, away))) * 180) / Math.PI;
-        held.current = { ...hold, x: e.clientX, y: e.clientY, turn: Math.max(-FULL_TURN, Math.min(FULL_TURN, turn)) };
-        show(held.current.turn);
-        const share = Math.abs(held.current.turn) / FULL_TURN;
-        onSteer(Math.sign(held.current.turn) * share ** 1.1); // finer around the middle
+        const by = ((along / Math.max(size * 0.3, Math.min(size * 0.55, away))) * 180) / Math.PI;
+        const now = turnWheel(hold, by, speedNow());
+        held.current = { id: hold.id, x: e.clientX, y: e.clientY, ...now };
+        show(now);
+        onSteer(Math.sign(now.steer) * Math.abs(now.steer) ** 1.1); // finer around the middle
       }}
       onPointerUp={end} onPointerCancel={end}
     >
