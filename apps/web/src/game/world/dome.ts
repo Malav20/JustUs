@@ -60,7 +60,7 @@ export function makeDome(uniforms: Record<string, THREE.IUniform>): THREE.Mesh<T
             night *= 1.0 - disc;
             sky += (night * smoothstep(0.02, 0.24, d.y) + moon * disc + vec3(0.3, 0.38, 0.62) * (pow(max(0.0, toMoon), 220.0) * 0.55 + pow(max(0.0, toMoon), 24.0) * 0.12)) * uDark * isUp;
           }
-          vec4 clouds = cloudsAt(d, 0.0);
+          vec4 clouds = cloudsAt(d, 0.0) * (1.0 - uAirGold); // the photo has its own
           sky = sky * (1.0 - clouds.a) + clouds.rgb;
           gl_FragColor = vec4(sky, 1.0);
           #include <tonemapping_fragment>

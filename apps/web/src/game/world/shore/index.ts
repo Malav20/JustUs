@@ -27,7 +27,7 @@ export function buildShore(site: Site): WorldPart {
   maps.clear(SHORE_PLACES.tree.x, SHORE_PLACES.tree.z, 6.4, 6.4, 0); // no grass in the hollow tree
   maps.clear(SHORE_PLACES.source.x, SHORE_PLACES.source.z, 4.6, 5.4, 0); // nor in the source
   fillCliffs(solids, { x: SHORE.x - 92, z: SHORE.z + 4 }, { x: SHORE.x + 24, z: SHORE.z + 92 });
-  const plants = growPlants(scene, solids, sky, [...site.keepClear, ...SPOTS], SHORE_FLORA);
+  const plants = growPlants(scene, solids, sky, [...site.keepClear, ...SPOTS], SHORE_FLORA, site.trees?.take);
 
   return {
     update(moment) {

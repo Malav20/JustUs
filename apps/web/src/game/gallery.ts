@@ -2,7 +2,8 @@
 // /cats?gallery=coats  /cats?gallery=poses&coat=calico  /cats?gallery=gaits&turn=90
 
 import * as THREE from "three";
-import { Animal, standingStill, type Motion } from "./animal/animal";
+import { standingStill, type Motion } from "./animal/animal";
+import { makeAnimal } from "./animal/make";
 import { COATS } from "./animal/coats";
 import type { PoseName } from "./animal/poses";
 import { makeSky } from "./world/sky";
@@ -32,7 +33,7 @@ export function startGallery(canvas: HTMLCanvasElement, options: URLSearchParams
   const turn = THREE.MathUtils.degToRad(Number(options.get("turn") ?? 25));
   const columns = Math.min(4, shown.length);
   const animals = shown.map((row, i) => {
-    const animal = new Animal({ coat: row.coat, eyes: null, collar: options.get("collar") ?? "#c8323c", outfits: (options.get("wear")?.split(",")[i] ?? "").split(".") });
+    const animal = makeAnimal({ coat: row.coat, eyes: null, collar: options.get("collar") ?? "#c8323c", outfits: (options.get("wear")?.split(",")[i] ?? "").split(".") });
     const x = ((i % columns) - (columns - 1) / 2) * 1.35;
     animal.group.position.set(x, 0, -Math.floor(i / columns) * 1.7);
     animal.group.rotation.y = turn;

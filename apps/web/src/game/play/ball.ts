@@ -5,6 +5,7 @@ import * as THREE from "three";
 import { groundHeight } from "../rules/terrain";
 import { Solids } from "../rules/solids";
 import { Builder, makeBuildingMaterials } from "../world/builder";
+import type { Loose, Physics } from "../physics/physics";
 import { freeItem } from "./item-shapes";
 import type { Offer } from "./quests";
 import type { Frame, Part, Stage } from "./stage";
@@ -32,7 +33,10 @@ export class Ball implements Part {
   private toldAt = 0;
   private lostFor = 0;
 
-  constructor(private readonly stage: Stage) {
+  /** With the physics engine it bounces off everything; without, it rolls by the rules below. */
+  private readonly loose: Loose | null;
+
+  constructor(private readonly stage: Stage, private readonly physics: Physics | null) {
     const b = new Builder(new Solids());
     b.shape(new THREE.SphereGeometry(RADIUS, 22, 16), 0, 0, 0, "#ef6f7a");
     for (let i = 0; i < 9; i++) b.shape(new THREE.TorusGeometry(RADIUS * 0.985, 0.032, 6, 34).rotateX(i * 0.7).rotateY(i * 1.15), 0, 0, 0, i % 3 ? "#f58a93" : "#e05563");
@@ -40,6 +44,7 @@ export class Ball implements Part {
     stage.scene.add(this.object);
     this.position.y = groundHeight(HOME.x, HOME.z) + RADIUS;
     this.shown.copy(this.position);
+    this.loose = physics && physics.add({ kind: "ball", radius: RADIUS }, "yarn", this.position.x, this.position.y, this.position.z);
     stage.partners.on("ball", (_, ball) => {
       if (ball.turn < this.touch) return;
       const isNewTouch = ball.turn > this.touch;
@@ -47,6 +52,7 @@ export class Ball implements Part {
       this.isMine = false;
       this.position.set(ball.x, ball.y, ball.z);
       this.speed.set(ball.vx, ball.vy, ball.vz);
+      this.push();
       if (!isNewTouch) return;
       this.hits = ball.hits;
       this.lastBy = "other";
@@ -75,6 +81,7 @@ export class Ball implements Part {
     const x = Math.sin(me.heading) * 0.6 + (dx / gap) * 0.4, z = Math.cos(me.heading) * 0.6 + (dz / gap) * 0.4;
     const length = Math.hypot(x, z) || 1;
     this.speed.set((x / length) * power, lift, (z / length) * power);
+    this.push();
     this.hits = this.lastBy === "other" && this.sinceTouch < RALLY_PAUSE_S ? this.hits + 1 : 1;
     this.lastBy = "me";
     this.sinceTouch = 0;
@@ -113,7 +120,7 @@ export class Ball implements Part {
     // Running into it gives it a push
     const flat = Math.hypot(this.position.x - me.position.x, this.position.z - me.position.z);
     const isBeside = this.position.y - me.position.y < 1.2 * me.size && this.position.y > me.position.y - 0.4;
-    if (isBeside && flat < RADIUS + 0.3 * me.size && me.motion.speed > 0.5 && this.sinceTouch > 0.35) this.hit(2.6 + me.motion.speed * 1.15, 2.2 + me.motion.speed * 0.42);
+    if (isBeside && flat < RADIUS + (this.loose ? 0.46 : 0.3) * me.size && me.motion.speed > 0.5 && this.sinceTouch > 0.35) this.hit(2.6 + me.motion.speed * 1.15, 2.2 + me.motion.speed * 0.42);
 
     if (this.isMine) {
       if (isRolling && performance.now() - this.toldAt > TELL_EVERY_MS) this.tell();
@@ -123,6 +130,7 @@ export class Ball implements Part {
       if (this.lostFor > 14) {
         this.position.set(HOME.x, groundHeight(HOME.x, HOME.z) + RADIUS + 3, HOME.z);
         this.speed.set(0, 0, 0);
+        this.push();
         this.lostFor = 0;
         this.touch++;
         this.tell();
@@ -134,7 +142,21 @@ export class Ball implements Part {
     this.object.visible = camera.distanceTo(this.shown) < 110;
   }
 
+  /** Tells the engine where the ball is now, and how fast. */
+  private push() {
+    this.loose?.body.setTranslation(this.position, true);
+    this.loose?.body.setLinvel(this.speed, true);
+  }
+
   private roll(dt: number) {
+    if (this.loose) {
+      const { body } = this.loose;
+      const r = body.rotation();
+      this.position.copy(body.translation() as THREE.Vector3);
+      this.speed.copy(body.linvel() as THREE.Vector3);
+      this.object.quaternion.set(r.x, r.y, r.z, r.w);
+      return;
+    }
     const { position: p, speed: v } = this;
     const { solids } = this.stage.island;
     const floorAt = (x: number, z: number) => Math.max(groundHeight(x, z), solids.floorAt(x, z, p.y - RADIUS + 0.05), -0.12);
@@ -179,6 +201,7 @@ export class Ball implements Part {
   }
 
   dispose() {
+    if (this.loose) this.physics?.remove(this.loose);
     freeItem(this.object, this.materials);
     this.materials.plain.dispose();
     this.materials.glow.dispose();

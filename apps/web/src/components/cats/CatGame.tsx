@@ -7,6 +7,7 @@ import { TabWire } from "@/call/wire";
 import { CallWindow } from "@/components/call/CallWindow";
 import { needsFreshPage } from "@/components/fresh-page";
 import { findCoat } from "@/game/animal/coats";
+import { loadRealAnimals } from "@/game/animal/real/model";
 import { startGame, type Game } from "@/game/engine";
 import { startGallery } from "@/game/gallery";
 import { Mailbox } from "@/game/net/mailbox";
@@ -45,7 +46,8 @@ interface Running {
 /**
  * Starts the island on a canvas, and shows its screens once it runs.
  *
- * In development, the address takes options: ?pair=1 shows two players side by side,
+ * With ?old it is the island as it was before it was made from photos: lighter, and drawn by code.
+ * In development, the address takes more options: ?pair=1 shows two players side by side,
  * ?time=0.9 fixes the time of day, ?day=2027-02-14 the date, ?fresh=1 forgets what was done.
  */
 export default function CatGame() {
@@ -56,7 +58,10 @@ export default function CatGame() {
   const [problem, setProblem] = useState(false);
   const isPair = Boolean(options?.has("pair"));
 
-  useEffect(() => setOptions(new URLSearchParams(isDevelopment ? window.location.search : "")), []);
+  useEffect(() => {
+    const all = new URLSearchParams(window.location.search);
+    setOptions(isDevelopment ? all : new URLSearchParams(all.has("old") ? "old=1" : ""));
+  }, []);
 
   useEffect(() => {
     if (!options || isPair) return;
@@ -75,7 +80,10 @@ export default function CatGame() {
       // Building the island takes a moment: let the page show that first
       await new Promise((resolve) => setTimeout(resolve, 60));
       if (isGone || !canvas.current) return;
+      const isReal = !options.has("old");
       if (options.has("gallery")) {
+        if (isReal) await loadRealAnimals();
+        if (isGone) return;
         stop = startGallery(canvas.current, options);
         return;
       }
@@ -103,6 +111,7 @@ export default function CatGame() {
           friend: friend ? { coat: friend, eyes: null, collar: "#3a7bd5" } : null,
           isTouch: touch,
           isPhone: touch && Math.min(window.innerWidth, window.innerHeight) < 500,
+          isReal,
           isMouseLook: loadMouseLook(),
           time: options.has("time") ? Number(options.get("time")) : null,
           onSave: (all) => {

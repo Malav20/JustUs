@@ -17,6 +17,11 @@ export interface Fit {
   lens: number;
   neck: [number, number, number];
   neckRadius: number;
+  /** For a neck that isn't round: from throat to nape, and how far it leans forward. */
+  neckDepth?: number;
+  neckTilt?: number;
+  /** How far the fur of the neck is from its middle, all the way around from the throat. */
+  neckOutline?: number[];
 }
 
 const FIT: Record<Species, Fit> = {
@@ -178,11 +183,10 @@ function scarf(b: Builder, { neckRadius: r }: Fit, [color, stripe]: [string, str
 }
 
 /** Something to wear, and the bone it hangs on. */
-export function makeOutfit(id: string, slot: Slot, species: Species, materials: BuildingMaterials): { object: THREE.Object3D; bone: string } | null {
+export function makeOutfit(id: string, slot: Slot, species: Species, materials: BuildingMaterials, body?: { fit: Fit; at: (bone: string) => [number, number, number] }): { object: THREE.Object3D; bone: string } | null {
   const make = { head: { ...HATS, ...SHORE_HATS, ...DATE_HATS, ...PATH_HATS }, face: { ...FACES, ...SHORE_FACES }, neck: { ...NECKS, ...SHORE_NECKS, ...DATE_NECKS, ...PATH_NECKS } }[slot][id];
   if (!make) return null;
-  const fit = FIT[species];
-  const { at } = SKELETONS[species];
+  const { fit, at } = body ?? { fit: FIT[species], at: SKELETONS[species].at };
   const b = new Builder(new Solids());
   make(b, fit);
   const object = b.finish(materials);
@@ -196,7 +200,8 @@ export function makeOutfit(id: string, slot: Slot, species: Species, materials: 
     object.position.set(-from[0], -from[1], -from[2]);
   } else {
     object.position.set(fit.neck[0] - from[0], fit.neck[1] - from[1], fit.neck[2] - from[2]);
-    object.rotation.x = 0.55;
+    object.rotation.x = fit.neckTilt ?? 0.55;
+    if (fit.neckDepth) object.scale.z = fit.neckDepth / fit.neckRadius;
   }
   return { object, bone };
 }

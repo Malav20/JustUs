@@ -85,7 +85,8 @@ const BASES = AROUND.map((d) => {
  * Collects the light that comes from the sky and, warmer and weaker, back up from the ground. This
  * is what makes shadows blue and the undersides of things glow a little.
  */
-export function gatherSky(around: THREE.Vector3[], { top, horizon, sun, sunPower, warm, dark }: Light, toSun: THREE.Vector3, snow: number) {
+/** photo adds what a photo of the sky shows in a direction (see real/light.ts), and gold is its share. */
+export function gatherSky(around: THREE.Vector3[], { top, horizon, sun, sunPower, warm, dark }: Light, toSun: THREE.Vector3, snow: number, gold = 0, photo?: (d: THREE.Vector3, toSun: THREE.Vector3, into: THREE.Color) => THREE.Color) {
   around.forEach((c) => c.set(0, 0, 0));
   const weight = (4 * Math.PI) / COUNT;
   const flatSun = Math.hypot(toSun.x, toSun.z) || 1;
@@ -101,6 +102,7 @@ export function gatherSky(around: THREE.Vector3[], { top, horizon, sun, sunPower
       // Clouds, trees and walls throw light about as well, which makes it whiter than the blue sky
       const white = (0.2126 * seen.r + 0.7152 * seen.g + 0.0722 * seen.b) * 1.12;
       seen.lerp(colorB.setRGB(white, white, white), 0.42).multiplyScalar(1.3 + 1.5 * dark);
+      if (photo && gold > 0) seen.lerp(photo(d, toSun, colorB).multiplyScalar(1.25), gold);
     } else {
       // Grass, sand and paths taken together; snow throws back much more
       seen.copy(sun).multiplyScalar(down).add(colorA.copy(top).lerp(horizon, 0.5).multiplyScalar(0.8));

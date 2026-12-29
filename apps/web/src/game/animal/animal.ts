@@ -34,6 +34,20 @@ export interface Motion {
   lookPitch: number;
   /** Holding tails: where the other one is, from straight ahead. */
   tailTo?: number | null;
+  isSwimming?: boolean;
+  /** How high whatever paws can stand on is, for an animal that puts each one down by itself. */
+  floor?: (x: number, z: number) => number;
+}
+
+/** What the game asks of an animal, however it is made. */
+export interface Creature {
+  readonly group: THREE.Group;
+  readonly coat: Coat;
+  readonly look: AnimalLook;
+  setDistance(metres: number, quality?: number): void;
+  speak(seconds: number): void;
+  update(dt: number, motion: Motion): void;
+  dispose(): void;
 }
 
 export const standingStill = (): Motion => ({
@@ -47,7 +61,7 @@ const SIZE = { cat: 1, dog: 1.3 };
 const ease = (rate: number, dt: number) => 1 - Math.exp(-rate * dt);
 const clamp = (v: number, limit: number) => Math.max(-limit, Math.min(limit, v));
 
-export class Animal {
+export class Animal implements Creature {
   readonly group: THREE.Group;
   readonly coat: Coat;
   private readonly size: number;

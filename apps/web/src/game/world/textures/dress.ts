@@ -3,7 +3,7 @@
 // its side (face), so that edges look worn and round and not cut with a knife.
 
 import * as THREE from "three";
-import { STUFFS, layerOf, surfaceUniforms, type Stuff } from "./surfaces";
+import { STUFFS, layerOf, photoUniforms, surfaceUniforms, type Stuff } from "./surfaces";
 
 /** Metres that a picture covers, how strong its light and dark are, how much it leans, and how rough it is. */
 const LOOKS: Record<Stuff, [size: number, contrast: number, lean: number, rough: number]> = {
@@ -39,6 +39,8 @@ export const SURFACES = /* glsl */ `
 const FRAGMENT_TOP = /* glsl */ `
   varying vec3 vGrain;
   varying vec4 vFace;
+  uniform highp sampler2DArray uSkins, uBumps;
+  uniform float uReal;
   ${SURFACES}`;
 
 const COLOR = /* glsl */ `
@@ -62,13 +64,37 @@ const COLOR = /* glsl */ `
     tone *= 1.0 - 0.2 * smoothstep(0.7, 0.0, high);
   }
   tone *= 1.0 + 0.16 * max(onEdge.x, onEdge.y) * strong;
+  // Walls and stones carry photos, and wood is bleached and dirty in patches
+  vec2 photoLean = vec2(0.0);
+  if (uReal > 0.5) {
+    bool isWall = stuff == ${layerOf("plaster")}, isStone = stuff == ${layerOf("stone")} || stuff == ${layerOf("masonry")} || stuff == ${layerOf("rock")};
+    if (isWall || isStone) {
+      vec3 spot = vec3(vGrain.xy / (isWall ? 3.2 : 2.4), isWall ? 4.0 : 3.0);
+      vec3 photo = texture(uSkins, spot).rgb / (isWall ? vec3(0.741, 0.673, 0.56) : vec3(0.395, 0.255, 0.175));
+      photo = mix(vec3(dot(photo, vec3(0.33))), photo, isWall ? 1.0 : 0.4);
+      diffuseColor.rgb *= photo;
+      photoLean = texture(uBumps, spot).xy * 2.0 - 1.0;
+      tone = mix(1.0, tone, stuff == ${layerOf("masonry")} ? 0.9 : 0.35);
+    } else if (stuff == ${layerOf("bark")}) {
+      // The layers of a cliff, stood on end, are the furrows of an old trunk
+      vec3 spot = vec3(vGrain.yx / vec2(5.2, 1.7), 3.0);
+      float deep = dot(texture(uSkins, spot).rgb, vec3(0.33)) / 0.275;
+      diffuseColor.rgb *= 0.25 + 0.8 * deep;
+      photoLean = (texture(uBumps, spot).yx * 2.0 - 1.0) * 1.6;
+      tone = mix(1.0, tone, 0.6);
+    } else if (stuff == ${layerOf("wood")}) {
+      float worn = texture(uSkins, vec3(vGrain.xy / vec2(1.3, 4.0), 4.0)).g / 0.673;
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.4))) * vec3(1.06, 1.0, 0.9), clamp((worn - 0.8) * 1.6, 0.0, 0.6)) * (0.4 + 0.6 * worn);
+      tone = mix(1.0, tone, 0.82);
+    }
+  }
   diffuseColor.rgb *= tone;`;
 
 const NORMAL = /* glsl */ `
   {
     vec2 tilt = (skin.ba * 2.0 - 1.0) * SURFACE_LEAN[stuff] * strong;
     mat2x3 grainWay = alongSurface(-vViewPosition, normal, vGrain.xy);
-    vec3 bent = normal + grainWay * tilt;
+    vec3 bent = normal + grainWay * (tilt + photoLean * vec2(1.0, -1.0) * 0.8);
     if (vFace.z > 0.0) bent += alongSurface(-vViewPosition, normal, vFace.xy) * (onEdge * sign(vFace.xy) * 0.75);
     normal = normalize(bent);
   }`;
@@ -76,7 +102,7 @@ const NORMAL = /* glsl */ `
 /** Lets a material show what its things are made of. Its geometry needs grain and face, as Builder makes them. */
 export function dress(material: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial {
   material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, surfaceUniforms);
+    Object.assign(shader.uniforms, surfaceUniforms, photoUniforms);
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", "#include <common>\nattribute vec3 grain;\nattribute vec4 face;\nvarying vec3 vGrain;\nvarying vec4 vFace;")
       .replace("#include <begin_vertex>", "#include <begin_vertex>\nvGrain = grain;\nvFace = face;");

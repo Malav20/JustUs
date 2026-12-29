@@ -36,7 +36,7 @@ const eavesOf = ({ depth, height, rise }: HouseStyle) => 0.25 + height - (OVERHA
 export function buildHouse(b: Builder, maps: LandMaps, x: number, y: number, z: number, yaw: number, style: HouseStyle) {
   const { width: w, depth: d, height: h, rise } = style;
   maps.clear(x, z, w + 1.3, d + 1.3, yaw);
-  b.at(x, y, z, yaw, () => {
+  const draw = () => {
     b.box(0, -0.8, 0, w + 0.35, 1.05, d + 0.35, STONE, { solid: true, of: "masonry" });
     b.box(0, 0.25, 0, w, h, d, style.wall, { solid: true, of: "plaster" });
     const eaves = 0.25 + h;
@@ -76,6 +76,11 @@ export function buildHouse(b: Builder, maps: LandMaps, x: number, y: number, z: 
         b.box(0, -0.28, 0.07, 0.56, 0.56, 0.06, "#8fc4d6", { glows: true });
       });
     }
+  };
+  b.at(x, y, z, yaw, () => {
+    if (!b.masons) return draw();
+    b.unseen(draw);
+    b.masons.house(b.spot, style);
   });
 }
 

@@ -5,6 +5,7 @@ import { BEACON_HEIGHT, SHORE_PLACES } from "../../rules/shore";
 import { groundHeight } from "../../rules/terrain";
 import type { Builder } from "../builder";
 import { DARK_WOOD, STONE, bench, crate, fence, lampPost } from "../furniture";
+import { realLook } from "../real/mode";
 import type { Site, WorldPart } from "../island";
 import { softDot } from "../puffs";
 
@@ -22,14 +23,15 @@ function buildTower(b: Builder) {
     b.post(0, 0, 5, -0.8, 0.25);
     const radius = (up: number) => 2.55 - 0.055 * up;
     const rows = 9;
-    for (let i = 0; i < rows; i++) {
+    if (realLook.isOn) b.tube(0, 0.25, 0, radius(0.25), radius(TOP), TOP - 0.25, "#a89e8c", { of: "masonry" }, 40);
+    else for (let i = 0; i < rows; i++) {
       const [low, high] = [0.25 + (i * (TOP - 0.25)) / rows, 0.25 + ((i + 1) * (TOP - 0.25)) / rows];
       b.tube(0, low, 0, radius(low) + (i % 2) * 0.05, radius(high) + (i % 2) * 0.05, high - low, i % 2 ? "#b9b2a4" : "#a39d92", {}, 18);
     }
     b.post(0, 0, 2.45, 0.25, TOP);
     b.at(0, 0.25, 0, -Math.PI / 2, () => {
       b.box(0, 0, 2.42, 1.35, 2.2, 0.35, DARK_WOOD);
-      b.box(0, 0, 2.5, 1.08, 2, 0.35, "#c9493f");
+      b.box(0, 0, 2.5, 1.08, 2, 0.35, realLook.isOn ? "#5a3f2c" : "#c9493f");
       for (const up of [0.4, 1.4]) b.box(0, up, 2.7, 1.08, 0.09, 0.05, "#3d4450");
       b.box(0, 2.45, 2.62, 0.5, 0.5, 0.2, "#fff4e0");
     });
@@ -38,7 +40,7 @@ function buildTower(b: Builder) {
     for (let i = 0; i < STEPS; i++) {
       const up = 0.25 + (i + 1) * RISE;
       b.at(0, 0, 0, START + i * TURN, () => {
-        b.box(0, up - 0.16, 3.05, 1.02, 0.16, 1.5, i % 2 ? "#c3baa9" : "#b3aa99", { solid: true });
+        b.box(0, up - 0.16, 3.05, 1.02, 0.16, 1.5, i % 2 ? "#c3baa9" : "#b3aa99", { solid: true, of: "stone" });
         if (i % 2 === 0) b.box(0, up, 3.72, 0.07, 0.62, 0.07, "#5d5f66");
       });
     }

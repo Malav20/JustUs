@@ -1,9 +1,14 @@
 // The great tree: hollow at the foot, with a stair round it, two platforms, a bridge to its
 // neighbour, and a lookout in the crown.
 
+import { LeafWork } from "../real/leafwork";
+import { realLook } from "../real/mode";
+import { leafMaterial, leafShadow } from "../real/trees";
+import { smoothNormals } from "../textures/grain";
+import { layerOf } from "../textures/surfaces";
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { noise } from "../../rules/random";
+import { noise, randomFrom } from "../../rules/random";
 import { SHORE_PLACES, SHORE_SPOTS } from "../../rules/shore";
 import { groundHeight } from "../../rules/terrain";
 import type { Builder } from "../builder";
@@ -36,11 +41,12 @@ const FLIGHTS = [
 const LAST = FLIGHTS[2].from + 17 * TURN;
 
 function bark(inner: boolean): THREE.BufferGeometry {
-  const around = 44, rows = 15, height = inner ? ROOM : TOP - 0.2;
+  const [around, rows] = realLook.isOn && !realLook.isLight ? [132, 42] : [44, 15], height = inner ? ROOM : TOP - 0.2;
   const points: number[] = [];
   const spot = (i: number, j: number) => {
     const turn = (i / around) * Math.PI * 2, up = (j / rows) ** 1.35 * height;
-    const ridge = 0.32 * (noise(Math.cos(turn) * 3 + 20, Math.sin(turn) * 3 + up * 0.22 + 20) - 0.5) + 0.3 * Math.exp(-up / 1.1) * Math.sin(turn * 7);
+    const ridge = 0.32 * (noise(Math.cos(turn) * 3 + 20, Math.sin(turn) * 3 + up * 0.22 + 20) - 0.5) + 0.3 * Math.exp(-up / 1.1) * Math.sin(turn * 7)
+      + (realLook.isOn ? 0.17 * (noise(Math.cos(turn) * 9 + 40, Math.sin(turn) * 9 + up * 0.3 + 40) - 0.5) : 0);
     const radius = inner ? trunkAt(up) - 0.75 - 0.6 * Math.exp(-up / 0.9) : trunkAt(up) + ridge;
     return [Math.sin(turn) * radius, up - (inner ? 0 : 0.25 * Math.exp(-up)), Math.cos(turn) * radius];
   };
@@ -59,7 +65,18 @@ function bark(inner: boolean): THREE.BufferGeometry {
 }
 
 function buildTrunk(b: Builder) {
-  b.shape(bark(false), 0, 0, 0, "#8a6a4c");
+  if (realLook.isOn) {
+    const skin = bark(false);
+    smoothNormals(skin);
+    // The furrows run up along the trunk
+    const position = skin.getAttribute("position"), grain = new Float32Array(position.count * 3);
+    for (let i = 0; i < position.count; i++) {
+      const turn = Math.atan2(position.getX(i), position.getZ(i));
+      grain.set([Math.abs(turn) * 2.8, position.getY(i), layerOf("bark") + 0.9], i * 3);
+    }
+    skin.setAttribute("grain", new THREE.BufferAttribute(grain, 3));
+    b.round(skin, 0, 0, 0, "#75624e");
+  } else b.shape(bark(false), 0, 0, 0, "#8a6a4c");
   b.shape(bark(true), 0, 0, 0, "#c79a6b");
   b.tube(0, ROOM, 0, 2.9, 2.9, 0.12, "#a87b52", {}, 24);
   b.tube(0, 0, 0, 2.6, 2.6, 0.05, "#b98a5c", {}, 24);
@@ -161,6 +178,26 @@ const CROWN: [turn: number, out: number, up: number, size: number][] = [
   [4.55, 14, 13.4, 3.3], [5.45, 14.4, 12.9, 3.6], [6.25, 14.2, 13.6, 3.4], [7.1, 14.4, 13, 3.6], [8, 14, 13.5, 3.2],
 ];
 
+/** The same crown of sprigs from photos. */
+function photoCrown(): THREE.BufferGeometry {
+  const work = new LeafWork(), random = randomFrom(64), many = realLook.isLight ? 0.4 : 1, size = realLook.isLight ? 2 : 1.35;
+  const lobe = (x: number, y: number, z: number, radius: number) => work.ball(new THREE.Vector3(x, y, z), radius * 1.06, Math.round(17 * radius * radius * many), size, random);
+  for (const [turn, out, up, radius] of CROWN) {
+    const [sin, cos] = [Math.sin(turn), Math.cos(turn)];
+    lobe(sin * out, up, cos * out, radius);
+    const isLow = out < 13 && up < 17;
+    const [from, start] = isLow ? [2, 10.6] : [7, up > 17 ? 14.5 : 12.2];
+    const [a, b] = [new THREE.Vector3(sin * from, start, cos * from), new THREE.Vector3(sin * out * 0.92, up - 1, cos * out * 0.92)];
+    const middle = a.clone().lerp(b, 0.5).add(new THREE.Vector3(random() - 0.5, 0.8, random() - 0.5));
+    const thick = isLow ? 0.62 : 0.3;
+    work.limb(a, middle, thick, thick * 0.75, 9);
+    work.limb(middle, b, thick * 0.75, thick * 0.4, 9);
+  }
+  const [nx, nz] = [NEST.x - X, NEST.z - Z];
+  for (const [dx, dz, up, radius] of [[0, -2.2, 13, 2.2], [2.2, 0.2, 12.6, 1.9], [-2.1, -0.4, 12.5, 1.9], [0.2, -0.6, 14.4, 1.9]]) lobe(nx + dx, up, nz + dz, radius);
+  return work.finish();
+}
+
 function crown(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
   for (const [turn, out, up, size] of CROWN) {
@@ -179,8 +216,8 @@ function buildNest(b: Builder) {
   const base = groundHeight(X, Z);
   const top = NEST.up + base - foot;
   b.at(NEST.x, foot, NEST.z, 0, () => {
-    b.tube(0, -0.5, 0, 0.95, 0.6, top + 0.4, "#8a6a4c", {}, 12);
-    b.tube(0, top - 0.1, -0.9, 0.5, 0.25, 5, "#8a6a4c", { pitch: -0.1 }, 9);
+    b.tube(0, -0.5, 0, 0.95, 0.6, top + 0.4, "#8a6a4c", { of: "bark" }, 12);
+    b.tube(0, top - 0.1, -0.9, 0.5, 0.25, 5, "#8a6a4c", { pitch: -0.1, of: "bark" }, 9);
     b.post(0, 0, 0.8, -0.5, top - 0.3);
     b.post(0, -1, 0.42, top, top + 4);
     b.tube(0, top - 0.14, 0, 2.1, 2.1, 0.14, "#c09a6b", {}, 14);
@@ -245,12 +282,14 @@ export function buildTree(site: Site): WorldPart {
   });
 
   // The crown moves in the wind like every other tree
-  const material = makePlantMaterial(site.sky);
-  const shape = crown();
+  const { real } = site;
+  const material = real ? leafMaterial(site.sky, real.plants) : makePlantMaterial(site.sky);
+  const shape = real ? photoCrown() : crown();
   const canopy = new THREE.InstancedMesh(shape, material, 1);
+  canopy.setColorAt(0, new THREE.Color(1, 1, 1));
   canopy.setMatrixAt(0, new THREE.Matrix4().makeTranslation(X, y, Z));
   canopy.castShadow = canopy.receiveShadow = true;
-  const shadow = makeLeafShadow();
+  const shadow = real ? leafShadow(real) : makeLeafShadow();
   canopy.customDepthMaterial = shadow;
   canopy.frustumCulled = false;
   const light = new THREE.MeshStandardMaterial({ color: "#ffe9b8", emissive: "#ffb347", emissiveIntensity: 0, roughness: 0.4 });

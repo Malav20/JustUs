@@ -2,6 +2,7 @@
 
 import * as THREE from "three";
 import type { Builder } from "./builder";
+import { realLook } from "./real/mode";
 
 export const WOOD = "#a87546";
 export const DARK_WOOD = "#7a5233";
@@ -31,7 +32,12 @@ export function barrel(b: Builder, x: number, y: number, z: number) {
 
 export function bench(b: Builder, x: number, y: number, z: number, yaw: number, color = "#c98a52") {
   b.at(x, y, z, yaw, () => {
-    for (const s of [-1, 1]) b.box(s * 0.85, 0, 0, 0.12, 0.5, 0.5, "#5d5f66");
+    if (realLook.isOn) for (const s of [-1, 1]) {
+      // Cast iron: two legs, a bar that carries the seat, and one that goes on up to the back
+      for (const [z, pitch] of [[-0.2, 0.12], [0.2, -0.12]]) b.box(s * 0.85, 0, z, 0.05, 0.5, 0.06, "#3d4450", { pitch });
+      b.box(s * 0.85, 0.44, 0, 0.05, 0.05, 0.56, "#3d4450");
+      b.box(s * 0.85, 0.46, -0.31, 0.05, 0.74, 0.05, "#3d4450", { pitch: -0.12 });
+    } else for (const s of [-1, 1]) b.box(s * 0.85, 0, 0, 0.12, 0.5, 0.5, "#5d5f66");
     for (let i = 0; i < 3; i++) b.box(0, 0.5, -0.2 + i * 0.2, 2.1, 0.07, 0.17, color);
     for (let i = 0; i < 2; i++) b.box(0, 0.78 + i * 0.24, -0.34 - i * 0.04, 2.1, 0.17, 0.06, color, { pitch: -0.12 });
     b.solid(0, 0, 2.1, 0.6, 0, 0.57);
@@ -58,6 +64,10 @@ export function flowerPot(b: Builder, x: number, y: number, z: number, size = 1,
 
 /** A little bush of leaves and blossoms. */
 export function flowers(b: Builder, x: number, y: number, z: number, radius: number, kind = 0) {
+  if (b.masons) {
+    b.masons.green(b.world(x, y - radius * 0.35, z), radius * 1.15);
+    return;
+  }
   b.ball(x, y, z, radius, "#4f8f3a", [1, 0.75, 1]);
   for (let i = 0; i < 5; i++) {
     const a = i * 1.26 + kind;
@@ -76,7 +86,8 @@ export function fence(b: Builder, x: number, y: number, z: number, yaw: number, 
 
 export function signpost(b: Builder, x: number, y: number, z: number, boards: { yaw: number; color: string }[]) {
   b.tube(x, y, z, 0.07, 0.06, 2.1, DARK_WOOD, {}, 6);
-  boards.forEach(({ yaw, color }, i) => {
+  boards.forEach(({ yaw, color: paint }, i) => {
+    const color = realLook.isOn ? ["#a88a62", "#9a7c55", "#b39a74"][i % 3] : paint; // bare boards
     b.at(x, y + 1.75 - i * 0.34, z, yaw, () => {
       b.box(0, 0, 0.5, 0.06, 0.26, 0.9, color);
       b.box(0, 0.035, 0.95, 0.055, 0.19, 0.19, color, { pitch: Math.PI / 4 });

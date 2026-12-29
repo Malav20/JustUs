@@ -1,9 +1,12 @@
 // Moves an animal over the island: speeding up, turning, jumping, climbing and paddling.
 
 import * as THREE from "three";
-import { Animal, standingStill, type AnimalLook, type Motion } from "./animal/animal";
+import { standingStill, type AnimalLook, type Creature, type Motion } from "./animal/animal";
+import { makeAnimal } from "./animal/make";
+import { STROLL } from "./animal/real/gaits";
 import { RUN_SPEED, WALK_SPEED, type PoseName } from "./animal/poses";
 import { STEP_UP, type Solids } from "./rules/solids";
+import { underPaws, type Material } from "./rules/materials";
 import { groundHeight, keepNear } from "./rules/terrain";
 
 const GRAVITY = 17;
@@ -38,10 +41,14 @@ export interface Seat {
 }
 
 export class Walker {
-  animal: Animal;
+  animal: Creature;
   readonly position = new THREE.Vector3();
   readonly motion: Motion = standingStill();
   heading = 0;
+  /** Its name among the loose things, see physics/physics.ts. */
+  key = "";
+  /** Which way it goes: on slippery ground that takes a moment to follow the heading. */
+  private course = 0;
   isSwimming = false;
   isDiving = false;
   /** Multiply the top speed on land, and the jump. A good meal changes them for a while. */
@@ -62,8 +69,9 @@ export class Walker {
   private readonly euler = new THREE.Euler(0, 0, 0, "YXZ");
 
   constructor(private readonly scene: THREE.Scene, private readonly solids: Solids, look: AnimalLook, x: number, z: number) {
-    this.animal = new Animal(look);
+    this.animal = makeAnimal(look);
     scene.add(this.animal.group);
+    this.motion.floor = (x, z) => this.floor(x, z, this.position.y);
     this.placeAt(x, z);
   }
 
@@ -73,7 +81,7 @@ export class Walker {
 
   setLook(look: AnimalLook) {
     this.animal.dispose();
-    this.animal = new Animal(look);
+    this.animal = makeAnimal(look);
     this.scene.add(this.animal.group);
     this.stand(1);
   }
@@ -117,24 +125,30 @@ export class Walker {
       this.poseLeft = Infinity;
     }
 
+    const under = this.feel();
     const before = this.heading;
     let away = 0;
     if (wish > 0.05) {
       away = Math.atan2(steering.x, steering.z) - this.heading;
       away = Math.atan2(Math.sin(away), Math.cos(away));
-      const quickness = motion.isInAir ? 2.5 : 9;
-      this.heading += away * (1 - Math.exp(-quickness * dt));
+      const quickness = motion.isInAir ? 2.5 : (under ? 6.5 * Math.sqrt(under.grip) : 9);
+      const turn = away * (1 - Math.exp(-quickness * dt));
+      // Nor does it spin round faster than its paws can follow
+      const most = under ? 5.2 * dt : Infinity;
+      this.heading += Math.max(-most, Math.min(most, turn));
     }
-    const top = this.isSwimming ? SWIM_SPEED : (steering.isRunning ? RUN_SPEED : WALK_SPEED * 1.25) * this.speedFactor;
+    const top = this.isSwimming ? SWIM_SPEED : (steering.isRunning ? RUN_SPEED : under ? STROLL[this.animal.coat.species] : WALK_SPEED * 1.25) * this.speedFactor * (under?.pace ?? 1);
     const wanted = wish * top * Math.max(0.15, Math.cos(Math.min(Math.PI / 2, Math.abs(away)))); // slow down in sharp turns
-    const change = (wanted > motion.speed ? 9 : 13) * dt * (motion.isInAir ? 0.25 : 1);
+    // A real body takes a step or two to get going
+    const change = (wanted > motion.speed ? (under ? 5.5 : 9) : under ? 8 : 13) * dt * (motion.isInAir ? 0.25 : under?.grip ?? 1);
     motion.speed += Math.max(-change, Math.min(change, wanted - motion.speed));
     motion.turning = dt > 0 ? Math.atan2(Math.sin(this.heading - before), Math.cos(this.heading - before)) / dt : 0;
 
-    this.move(dt);
+    this.move(dt, under);
     this.rise(dt, steering.isJumping);
     this.dryOff(dt, wish);
     this.stand(dt);
+    motion.isSwimming = this.isSwimming || this.isDiving;
     this.animal.update(dt, motion);
   }
 
@@ -149,6 +163,7 @@ export class Walker {
     Object.assign(motion, { speed: 0, turning: 0, isInAir: false, verticalSpeed: 0, pose });
     this.animal.group.position.copy(position);
     this.animal.group.quaternion.setFromEuler(this.euler.set(-pitch, heading, roll * 0.7));
+    motion.isSwimming = this.isSwimming || this.isDiving;
     this.animal.update(dt, motion);
   }
 
@@ -214,14 +229,31 @@ export class Walker {
     const { group } = this.animal;
     group.position.set(x, position.y + 0.04 * Math.sin(performance.now() * 0.0021), z);
     group.quaternion.setFromEuler(this.euler.set(-this.tilt.x, this.heading, this.tilt.y * 0.7));
+    motion.isSwimming = this.isSwimming || this.isDiving;
     this.animal.update(dt, motion);
   }
 
-  private move(dt: number) {
+  /** What is under its paws, on an island where that makes a difference. */
+  private feel(): Material | null {
+    const { loose } = this.solids;
+    const { x, y, z } = this.position;
+    return loose && !this.motion.isInAir && !this.isSwimming ? underPaws(x, y, z, loose.snow) : null;
+  }
+
+  private move(dt: number, under: Material | null) {
     const { motion, position } = this;
+    // On sand and grass paws go where they point; on wet stone and snow they slide on for a moment
+    const grip = under?.grip ?? 1;
+    if (grip > 0.8 && !motion.isInAir) this.course = this.heading;
+    else {
+      const off = Math.atan2(Math.sin(this.heading - this.course), Math.cos(this.heading - this.course));
+      this.course += off * (motion.speed < 0.3 ? 1 : 1 - Math.exp(-(motion.isInAir ? 30 : 9 * grip) * dt));
+    }
+    const met = this.solids.loose?.meet(this.key, this.heading);
+    if (met && met.ease < 1) motion.speed = Math.min(motion.speed, motion.speed * (1 - 8 * dt * (1 - met.ease)) );
     const radius = 0.24 * this.size;
-    const wantedX = position.x + Math.sin(this.heading) * motion.speed * dt;
-    const wantedZ = position.z + Math.cos(this.heading) * motion.speed * dt;
+    const wantedX = position.x + Math.sin(this.course) * motion.speed * dt + (met?.x ?? 0);
+    const wantedZ = position.z + Math.cos(this.course) * motion.speed * dt + (met?.z ?? 0);
     let [x, z] = this.solids.pushOut(wantedX, wantedZ, position.y, radius, 0.85 * this.size);
     // Too steep to run up; sliding along the slope is fine
     if (!motion.isInAir && !this.isSwimming && groundHeight(x, z) - position.y > Math.max(0.06, motion.speed * dt * 1.6) && position.y - groundHeight(position.x, position.z) < 0.1) {

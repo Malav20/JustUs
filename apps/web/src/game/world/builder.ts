@@ -4,11 +4,13 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { noise, randomFrom } from "../rules/random";
+import { PANE, isPane, realLook, weathered } from "./real/mode";
 import type { Awake } from "../rules/story";
 import { box as solidBox, post as solidPost, type Solids } from "../rules/solids";
 import { dress, guessStuff } from "./textures/dress";
 import { boxGrain, smoothNormals, tubeGrain, wrapGrain } from "./textures/grain";
 import type { Stuff } from "./textures/surfaces";
+import type { Masons } from "./real/houses";
 
 export interface Turn {
   yaw?: number;
@@ -45,6 +47,9 @@ function weather(ball: THREE.BufferGeometry, radius: number, seed: number) {
   smoothNormals(ball);
 }
 
+/** How large they are, in metres. */
+const BLOCK = 26;
+
 export class Builder {
   readonly lamps: Lamp[] = [];
   private readonly parts: THREE.BufferGeometry[] = [];
@@ -54,7 +59,8 @@ export class Builder {
   private yaw = 0;
   private readonly paint = new THREE.Color();
 
-  constructor(readonly solids: Solids) {}
+  /** masons build whole houses with photos on them, see real/houses.ts. */
+  constructor(readonly solids: Solids, readonly masons: Masons | null = null) {}
 
   /** Everything built inside stands here and is turned this way. */
   at(x: number, y: number, z: number, yaw: number, build: () => void) {
@@ -81,14 +87,22 @@ export class Builder {
 
   /** rb and rt are the radius at the bottom and at the top. It is turned round its middle. */
   tube(x: number, y: number, z: number, rb: number, rt: number, height: number, color: string, turn: Turn = {}, sides = 12) {
-    this.place(tubeGrain(new THREE.CylinderGeometry(rt, rb, height, sides), Math.max(rb, rt), ...this.stuffOf(color, turn), x * 1.7 + z * 2.3), x, y + height / 2, z, color, turn, sides > 9);
+    // Four sides are meant to be seen; more of them stand for something round
+    const isFine = realLook.isOn && !realLook.isLight && sides > 4;
+    const corners = isFine ? Math.max(sides, Math.max(rb, rt) > 0.5 ? 28 : Math.max(rb, rt) > 0.12 ? 16 : 8) : realLook.isLight && Math.max(rb, rt) < 0.25 ? Math.min(sides, 6) : sides;
+    this.place(tubeGrain(new THREE.CylinderGeometry(rt, rb, height, corners), Math.max(rb, rt), ...this.stuffOf(color, turn), x * 1.7 + z * 2.3), x, y + height / 2, z, color, turn, isFine || sides > 9);
     if (turn.solid) this.post(x, z, Math.max(rb, rt), y, y + height);
   }
 
   ball(x: number, y: number, z: number, radius: number, color: string, stretch: [number, number, number] = [1, 1, 1], turn: Turn = {}) {
     const [stuff] = this.stuffOf(color, turn);
     const isBoulder = stuff === "stone" && radius > 0.3;
-    const ball = new THREE.IcosahedronGeometry(radius, isBoulder ? 4 : radius > 0.22 ? 3 : 1);
+    if (isBoulder && this.masons) {
+      const spin = new THREE.Quaternion().setFromEuler(new THREE.Euler(turn.pitch ?? 0, this.yaw + (turn.yaw ?? 0), turn.roll ?? 0, "YXZ"));
+      this.masons.rock(new THREE.Matrix4().compose(this.world(x, y, z), spin, new THREE.Vector3(...stretch).multiplyScalar(radius)));
+      return;
+    }
+    const ball = new THREE.IcosahedronGeometry(radius, isBoulder ? 4 : radius > 0.22 ? (realLook.isLight ? 2 : 3) : 1);
     if (isBoulder) weather(ball, radius, x + z);
     this.place(ball.scale(...stretch), x, y, z, color, isBoulder ? { ...turn, of: "rock" } : turn, true);
   }
@@ -128,6 +142,24 @@ export class Builder {
     this.place(geometry, x, y, z, color, turn, false);
   }
 
+  /** Any other geometry that brings its own soft light. */
+  round(geometry: THREE.BufferGeometry, x: number, y: number, z: number, color: string, turn: Turn = {}) {
+    this.place(geometry, x, y, z, color, turn, true);
+  }
+
+  /** Only what can be bumped into: something else draws it. */
+  unseen(work: () => void) {
+    const [parts, glowing] = [this.parts.length, this.glowing.length];
+    work();
+    this.parts.length = parts;
+    this.glowing.length = glowing;
+  }
+
+  /** Where things are built now, as a matrix. */
+  get spot(): THREE.Matrix4 {
+    return new THREE.Matrix4().makeRotationY(this.yaw).setPosition(this.origin);
+  }
+
   /** Round things keep the soft light that they come with; the others get flat faces. */
   private place(geometry: THREE.BufferGeometry, x: number, y: number, z: number, color: string, turn: Turn, isRound: boolean) {
     const part = geometry.index ? geometry.toNonIndexed() : geometry;
@@ -141,7 +173,12 @@ export class Builder {
     // No two planks are quite the same, and everything is a little darker near the ground
     part.computeBoundingBox();
     const { min, max } = part.boundingBox!;
-    const tint = new THREE.Color(color).multiplyScalar(turn.glows ? 1 : 0.94 + this.random() * 0.12);
+    const own = new THREE.Color(color);
+    if (realLook.isOn) {
+      if (!turn.glows) weathered(own);
+      else if (isPane(own)) own.set(PANE);
+    }
+    const tint = own.multiplyScalar(turn.glows ? 1 : 0.94 + this.random() * 0.12);
     const count = part.getAttribute("position").count;
     const colors = new Float32Array(count * 3);
     for (let v = 0; v < count; v++) {
@@ -172,11 +209,19 @@ export class Builder {
   finish(materials: BuildingMaterials): THREE.Group {
     const group = new THREE.Group();
     for (const [parts, material] of [[this.parts, materials.plain], [this.glowing, materials.glow]] as const) {
-      if (!parts.length) continue;
-      const mesh = new THREE.Mesh(mergeGeometries(parts), material);
-      mesh.castShadow = material === materials.plain;
-      mesh.receiveShadow = true;
-      group.add(mesh);
+      // For phones in blocks, so that only those in view are drawn, and only those nearby throw shadows
+      const blocks = new Map<string, THREE.BufferGeometry[]>();
+      for (const part of parts) {
+        const { min, max } = part.boundingBox!;
+        const key = realLook.isLight ? `${Math.round((min.x + max.x) / 2 / BLOCK)},${Math.round((min.z + max.z) / 2 / BLOCK)}` : "";
+        blocks.set(key, [...(blocks.get(key) ?? []), part]);
+      }
+      for (const block of blocks.values()) {
+        const mesh = new THREE.Mesh(mergeGeometries(block), material);
+        mesh.castShadow = material === materials.plain;
+        mesh.receiveShadow = true;
+        group.add(mesh);
+      }
       parts.forEach((part) => part.dispose());
       parts.length = 0;
     }
