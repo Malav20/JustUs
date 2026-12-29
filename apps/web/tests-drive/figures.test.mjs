@@ -176,6 +176,42 @@ for (const { id, name, published, spec = CARS[id] } of Object.values(CARS)) {
     }
   });
 
+  test(`${name}: a U-turn fits on the track, even with the gas held down`, () => {
+    for (const help of ["easy", "sport"]) for (const [kmh, room] of [[0, 12], [30, 12], [50, 21.5]]) {
+      const { car, run } = track(id);
+      car.controls.help = help;
+      car.placeAt({ x: 0, y: 0, z: 0 }, 0, kmh / 3.6);
+      let turned = 0, wide = 0, steer = 0;
+      const seconds = run(8, (c) => {
+        Object.assign(c, { steer: steer = Math.min(1, steer + 6 * STEP), gas: 1, brake: 0 });
+        turned += Math.abs(car.spin.y) * STEP;
+        wide = Math.max(wide, Math.abs(car.position.x));
+      }, () => turned >= Math.PI);
+      assert.ok(wide < room && seconds < 4, `${help}, from ${kmh} km/h: ${wide.toFixed(1)} m wide, ${seconds.toFixed(1)} s`);
+    }
+  });
+
+  test(`${name}: the handbrake and a full wheel turn it round, but not at high speed`, () => {
+    const pull = (kmh) => {
+      const { car, run } = track(id);
+      car.placeAt({ x: 0, y: 0, z: 0 }, 0, kmh / 3.6);
+      let turned = 0, most = 0;
+      const drive = (wishes) => (c) => { Object.assign(c, { brake: 0, ...wishes }); turned += -car.spin.y * STEP * DEGREES; most = Math.max(most, turned); };
+      run(0.1, drive({ steer: 1, gas: 0, handbrake: 0 }));
+      const isRound = run(2, drive({ steer: 1, gas: 0, handbrake: 1 }), () => turned > 165) < 2, drift = Math.abs(car.drift) * DEGREES;
+      run(2.5, drive({ steer: 0, gas: 1, handbrake: 0 }));
+      return { isRound, turned, most, drift, speed: car.speed };
+    };
+    for (const kmh of [50, 65]) {
+      const { isRound, turned, most } = pull(kmh);
+      assert.ok(isRound && turned > 160 && most < 200, `${kmh} km/h: ${turned.toFixed(0)} degrees, at most ${most.toFixed(0)}`);
+    }
+    for (const kmh of [110, 180]) {
+      const { isRound, drift, speed } = pull(kmh);
+      assert.ok(!isRound && drift < 45 && speed > 8, `${kmh} km/h: it spins, ${drift.toFixed(0)} degrees`);
+    }
+  });
+
   test(`${name}: a drift swings over to the other side, and the handbrake alone keeps the car straight`, () => {
     const { car, run } = track(id);
     car.placeAt({ x: 0, y: 0, z: 0 }, 0, 26);
