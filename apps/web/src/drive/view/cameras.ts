@@ -21,6 +21,8 @@ export class DriveCamera {
   private readonly turned = { yaw: 0, pitch: 0, for: 0 };
   private yaw = 0;
   private lift = 0;
+  /** How far it looks into a bend, in radians. */
+  private into = 0;
   private readonly push = new THREE.Vector3();
   private height = 0;
   private shake = 0;
@@ -59,7 +61,7 @@ export class DriveCamera {
     local.clampLength(0, 30);
     this.push.lerp(local, 1 - Math.exp(-6 * dt));
     const rough = Math.max(...body.wheels.map((wheel) => (wheel.hasContact ? wheel.surface.rough : 0)));
-    this.shake += (Math.min(1, speed / 28) * (0.12 + rough) * 0.02 - this.shake) * (1 - Math.exp(-8 * dt));
+    this.shake += (Math.min(1, speed / 28) * (0.01 + rough) * 0.02 - this.shake) * (1 - Math.exp(-8 * dt));
     const t = this.seconds * 31;
     const jolt = new THREE.Vector3(Math.sin(t * 1.1) * Math.sin(t * 0.37), Math.sin(t * 1.43 + 1) * Math.sin(t * 0.53), 0).multiplyScalar(this.shake);
 
@@ -91,6 +93,9 @@ export class DriveCamera {
       at.y = Math.max(at.y, heightAt(at.x, at.z) + 0.45);
       at.add(jolt.applyAxisAngle(UP, yaw));
       camera.lookAt(position.x + Math.sin(yaw) * 1.6, this.height + aim + this.lift * 1.6, position.z + Math.cos(yaw) * 1.6);
+      // A driver looks to where the bend goes
+      this.into += (Math.max(-0.12, Math.min(0.12, body.spin.y * 0.2)) * share - this.into) * (1 - Math.exp(-5 * dt));
+      if (!this.isLookingBack) camera.rotateOnWorldAxis(UP, this.into);
       wide = 50 + Math.min(20, speed * 0.24);
     }
     // On an upright or narrow picture, as much as possible to both sides

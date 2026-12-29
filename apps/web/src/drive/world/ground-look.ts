@@ -101,53 +101,38 @@ export const PAD_PAINT = `${WORN}
   float seam = smoothstep(5.96, 5.985, max(slab.x, slab.y));
   ground *= 1.0 - 0.45 * seam;`;
 
-/** What racing leaves on the asphalt: rubber where the cars drive, crumbs beside it, black marks, joints
- * between lanes that were laid one after the other, and cracks filled with tar. */
+/** A race track is laid in one go, so it is even and dark, without seams and cracks. All that racing leaves on it
+ * is rubber: a dark band where the cars drive, and black marks where they brake. */
 const RACED = /* glsl */ `
   float along = vPlace.x, fromLine = across - vLine;
-  // Laid in lanes and in pieces: none has quite the same tone
-  float lane = floor(across / 4.9 + 0.5), piece = floor(along / 143.0 + hash21(vec2(lane, 3.0)));
-  float tone = hash21(vec2(lane * 7.0 + 1.0, piece + 0.5));
-  ground *= 0.88 + 0.22 * tone;
-  float toLane = abs(abs(fract(across / 4.9 + 0.5) - 0.5) - 0.5) * 4.9;
-  float joint = 1.0 - smoothstep(0.012, 0.03 + fine, toLane + 0.02 * (softNoise(vec2(along * 1.3, lane)) - 0.5));
-  // Tar in the joints and in cracks across the road, dark and smooth
-  float wander = (softNoise(vec2(across * 0.6, 3.0)) - 0.5) * 1.6 + (softNoise(vec2(across * 4.0, 8.0)) - 0.5) * 0.25;
-  float toCrack = abs(fract((along + wander) / 37.0) - 0.5) * 37.0 - 6.0 * hash21(vec2(floor((along + wander) / 37.0), lane));
-  float tar = (1.0 - smoothstep(0.015, 0.03 + max(fwidth(along), 0.004), abs(toCrack))) * step(0.55, hash21(vec2(floor((along + wander) / 37.0), lane + 11.0))) * (1.0 - isFar);
-  tar = max(tar * 0.8, joint * 0.5 * (1.0 - 0.8 * isFar));
+  ground = mix(vec3(dot(ground, vec3(0.3, 0.5, 0.2))), ground, 0.35);
+  ground = mix(ground, vec3(0.062, 0.063, 0.066), 0.5) * (0.95 + 0.1 * softNoise(spot * 0.03));
   // Rubber: a wide dark band, and in it the two tracks of the wheels
   float band = exp(-fromLine * fromLine / 7.0);
   float tracks = exp(-pow((abs(fromLine) - 0.82) / 0.42, 2.0));
-  float grainy = 0.75 + 0.5 * softNoise(vec2(across * 5.0, along * 0.06));
-  float rubber = clamp((0.34 * band + 0.24 * tracks) * grainy, 0.0, 0.75);
+  float grainy = 0.85 + 0.3 * softNoise(vec2(across * 5.0, along * 0.06));
+  float rubber = clamp((0.3 * band + 0.2 * tracks) * grainy, 0.0, 0.6);
   // Black marks of single cars, each with its own place, length and strength
   float marks = 0.0;
-  for (int i = 0; i < 3; i++) {
-    float n = float(i), long0 = 31.0 + n * 14.0, row = floor(along / long0 + n * 0.37), at = fract(along / long0 + n * 0.37);
+  for (int i = 0; i < 2; i++) {
+    float n = float(i), long0 = 47.0 + n * 14.0, row = floor(along / long0 + n * 0.37), at = fract(along / long0 + n * 0.37);
     vec4 dice = vec4(hash21(vec2(row, n + 1.0)), hash21(vec2(row, n + 9.0)), hash21(vec2(row, n + 17.0)), hash21(vec2(row, n + 25.0)));
-    if (dice.x > 0.62) continue;
+    if (dice.x > 0.45) continue;
     float middle = (dice.y - 0.5) * 5.2 + vLine * 0.9 + (dice.z - 0.5) * 2.6 * at * at;
     float side = abs(abs(across - middle) - 0.8);
     float mark = (1.0 - smoothstep(0.1, 0.13 + fine, side)) * smoothstep(0.02, 0.2, at) * (1.0 - smoothstep(0.35 + 0.55 * dice.w, 0.4 + 0.6 * dice.w, at));
-    marks = max(marks, mark * (0.25 + 0.5 * dice.w) * (0.6 + 0.5 * softNoise(vec2(across * 24.0, along * 0.9))) / (1.0 + fine * 5.0));
+    marks = max(marks, mark * (0.2 + 0.35 * dice.w) / (1.0 + fine * 5.0));
   }
   rubber = max(rubber, marks);
   ground = mix(ground, vec3(0.017, 0.017, 0.018), rubber);
-  ground = mix(ground, vec3(0.012), tar * 0.8);
-  rough = mix(rough, 0.52, rubber) - 0.3 * tar;
-  shape.rg = mix(shape.rg, vec2(0.5), clamp(rubber * 0.55 + tar, 0.0, 1.0));
-  // Crumbs of rubber and dust lie where nobody drives
-  float off = smoothstep(2.6, 5.5, abs(fromLine)), crumb = step(0.965, hash21(floor(spot * 42.0))) * (1.0 - smoothstep(0.004, 0.014, fwidth(spot.x) + fwidth(spot.y)));
-  ground = mix(ground, vec3(0.02), crumb * off * 0.7);
-  ground = mix(ground, vec3(0.17, 0.15, 0.125), off * 0.22 * softNoise(spot * 0.4));`;
+  rough = mix(0.8, 0.58, rubber);`;
 
 /** place: metres along, metres across, half the width. aLine is where the cars drive. */
-export const roadPaint = (isTrack: boolean, start = -1) => `${WORN}
+export const roadPaint = (isTrack: boolean, start = -1) => `${isTrack ? "" : WORN}
   ground = mix(vec3(dot(ground, vec3(0.3, 0.5, 0.2))), ground, 0.45) * vec3(0.98, 1.0, 1.05);
   float across = vPlace.y, half0 = vPlace.z, edge = half0 - abs(across);
   float fine = max(fwidth(across), 0.004);
-  float worn = smoothstep(0.16, 0.42, softNoise(spot * 3.1) * 0.5 + softNoise(spot * 11.0) * 0.5);
+  float worn = ${isTrack ? "0.95" : "smoothstep(0.16, 0.42, softNoise(spot * 3.1) * 0.5 + softNoise(spot * 11.0) * 0.5)"};
   ${isTrack ? RACED : /* glsl */ `
   float dash = (1.0 - smoothstep(0.075, 0.075 + fine, abs(across))) * step(fract(vPlace.x / 9.0), 0.45);
   ground = mix(ground, vec3(0.62), dash * worn);
@@ -178,11 +163,11 @@ export const roadPaint = (isTrack: boolean, start = -1) => `${WORN}
   float dragLine = smoothstep(-0.3 - along0, -0.3, drag) * (1.0 - smoothstep(0.0, along0, drag)) * step(0.36, edge) * (0.45 + 0.55 * worn);
   ground = mix(ground, vec3(0.66), dragLine);
   white = max(white, dragLine);`}
-  rough = mix(rough, 0.6, white);
+  rough = mix(rough, 0.6, white);${isTrack ? "" : /* glsl */ `
   // Earth and dust that wheels brought back from the grass
   float dirt = (1.0 - smoothstep(0.02, 0.5, edge + 0.42 * (softNoise(spot * 1.7) - 0.5) + 0.2 * (softNoise(spot * 7.0) - 0.5)));
   ground = mix(ground, vec3(0.105, 0.085, 0.055) * (0.6 + 0.8 * softNoise(spot * 19.0)), dirt * 0.85);
-  rough = mix(rough, 1.0, dirt);`;
+  rough = mix(rough, 1.0, dirt);`}`;
 
 export const KERB_PAINT = /* glsl */ `
   float block = fract(vPlace.x / 2.4), wide = fwidth(vPlace.x / 2.4);

@@ -63,11 +63,11 @@ const DRIFTS: Record<Help, { angle: number; more: number; hold: number }> = {
   sport: { angle: 22 * DEGREE, more: 16 * DEGREE, hold: 6 },
   off: { angle: 26 * DEGREE, more: 20 * DEGREE, hold: 4.5 },
 };
-const TURN_IN = 0.13; // seconds until most of a turn is there
+const TURN_IN = 0.1; // seconds until most of a turn is there
 /** From this speed on (m/s) the car holds more in bends than its tyres alone would, and at so many m/s more by
  * the whole share: like the wings and fins of a racing car, but without squeezing the springs. Real road cars
  * don't have it. Without it, fast bends feel as if the car hardly turned. */
-const FAST = { from: 14, over: 60, share: 0.78 };
+const FAST = { from: 14, over: 42, share: 1.3 };
 const moreAt = (speed: number) => FAST.share * Math.max(0, Math.min(1, (speed - FAST.from) / FAST.over));
 const TURN_HELP = 0.45; // radians of steering for each radian a second that is missing
 

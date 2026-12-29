@@ -74,7 +74,7 @@ export class Scenery {
     }
 
     const start = ground.place.things?.find(({ model }) => model === "gantry");
-    const track = keep(withLine(groundMaterial({ light, pictures: pictures.asphalt, size: 2.6, bumps: 0.55, paint: roadPaint(true, start ? ground.roads[0].find(start.x, start.z)?.along : undefined), hasPlace: true }, 3)));
+    const track = keep(withLine(groundMaterial({ light, pictures: pictures.asphalt, size: 2.6, bumps: 0.16, paint: roadPaint(true, start ? ground.roads[0].find(start.x, start.z)?.along : undefined), hasPlace: true }, 3)));
     const street = keep(groundMaterial({ light, pictures: pictures.asphalt, size: 2.6, bumps: 0.55, paint: roadPaint(false), hasPlace: true }, 2));
     shapes.roads.forEach((shape, r) => {
       const road = ground.roads[r], geometry = toGeometry(shape);
