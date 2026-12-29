@@ -127,7 +127,7 @@ export class DriveInput {
     else {
       // A key is all or nothing: the wheel turns towards it, slower at speed, and quicker back
       const isBack = !keySteer || Math.sign(keySteer) !== Math.sign(this.steer);
-      const rate = (isBack ? 5.5 : 3.1) / (1 + Math.abs(speed) * 0.016);
+      const rate = (isBack ? 8 : 5.6) / (1 + Math.abs(speed) * 0.011);
       this.steer = towards(this.steer, keySteer, rate * dt);
     }
     const keyGas = this.on("KeyW", "ArrowUp"), keyBrake = this.on("KeyS", "ArrowDown");

@@ -55,13 +55,16 @@ const DEGREE = Math.PI / 180;
 // how far the car leans notices when a newer version no longer does
 const BAR_ERROR = 8.6e-4;
 const RPM = 60 / (2 * Math.PI);
+const TURN_IN = 0.17; // seconds until most of a turn is there
+const TURN_HELP = 0.45; // radians of steering for each radian a second that is missing
 
 /** What the systems do. slip: how far the car may drift before they step in, in radians. front: how much of
- * its share the front axle may get; with little, the rear can be steered with the gas. */
-const HELPS: Record<Help, { abs: boolean; traction: number; slip: number; firmness: number; counter: number; steerRoom: number; front: number }> = {
-  easy: { abs: true, traction: 0.96, slip: 4 * DEGREE, firmness: 1, counter: 0.75, steerRoom: 0.62, front: 1 },
-  sport: { abs: true, traction: 0.98, slip: 6 * DEGREE, firmness: 0.85, counter: 0.7, steerRoom: 0.78, front: 0.9 },
-  off: { abs: false, traction: Infinity, slip: Infinity, firmness: 0, counter: 0.4, steerRoom: 1.25, front: 0.2 },
+ * its share the front axle may get; with little, the rear can be steered with the gas. turning: how much of
+ * the tyres' grip is kept for turning while the driver steers and brakes or accelerates at once. */
+const HELPS: Record<Help, { abs: boolean; traction: number; slip: number; firmness: number; counter: number; steerRoom: number; front: number; turning: number }> = {
+  easy: { abs: true, traction: 0.96, slip: 5.5 * DEGREE, firmness: 1, counter: 0.75, steerRoom: 0.7, front: 1, turning: 0.92 },
+  sport: { abs: true, traction: 0.98, slip: 7 * DEGREE, firmness: 0.85, counter: 0.7, steerRoom: 0.82, front: 0.9, turning: 0.86 },
+  off: { abs: false, traction: Infinity, slip: Infinity, firmness: 0, counter: 0.4, steerRoom: 1.25, front: 0.2, turning: 0 },
 };
 
 const stiffnessOf = (axle: Axle, load: number) => (2 * Math.PI * axle.rideFrequency) ** 2 * (load / GRAVITY);
@@ -100,7 +103,7 @@ export class CarBody implements Stepping {
   private readonly tyreCallbacks: Jolt.WheeledVehicleControllerCallbacksJS;
   private readonly joltWheels: Jolt.WheelWV[];
   private readonly wheelSettings: Jolt.WheelSettingsWV[];
-  private readonly limits: TyreLimits[] = [0, 1, 2, 3].map(() => ({ along: 1, across: 1, free: 0 }));
+  private readonly limits: TyreLimits[] = [0, 1, 2, 3].map(() => ({ along: 1, across: 1, free: 0, whole: 0 }));
   private readonly standing: number[];
   private readonly force: Jolt.Vec3;
   private readonly point: Jolt.RVec3;
@@ -108,6 +111,8 @@ export class CarBody implements Stepping {
   private readonly before1 = { position: new Vector3(), rotation: new Quaternion(), velocity: new Vector3() };
   private readonly seenWheels = [0, 1, 2, 3].map(() => ({ spin: 0, height: 0, steer: 0 }));
   private driftRate = 0;
+  /** How fast it should be turning to the right by now, in radians a second. */
+  private turnGoal = 0;
   private boost = 0;
   private reverseFor = 0;
 
@@ -269,7 +274,18 @@ export class CarBody implements Stepping {
     let steer = clamp(controls.steer, -1, 1) * Math.min(most, useful);
     // Sliding, the front wheels follow the road by themselves, as they do in a real car
     if (this.speed > 4) steer += this.drift * help.counter * clamp((this.speed - 4) / 6, 0, 1);
+    // The car should build up its turn once, smoothly, and then hold it. The front wheels correct what differs,
+    // as rear steering and torque vectoring do in the real cars
+    if (help.turning) {
+      const holds = Math.min((speed * Math.tan(most)) / spec.wheelbase, (pressed * spec.front.gripAcross * 0.93) / Math.max(1, speed));
+      this.turnGoal += (clamp(controls.steer, -1, 1) * holds - this.turnGoal) * Math.min(1, dt / TURN_IN);
+      const isRolling = clamp((this.speed - 6) / 8, 0, 1);
+      steer += clamp((this.turnGoal + this.spin.y) * TURN_HELP, -4 * DEGREE, 4 * DEGREE) * isRolling;
+    }
     steer = clamp(steer, -most, most);
+    // What is left for braking and accelerating, so that the car still turns
+    const turning = Math.abs(clamp(controls.steer, -1, 1)) * clamp((speed - 3) / 5, 0, 1);
+    const spare = Math.sqrt(1 - (help.turning * turning) ** 2);
 
     // ── engine and gearbox ──────────────────────────────────────────────────
     gearbox.update(dt, { gas, brake, speed, isManual: controls.isManual, isSporty: controls.help !== "easy" });
@@ -283,10 +299,11 @@ export class CarBody implements Stepping {
     const torque = onCurve(spec.engine.torque, rpm) * spec.efficiency * throttle;
 
     // The rear gets what it can hold, and the front the rest
-    const free = (i: number) => this.limits[i].free * (i < 2 ? spec.front : spec.rear).tyreRadius;
+    const free = (i: number) => Math.min(this.limits[i].free, this.limits[i].whole * spare) * (i < 2 ? spec.front : spec.rear).tyreRadius;
     const axleFree = (i: number) => 2 * Math.min(free(i), free(i + 1)) + 0.7 * Math.abs(free(i) - free(i + 1));
     const atWheels = Math.max(1, torque * ratio), frontFree = axleFree(0), rearFree = axleFree(2);
-    const { usual, most: mostFront } = spec.frontDrive;
+    const { usual } = spec.frontDrive;
+    const mostFront = usual + (spec.frontDrive.most - usual) * (1 - 0.7 * turning * help.turning); // pulling front wheels steer badly
     const front = clamp((atWheels - rearFree) / atWheels, usual * help.front, Math.max(usual * help.front, Math.min(mostFront * help.front, frontFree / Math.max(1, frontFree + rearFree))));
     const [frontDrive, rearDrive] = [controller.GetDifferentials().at(0), controller.GetDifferentials().at(1)];
     frontDrive.mEngineTorqueRatio = front;
@@ -304,7 +321,7 @@ export class CarBody implements Stepping {
 
     // ── keeping it from spinning round ──────────────────────────────────────
     // Looks a moment ahead: a slide that is only beginning is easy to stop
-    const coming = this.drift + this.driftRate * 0.22;
+    const coming = this.drift + this.driftRate * 0.14;
     const over = speed > 8 ? (Math.max(Math.abs(this.drift), Math.abs(coming)) - help.slip) / (4 * DEGREE) : 0;
     this.isHelping.stability = over > 0;
     if (over > 0) throttle *= 1 - clamp(over, 0, 1) * help.firmness;
@@ -368,7 +385,7 @@ export class CarBody implements Stepping {
       state.hasContact = wheel.HasContact();
       if (!state.hasContact) {
         state.load = state.sliding = 0;
-        this.limits[i].free = 0;
+        this.limits[i].free = this.limits[i].whole = 0;
         continue;
       }
       const at = wheel.GetContactPosition();

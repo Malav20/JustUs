@@ -30,6 +30,8 @@ export interface TyreLimits {
   across: number;
   /** Newton that the tyre could still give along its direction, for ABS and traction control. */
   free: number;
+  /** The same if it held nothing across. */
+  whole: number;
 }
 
 /** More with the angle up to the best one, and then slowly less. */
@@ -59,5 +61,6 @@ export function tyreLimits(t: TyreInput, out: TyreLimits): TyreLimits {
   out.along = x;
   out.across = y;
   out.free = along * left * t.load;
+  out.whole = along * t.load;
   return out;
 }

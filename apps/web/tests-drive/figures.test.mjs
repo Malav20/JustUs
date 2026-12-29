@@ -93,6 +93,35 @@ for (const { id, name, published, spec = CARS[id] } of Object.values(CARS)) {
     }
   });
 
+  for (const help of ["easy", "sport"]) test(`${name}: a turn builds up once and then holds, in ${help}`, () => {
+    for (const kmh of [70, 110, 160, 220]) {
+      const { car, run } = track(id), turning = [];
+      car.controls.help = help;
+      car.placeAt({ x: 0, y: 0, z: 0 }, 0, kmh / 3.6);
+      let steer = 0;
+      run(2, (c) => {
+        steer = Math.min(1, steer + (5.6 / (1 + car.speed * 0.011)) * STEP);
+        Object.assign(c, { steer, gas: 0.2 });
+        turning.push(Math.abs(car.spin.y) * DEGREES);
+      });
+      const at = (t) => turning[Math.round(t / STEP)], held = turning.slice(-60).reduce((a, b) => a + b) / 60;
+      assert.ok(at(0.3) > held * 0.7, `${kmh} km/h: only ${at(0.3).toFixed(0)} of ${held.toFixed(0)} degrees a second after 0.3 s`);
+      const most = Math.max(...turning), least = Math.min(...turning.slice(Math.round(0.4 / STEP)));
+      assert.ok(most < held * 1.3 && least > held * 0.72, `${kmh} km/h: between ${least.toFixed(0)} and ${most.toFixed(0)}, held ${held.toFixed(0)}`);
+    }
+  });
+
+  test(`${name}: it still turns while it brakes`, () => {
+    const turned = (brake) => {
+      const { car, run } = track(id);
+      car.placeAt({ x: 0, y: 0, z: 0 }, 0, 110 / 3.6);
+      run(1, (c, _, t) => Object.assign(c, { steer: Math.min(1, t * 4), brake, gas: 0 }));
+      return Math.abs(Math.atan2(car.velocity.x, car.velocity.z)) * DEGREES;
+    };
+    const rolling = turned(0), braking = turned(1);
+    assert.ok(braking > rolling * 0.75, `${braking.toFixed(0)} degrees while braking, ${rolling.toFixed(0)} rolling`);
+  });
+
   test(`${name}: somebody hammering the arrow keys at 130 km/h doesn't spin in Easy`, () => {
     const { car, run } = track(id);
     car.controls.help = "easy";
