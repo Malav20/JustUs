@@ -9,15 +9,17 @@ import numpy as np
 from PIL import Image, ImageFilter
 
 PHOTOS, RAW, TARGET = sys.argv[1:4]
-data = np.load(f"{RAW}/map.npz")
 gray = lambda a: Image.fromarray(np.clip(a * 255, 0, 255).astype(np.uint8))
-# Leaves let some light through
-sun = gray(1 - (1 - data["sun"]) * 0.92).filter(ImageFilter.GaussianBlur(0.6))
-sun.save(f"{TARGET}/land-sun.webp", quality=70, method=6)
 half = lambda a: gray(a).filter(ImageFilter.GaussianBlur(0.8)).resize((1024, 1024), Image.BOX)
-Image.merge("RGB", (half(data["sky"]), half(data["floor"]), Image.frombytes("L", (1024, 1024), open(f"{RAW}/map-worn.bin", "rb").read()))).save(f"{TARGET}/land-more.webp", quality=88, method=6)
-wide, deep = json.load(open(f"{RAW}/map.json"))["grass"]
-Image.frombytes("L", (wide, deep), open(f"{RAW}/map-grass.bin", "rb").read()).save(f"{TARGET}/land-grass.webp", quality=60, method=6)
+for number, name in enumerate(("land", "city")):
+    data = np.load(f"{RAW}/map{number}.npz")
+    # Leaves let some light through, and houses don't
+    sun = gray(1 - (1 - data["sun"]) * (0.92 if number == 0 else 0.97)).filter(ImageFilter.GaussianBlur(0.6))
+    sun.save(f"{TARGET}/{name}-sun.webp", quality=70, method=6)
+    worn = Image.frombytes("L", (1024, 1024), open(f"{RAW}/map{number}-worn.bin", "rb").read())
+    Image.merge("RGB", (half(data["sky"]), half(data["floor"]), worn)).save(f"{TARGET}/{name}-more.webp", quality=88, method=6)
+wide, deep = json.load(open(f"{RAW}/map0.json"))["grass"]
+Image.frombytes("L", (wide, deep), open(f"{RAW}/map0-grass.bin", "rb").read()).save(f"{TARGET}/land-grass.webp", quality=60, method=6)
 
 # The colour of the floor of the woods
 floor = Image.open(f"{PHOTOS}/forrest_ground_03/diff.jpg").convert("RGB").resize((1024, 1024), Image.LANCZOS)

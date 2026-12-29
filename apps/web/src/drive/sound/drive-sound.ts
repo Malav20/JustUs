@@ -64,6 +64,9 @@ class Engine {
 export class DriveSound {
   private context: AudioContext | null = null;
   private out: GainNode | null = null;
+  private echo: GainNode | null = null;
+  /** How deep in a tunnel you are, from 0 to 1. */
+  shelter = 0;
   private isReady = false;
   private recordings: Recordings | null = null;
   private noise: AudioBuffer | null = null;
@@ -103,6 +106,7 @@ export class DriveSound {
       this.out = context.createGain();
       this.out.gain.value = this.volume;
       this.out.connect(press).connect(context.destination);
+      this.echo = this.makeEcho(context, this.out, press);
       const noise = context.createBuffer(1, context.sampleRate * 3, context.sampleRate), samples = noise.getChannelData(0);
       for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
       this.noise = noise;
@@ -112,6 +116,24 @@ export class DriveSound {
     } catch (error) {
       console.warn("No engine sound on this device:", error); // the game goes on without it
     }
+  }
+
+  /** Everything once more, as it comes back from the walls of a tunnel: many times, ever softer and duller. */
+  private makeEcho(context: AudioContext, from: AudioNode, to: AudioNode): GainNode {
+    const long = 2.1, length = Math.floor(context.sampleRate * long), walls = context.createBuffer(2, length, context.sampleRate);
+    for (let side = 0; side < 2; side++) {
+      const samples = walls.getChannelData(side);
+      for (let i = 0, last = 0; i < length; i++) {
+        const t = i / length;
+        last += (Math.random() * 2 - 1 - last) * (0.75 - 0.6 * t);
+        samples[i] = last * (1 - t) ** 3.2;
+      }
+    }
+    const echo = context.createConvolver(), gain = context.createGain();
+    echo.buffer = walls;
+    gain.gain.value = 0;
+    from.connect(gain).connect(echo).connect(to);
+    return gain;
   }
 
   private rush(type: BiquadFilterType, hz: number, sharp: number) {
@@ -173,6 +195,7 @@ export class DriveSound {
       this.mine = recording && { car: id, engine: new Engine(context, out, recording) };
     }
     const isInside = view === "inside";
+    this.echo?.gain.setTargetAtTime(this.shelter * 0.55, now, 0.15);
     this.mine?.engine.update(
       { rpm: body.rpm, gas: body.gas, boost: body.gas * Math.min(1, body.rpm / 3200), redline, idle, isFar: false },
       { loud: (isDriving ? 0.85 : 0.3) * (isInside ? 0.8 : 1), tone: isInside ? 1700 : 7500, side: 0, hasHorn },

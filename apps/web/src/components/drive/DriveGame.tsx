@@ -8,7 +8,7 @@ import { TabWire } from "@/call/wire";
 import { CallWindow } from "@/components/call/CallWindow";
 import { lastParty, playAs, rememberParty, whoAmI } from "@/components/cats/saved";
 import { TurnPhone } from "@/components/cats/TurnPhone";
-import { startDrive, type CarChoice, type Drive } from "@/drive/engine";
+import { startDrive, type CarChoice, type Drive, type PlaceId } from "@/drive/engine";
 import { mayTilt } from "@/drive/input";
 import { findCar } from "@/drive/rules/cars";
 import { needsFreshPage } from "@/components/fresh-page";
@@ -19,19 +19,19 @@ import { useFullScreen } from "./fullscreen";
 import { Garage } from "./Garage";
 import { Keys, Menu } from "./Menu";
 import { RaceInfo, Shifter } from "./RaceInfo";
-import { loadBests, loadCar, loadDriving, loadMouseLook, saveBests, saveCar, saveDriving, saveMouseLook, type MySettings } from "./saved";
+import { loadBests, loadCar, loadDriving, loadMouseLook, loadPlace, saveBests, saveCar, saveDriving, saveMouseLook, savePlace, type MySettings } from "./saved";
 import { TouchControls } from "./TouchControls";
 import { TrackMap } from "./TrackMap";
 
 const isDevelopment = process.env.NODE_ENV === "development";
 
-interface Running { drive: Drive; id: string; party: PartySettings; choice: CarChoice; settings: MySettings }
+interface Running { drive: Drive; id: string; party: PartySettings; choice: CarChoice; place: PlaceId; settings: MySettings }
 
 /**
  * The car game.
  *
  * In development, the address takes options: ?pair=1 shows two players side by side, ?touch the
- * controls of a phone or tablet, ?car=bmw a car, ?in=1 drives at once.
+ * controls of a phone or tablet, ?car=bmw a car, ?place=city where, ?in=1 drives at once.
  */
 export default function DriveGame() {
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -62,16 +62,16 @@ export default function DriveGame() {
       rememberParty(party);
       const id = options.has("as") ? Math.random().toString(36).slice(2, 12) : callerId();
       const mine = loadCar(party.name), choice = options.has("car") ? { ...mine, car: findCar(options.get("car")!).id } : mine;
-      const settings = loadDriving(touch);
+      const settings = loadDriving(touch), place: PlaceId = options.has("place") ? (options.get("place") === "city" ? "city" : "circuit") : loadPlace();
       try {
         const drive = await startDrive(canvas.current, {
-          id, choice, settings, volume: settings.volume, bests: loadBests(), onBests: saveBests, isTouch: touch, isMouseLook: loadMouseLook(),
+          id, choice, place, settings, volume: settings.volume, bests: loadBests(), onBests: saveBests, isTouch: touch, isMouseLook: loadMouseLook(),
           isPhone: touch && Math.min(window.innerWidth, window.innerHeight) < 500,
           onProgress: (share) => { if (!isGone) setProgress(share); },
         });
         if (isGone) return drive.dispose();
         stop = () => { setRunning(null); drive.dispose(); };
-        setRunning({ drive, id, party, choice, settings });
+        setRunning({ drive, id, party, choice, place, settings });
       } catch (error) {
         console.error("The game could not start:", error);
         if (!isGone) setHasFailed(true);
@@ -116,6 +116,7 @@ function Screens({ running, isTouch, options }: { running: Running; isTouch: boo
   const full = useFullScreen(isTouch);
   const [name, setName] = useState(party.name);
   const [choice, setChoice] = useState(running.choice);
+  const [place, setPlace] = useState(running.place);
   const [settings, setSettings] = useState(running.settings);
   const [wants, setWants] = useState({ isMicOn: true, isCamOn: true });
   const { call, state: talk, isOn: isCalling } = useMyCall();
@@ -131,6 +132,11 @@ function Screens({ running, isTouch, options }: { running: Running; isTouch: boo
     setChoice(next);
     saveCar(next);
     drive.choose(next);
+  };
+  const goTo = (next: PlaceId) => {
+    setPlace(next);
+    savePlace(next);
+    drive.goTo(next);
   };
   const change = useCallback(async (next: MySettings) => {
     // Asking has to come first: an iPad allows it only right after the tap
@@ -218,7 +224,7 @@ function Screens({ running, isTouch, options }: { running: Running; isTouch: boo
   }, [hasEntered]);
 
   if (!hasEntered) {
-    return <>{callWindow}<Garage drive={drive} name={name} onName={setName} choice={choice} onChoice={choose} hasParty={Boolean(party.partyId)} needsIcon={isTouch && !full.isPossible && !full.isApp} wants={isCalling ? talk : wants} isCalling={isCalling} onEnter={enter} onWants={(next) => {
+    return <>{callWindow}<Garage drive={drive} name={name} onName={setName} choice={choice} onChoice={choose} place={place} onPlace={goTo} hasParty={Boolean(party.partyId)} needsIcon={isTouch && !full.isPossible && !full.isApp} wants={isCalling ? talk : wants} isCalling={isCalling} onEnter={enter} onWants={(next) => {
       if (!isCalling) return setWants(next);
       if (next.isMicOn !== talk.isMicOn) call?.toggleMic();
       if (next.isCamOn !== talk.isCamOn) call?.toggleCamera();
@@ -258,6 +264,7 @@ function Screens({ running, isTouch, options }: { running: Running; isTouch: boo
         <Menu
           settings={settings} onSettings={change} choice={choice} onChoice={choose} isTouch={isTouch}
           callVolume={isCalling ? callVolume : null} onCallVolume={(volume) => { setCallVolume(volume); saveCallVolume(volume); }}
+          onPlace={(next) => { goTo(next); openMenu(false); }}
           onReset={() => { drive.reset(); openMenu(false); }} onClose={() => openMenu(false)}
         />
       )}

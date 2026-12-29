@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef } from "react";
 import type { Drive } from "@/drive/engine";
+import type { City } from "@/drive/rules/city";
 import type { Road } from "@/drive/rules/roads";
 import { useEachFrame } from "./frames";
 
@@ -16,14 +17,28 @@ function pathOf(road: Road): Path2D {
   return path;
 }
 
-/** Where you are on the circuit. Small, it turns with you. Large, it shows all of it. */
+/** Streets, the roundabout, and the green of the park. */
+function pathsOf(city: City) {
+  const streets = new Path2D(), avenues = new Path2D(), park = new Path2D(), { circle } = city.plan;
+  for (const { from, to, isAvenue } of city.segments) {
+    const path = isAvenue ? avenues : streets;
+    path.moveTo(from.x, from.z);
+    path.lineTo(to.x, to.z);
+  }
+  avenues.moveTo(circle.x + circle.radius - 9, circle.z);
+  avenues.arc(circle.x, circle.z, circle.radius - 9, 0, Math.PI * 2);
+  for (const { use, x, z } of city.blocks) if (use === "park") park.rect(x[0], z[0], x[1] - x[0], z[1] - z[0]);
+  return { streets, avenues, park, ring: pathOf(city.ring) };
+}
+
+/** Where you are. Small, it turns with you. Large, it shows the whole world. */
 export function TrackMap({ drive, isTouch, isLarge, onTap }: { drive: Drive; isTouch: boolean; isLarge: boolean; onTap: () => void }) {
   const canvas = useRef<HTMLCanvasElement>(null), away = useRef(REACH);
   const map = useMemo(() => {
-    const { roads } = drive.ground, [track] = roads, line = track.at(drive.events.line);
-    const x = Array.from(track.x), z = Array.from(track.z);
+    const { roads, city } = drive.ground, [track] = roads, line = track.at(drive.events.line);
+    const x = [...track.x, ...(city?.ring.x ?? [])], z = [...track.z, ...(city?.ring.z ?? [])];
     const [left, right, top, bottom] = [Math.min(...x), Math.max(...x), Math.min(...z), Math.max(...z)];
-    return { track: pathOf(track), others: roads.slice(1).map(pathOf), line, width: track.half[0] * 2, middle: { x: (left + right) / 2, z: (top + bottom) / 2 }, wide: right - left, deep: bottom - top };
+    return { track: pathOf(track), others: roads.slice(1).map(pathOf), city: city && pathsOf(city), names: [{ text: "Circuit", x: track.x.reduce((a, b) => a + b) / track.count, z: track.z.reduce((a, b) => a + b) / track.count }, ...(city ? [{ text: "City", x: city.plan.circle.x, z: Math.min(...city.ring.z) - 45 }] : [])], line, width: track.half[0] * 2, middle: { x: (left + right) / 2, z: (top + bottom) / 2 }, wide: right - left, deep: bottom - top };
   }, [drive]);
 
   useEffect(() => {
@@ -59,8 +74,15 @@ export function TrackMap({ drive, isTouch, isLarge, onTap }: { drive: Drive; isT
     g.setTransform(-cos * scale, -sin * scale, sin * scale, -cos * scale, corner, side);
     g.lineJoin = g.lineCap = "round";
     const draw = (path: Path2D, pixels: number, color: string) => { g.lineWidth = (pixels * pixel) / scale; g.strokeStyle = color; g.stroke(path); };
-    const thick = isLarge ? 7 : isTouch ? 6 : 8;
-    for (const road of map.others) draw(road, thick * 0.45, "rgba(255,255,255,0.35)");
+    const thick = isLarge ? 5 : isTouch ? 6 : 8;
+    if (map.city) {
+      g.fillStyle = "rgba(74,160,96,0.4)";
+      g.fill(map.city.park);
+      draw(map.city.streets, thick * 0.5, "rgba(255,255,255,0.4)");
+      draw(map.city.avenues, thick * 0.8, "rgba(255,255,255,0.6)");
+      draw(map.city.ring, thick * 0.8, "rgba(255,255,255,0.6)");
+    }
+    for (const road of map.others) draw(road, thick * 0.6, "rgba(255,255,255,0.5)");
     draw(map.track, thick + 4, "rgba(5,8,14,0.85)");
     draw(map.track, thick, "#e8edf4");
     g.restore();
@@ -73,6 +95,14 @@ export function TrackMap({ drive, isTouch, isLarge, onTap }: { drive: Drive; isT
     g.fillStyle = "#e11d2a";
     g.fillRect(-long, -1.8 * pixel, long * 2, 3.6 * pixel);
     g.restore();
+
+    if (isLarge) for (const { text, x, z } of map.names) {
+      const at = place(x, z);
+      g.font = `800 ${15 * pixel}px system-ui, sans-serif`;
+      g.textAlign = "center";
+      g.fillStyle = "rgba(255,255,255,0.85)";
+      g.fillText(text, at.x, at.y);
+    }
 
     const arrow = (x: number, z: number, heading: number, color: string, size: number) => {
       const at = place(x, z);
@@ -110,9 +140,9 @@ export function TrackMap({ drive, isTouch, isLarge, onTap }: { drive: Drive; isT
   if (isLarge) {
     return (
       <button type="button" aria-label="Close the map" onClick={onTap} className="absolute inset-0 z-10 grid place-items-center bg-black/35 p-4">
-        <span className="relative block h-[min(80vh,40vw)] w-[min(92vw,70rem)] rounded-3xl bg-[#0b0d12]/85 backdrop-blur-sm">
+        <span className="relative block h-[min(80vh,34vw)] w-[min(94vw,84rem)] rounded-3xl bg-[#0b0d12]/85 backdrop-blur-sm">
           <canvas ref={canvas} className="h-full w-full" />
-          <span className="absolute left-5 top-3 text-lg font-black text-white phone:text-sm">Circuit <span className="font-semibold text-slate-300">{(drive.ground.roads[0].length / 1000).toFixed(1)} km</span></span>
+          <span className="absolute left-5 top-3 text-lg font-black text-white phone:text-sm">Map</span>
         </span>
       </button>
     );

@@ -4,6 +4,7 @@
 import type { Ground } from "./ground.ts";
 import type { Road } from "./roads.ts";
 import type { RailPost } from "./shapes.ts";
+import { TUBE } from "./tunnel.ts";
 
 export interface Thing {
   model: string;
@@ -14,8 +15,13 @@ export interface Thing {
   heading: number;
   /** How steeply it goes up, along its length. */
   climb?: number;
-  /** How much longer than the model it is. */
+  /** How much longer than the model it is, and how much wider. */
   long?: number;
+  wide?: number;
+  /** Colours its walls. */
+  tint?: string;
+  /** A car can knock it over: its size and weight. */
+  loose?: { wide: number; high: number; deep: number; mass: number };
 }
 
 /** A box that cars can't drive through. */
@@ -69,6 +75,28 @@ export function furnish(ground: Ground, rails: RailPost[][]): { things: Thing[];
     const y = ground.heightAt(x, z);
     things.push({ model, x, y, z, heading });
     if (solid) solids.push({ x: x - Math.sin(heading) * solid.behind, y: y + solid.high / 2, z: z - Math.cos(heading) * solid.behind, heading, climb: 0, size: { x: solid.wide, y: solid.high, z: solid.deep } });
+  }
+  for (const { solid, ...thing } of ground.streetThings) {
+    const { x, z, heading } = thing, y = ground.heightAt(x, z);
+    things.push({ ...thing, y });
+    if (solid) solids.push({ x: x - Math.sin(heading) * solid.behind, y: y + solid.high / 2, z: z - Math.cos(heading) * solid.behind, heading, climb: 0, size: { x: solid.wide, y: solid.high, z: solid.deep } });
+  }
+
+  // ── tunnels ────────────────────────────────────────────────────────────────
+  for (const { road, from, to } of ground.tunnels) {
+    // Their walls as boxes, which hold a fast car better than a thin skin
+    for (let along = from; along < to; along += PIECE) for (const side of [-1, 1]) {
+      const at = road.at(along + PIECE / 2, side * (TUBE.half + 0.5)), a = road.at(along), b = road.at(along + PIECE);
+      solids.push({ x: at.x, y: (a.y + b.y) / 2 + TUBE.wall / 2, z: at.z, heading: at.heading, climb: Math.atan2(b.y - a.y, PIECE), size: { x: 1, y: TUBE.wall + 0.6, z: PIECE + 0.3 } });
+    }
+    for (const [along, turn] of [[from, Math.PI], [to, 0]]) {
+      const { x, y, z, heading } = road.at(along);
+      things.push({ model: "portal", x, y, z, heading: heading + turn });
+      for (const side of [-1, 1]) {
+        const wing = road.at(along + (turn ? 0.6 : -0.6), side * (TUBE.half + 5.6));
+        solids.push({ x: wing.x, y: y + 4, z: wing.z, heading, climb: 0, size: { x: 10, y: 10, z: 1.2 } });
+      }
+    }
   }
   // Over the track: a bridge for people, and half a giant tyre
   for (const { model, along } of ground.place.over ?? []) {

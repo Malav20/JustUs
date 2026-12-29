@@ -12,8 +12,7 @@ function hills(x: number, z: number): number {
 export const PROVING_GROUND: Place = {
   id: "proving-ground",
   name: "Proving ground",
-  reach: 760,
-  fine: { x: [-460, 464], z: [-148, 348] },
+  lands: [{ x: 0, z: 0, reach: 760, fine: { x: [-460, 464], z: [-148, 348] } }],
   hills,
   pads: [{ x: 0, z: 10, wide: 170, deep: 110, y: 0 }],
   roads: [

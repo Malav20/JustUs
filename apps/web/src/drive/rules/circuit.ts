@@ -2,12 +2,26 @@
 // straight with the pits and the stand, a climb to a ridge, a second straight down to a hairpin, fast esses
 // through the valley, and a quick last corner.
 
+import type { CityPlan } from "./city.ts";
 import type { Place } from "./ground.ts";
 import { trackThrough, type Corner } from "./line.ts";
 
 const MIDDLE = 235; // the points below count from the straight, the place from its middle
 
+/** The hills round the circuit, and past them those round the city. */
 function hills(x: number, z: number): number {
+  const share = Math.max(0, Math.min(1, (x - 1000) / 190)), beyond = share * share * (3 - 2 * share);
+  return beyond <= 0 ? valley(x, z) : valley(x, z) * (1 - beyond) + basin(x, z) * beyond;
+}
+
+/** Woods rise all round the city, so that it lies in a bowl. */
+function basin(x: number, z: number): number {
+  const { x: [x0, x1], z: [z0, z1] } = CITY.ring, wave = (long: number, turn: number, shift: number) => Math.sin(((x * Math.cos(turn) + z * Math.sin(turn)) / long) * 2 * Math.PI + shift);
+  const away = Math.max(0, Math.hypot(Math.max(0, x0 - x, x - x1), Math.max(0, z0 - z, z - z1)) - 40), rise = Math.min(1, away / 230);
+  return CITY.y + rise * rise * (3 - 2 * rise) * (44 + 12 * wave(610, 0.4, 0.3) + 7 * wave(270, 1.7, 1.2)) + 1.2 * wave(150, 1.1, 0.7) * Math.min(1, away / 60);
+}
+
+function valley(x: number, z: number): number {
   const wave = (long: number, turn: number, shift: number) => Math.sin(((x * Math.cos(turn) + z * Math.sin(turn)) / long) * 2 * Math.PI + shift);
   // Gentle inside, and a ring of wooded hills around it
   const out = Math.max(0, Math.hypot(x / 1.35, z) - 330) / 520, far = Math.min(1, out);
@@ -39,6 +53,20 @@ const CORNERS: Corner[] = [
   { x: -668, z: 0, radius: 84, y: 0.6, width: 16 },
 ];
 
+const LEAN = 0.026; // where the way to the city begins, it leans as the track climbs there
+
+// Beyond the hills in the east. Rows of the map go from north to south
+const CITY: CityPlan = {
+  y: 8,
+  ring: { x: [1380, 2260], z: [-460, 260], radius: 50, width: 16 },
+  along: [{ at: 1500, width: 12 }, { at: 1622, width: 14 }, { at: 1760, width: 24 }, { at: 1898, width: 14 }, { at: 2018, width: 12 }, { at: 2140, width: 14 }],
+  across: [{ at: -350, width: 12 }, { at: -238, width: 14 }, { at: -110, width: 24 }, { at: 18, width: 14 }, { at: 142, width: 12 }],
+  circle: { x: 1760, z: -110, radius: 40, island: 20 },
+  gate: { z: -110, width: 11 },
+  map: ["hhohhhh", "hotoPPh", "hottPPo", "hhtohhh", "hLLhhoh", "hhhohhh"],
+  uses: { h: "homes", o: "offices", t: "towers", P: "park", L: "lot" },
+};
+
 // The pit lane is level: it lies beside the straight, which is level too
 const level = ([x, z, width]: number[]) => ({ x, z: z - MIDDLE, y: 0, width, bank: 0 });
 
@@ -48,8 +76,11 @@ const row = <T>(count: number, make: (i: number) => T): T[] => Array.from({ leng
 export const CIRCUIT: Place = {
   id: "circuit",
   name: "Circuit",
-  reach: 1040,
-  fine: { x: [-720, 800], z: [-324, 316] },
+  lands: [
+    { x: 0, z: 0, reach: 1040, fine: { x: [-720, 800], z: [-404, 316] } },
+    { x: 1740, z: -90, reach: 700, fine: { x: [1204, 2324], z: [-522, 322] } },
+  ],
+  city: CITY,
   hills,
   pads: [
     { x: 30, z: 118 - MIDDLE, wide: 400, deep: 84, y: 0 }, // the paddock
@@ -68,6 +99,14 @@ export const CIRCUIT: Place = {
       points: [[-400, 4, 5], [-350, 8, 6], [-290, 21, 8], [-230, 26], [-100, 26], [40, 26], [170, 26], [260, 26], [310, 20, 8], [360, 10, 6], [400, 5, 5]].map(level),
     },
     { id: "paddock", kind: "street", isClosed: false, width: 10, points: [[250, 26], [262, 52], [250, 84], [226, 100]].map(level) },
+    // Out of the circuit, through the hill and into the city
+    {
+      id: "link", kind: "street", isClosed: false, width: 11, tunnel: [150, 932],
+      points: [
+        { x: 470, z: -237, y: 0.822, width: 22, tilt: LEAN }, { x: 470, z: -252, y: 0.85, width: 17, tilt: LEAN }, { x: 470, z: -272, y: 1.3, width: 12, tilt: LEAN / 2 }, { x: 474, z: -300, y: 2.4 }, { x: 494, z: -334, y: 3.6 }, { x: 532, z: -357, y: 4.8 }, { x: 600, z: -368, y: 6 },
+        { x: 700, z: -364, y: 7 }, { x: 820, z: -340, y: 7.6 }, { x: 940, z: -294, y: 8 }, { x: 1050, z: -230, y: 8 }, { x: 1150, z: -165, y: 8 }, { x: 1230, z: -125, y: 8 }, { x: 1300, z: -111, y: CITY.y - 0.02 }, { x: 1340, z: -110, y: CITY.y - 0.02 }, { x: 1373, z: -110, y: CITY.y - 0.02 },
+      ].map((point) => ({ bank: 0, ...point })),
+    },
   ],
   walls: [
     { from: [430, -11.6 - MIDDLE], to: [-430, -11.6 - MIDDLE], model: "wall" },

@@ -9,6 +9,8 @@ export interface RoadPoint {
   width?: number;
   /** How far it leans into the bend, in degrees. Without it, bends lean a little by themselves. */
   bank?: number;
+  /** Where it joins another road: how much higher it is for each metre to the right. */
+  tilt?: number;
 }
 
 export interface RoadPlan {
@@ -18,6 +20,8 @@ export interface RoadPlan {
   width: number;
   /** A race track has kerbs, gravel and rails. */
   kind: "track" | "street";
+  /** Where it goes through a tunnel: metres from its start. */
+  tunnel?: [from: number, to: number];
 }
 
 /** Where something is, seen from a road. */
@@ -50,6 +54,7 @@ export class Road {
   readonly id: string;
   readonly kind: RoadPlan["kind"];
   readonly isClosed: boolean;
+  readonly tunnel: [from: number, to: number] | null;
   readonly length: number;
   readonly count: number;
   readonly x: Float64Array;
@@ -71,6 +76,7 @@ export class Road {
     this.id = plan.id;
     this.kind = plan.kind;
     this.isClosed = plan.isClosed;
+    this.tunnel = plan.tunnel ?? null;
     const { points, isClosed } = plan;
     const n = points.length;
     const point = (i: number) => (isClosed ? points[((i % n) + n) % n] : points[Math.max(0, Math.min(n - 1, i))]);
@@ -83,10 +89,10 @@ export class Road {
       for (let k = 0; k < 40; k++) {
         const t = k / 40;
         const mix = (read: (p: RoadPoint) => number) => read(b) + (read(c) - read(b)) * smooth(t);
-        fine.push([through(a.x, b.x, c.x, d.x, t), through(a.y ?? 0, b.y ?? 0, c.y ?? 0, d.y ?? 0, t), through(a.z, b.z, c.z, d.z, t), mix((p) => (p.width ?? plan.width) / 2), mix((p) => p.bank ?? NaN)]);
+        fine.push([through(a.x, b.x, c.x, d.x, t), through(a.y ?? 0, b.y ?? 0, c.y ?? 0, d.y ?? 0, t), through(a.z, b.z, c.z, d.z, t), mix((p) => (p.width ?? plan.width) / 2), mix((p) => p.bank ?? NaN), mix((p) => p.tilt ?? 0)]);
       }
     }
-    const last = isClosed ? fine[0] : (({ x, y = 0, z, width = plan.width, bank = NaN }) => [x, y, z, width / 2, bank])(point(n - 1));
+    const last = isClosed ? fine[0] : (({ x, y = 0, z, width = plan.width, bank = NaN, tilt = 0 }) => [x, y, z, width / 2, bank, tilt])(point(n - 1));
     fine.push(last);
     const at = [0];
     for (let i = 1; i < fine.length; i++) at.push(at[i - 1] + Math.hypot(fine[i][0] - fine[i - 1][0], fine[i][2] - fine[i - 1][2]));
@@ -95,13 +101,13 @@ export class Road {
     this.count = isClosed ? steps : steps + 1;
     const make = () => new Float64Array(this.count);
     [this.x, this.y, this.z, this.heading, this.half, this.bank, this.curve] = [make(), make(), make(), make(), make(), make(), make()];
-    const given = make();
+    const given = make(), tilt = make();
     for (let i = 0, k = 0; i < this.count; i++) {
       const wanted = (i / steps) * this.length;
       while (k < at.length - 2 && at[k + 1] < wanted) k++;
       const t = (wanted - at[k]) / Math.max(1e-9, at[k + 1] - at[k]);
       const mix = (j: number) => fine[k][j] + (fine[k + 1][j] - fine[k][j]) * t;
-      [this.x[i], this.y[i], this.z[i], this.half[i], given[i]] = [mix(0), mix(1), mix(2), mix(3), mix(4)];
+      [this.x[i], this.y[i], this.z[i], this.half[i], given[i], tilt[i]] = [mix(0), mix(1), mix(2), mix(3), mix(4), mix(5)];
     }
     // Going up and down as gently as a real race track: at 250 km/h, any quick change is a jump
     if (this.kind === "track" && isClosed) this.y.set(this.blur(this.y, LEVEL));
@@ -119,6 +125,7 @@ export class Road {
     const leans = this.curve.map((curve) => Math.max(-MOST_LEAN, Math.min(MOST_LEAN, curve * LEAN)));
     const lean = this.blur(leans, 20);
     for (let i = 0; i < this.count; i++) this.bank[i] = Number.isNaN(given[i]) ? lean[i] : Math.tan((given[i] * Math.PI) / 180) * Math.sign(lean[i] || 1);
+    for (let i = 0; i < this.count; i++) this.bank[i] += tilt[i];
 
     this.kerb = [make(), make()];
     this.gravel = [make(), make()];

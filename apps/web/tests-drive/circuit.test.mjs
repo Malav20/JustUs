@@ -45,7 +45,7 @@ for (const id of ["porsche", "bmw"]) {
 }
 
 test("the track is smooth: nothing comes through its asphalt, and it goes up and down gently", () => {
-  const landAt = surfaceOf([...shapes.land, ...shapes.runOffs]);
+  const landAt = surfaceOf([...shapes.lands.flat(), ...shapes.runOffs]);
   for (let along = 0; along < course.length; along += 1.5) {
     const half = course.half[course.step(Math.round(along / course.spacing), 0)];
     for (let share = -1; share <= 1; share += 0.125) {
@@ -65,7 +65,7 @@ test("the track is smooth: nothing comes through its asphalt, and it goes up and
 });
 
 test("the ground beside the track is level with it: no step and no ramp out to the barriers", () => {
-  const top = surfaceOf([...shapes.land, ...shapes.runOffs, ...shapes.roads]), EACH = 0.2;
+  const top = surfaceOf([...shapes.lands.flat(), ...shapes.runOffs, ...shapes.roads]), EACH = 0.2;
   for (let along = 0; along < course.length; along += 5) for (const side of [0, 1]) {
     const i = course.step(Math.round(along / course.spacing), 0), to = 5.2 + 14 * course.gravel[side][i];
     let before = null, slope = null;

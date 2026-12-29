@@ -1,7 +1,8 @@
 // The land, roads, kerbs and rails as triangles. The picture draws them and the wheels roll on them.
 
-import type { Ground } from "./ground.ts";
+import type { Ground, Land } from "./ground.ts";
 import { VERGE, runOff, type Road } from "./roads.ts";
+import { isInTube } from "./tunnel.ts";
 
 export interface Shape {
   positions: Float32Array;
@@ -16,22 +17,23 @@ const FINE = 4, COARSE = 16; // metres, near the roads and far from them
 const TILE = 32; // squares
 
 /** From one end of the land to the other, with small steps where the roads are. */
-function lines(reach: number, from: number, to: number): number[] {
+function lines(start: number, end: number, from: number, to: number): number[] {
   const list: number[] = [];
   const add = (a: number, b: number, step: number) => {
     const n = Math.max(1, Math.round((b - a) / step));
     for (let i = 0; i < n; i++) list.push(a + ((b - a) * i) / n);
   };
-  add(-reach, from, COARSE);
+  add(start, from, COARSE);
   add(from, to, FINE);
-  add(to, reach, COARSE);
-  return [...list, reach];
+  add(to, end, COARSE);
+  return [...list, end];
 }
 
 /** The land as tiles, so that only what is in view has to be drawn. */
-export function landShapes(ground: Ground): Shape[] {
-  const { reach, fine } = ground.place;
-  const xs = lines(reach, fine.x[0], fine.x[1]), zs = lines(reach, fine.z[0], fine.z[1]);
+export function landShapes(ground: Ground, { x, z, reach, fine }: Land): Shape[] {
+  const xs = lines(x - reach, x + reach, fine.x[0], fine.x[1]), zs = lines(z - reach, z + reach, fine.z[0], fine.z[1]);
+  // Nothing of it is seen under the city, and none may hang into a tunnel
+  const { city, tunnels } = ground, isHidden = (px: number, pz: number) => !!city && city.outside(px, pz) < -2;
   const heights = zs.map((z) => xs.map((x) => ground.landAt(x, z)));
   const tiles: Shape[] = [];
   for (let i0 = 0; i0 < zs.length - 1; i0 += TILE) for (let j0 = 0; j0 < xs.length - 1; j0 += TILE) {
@@ -46,8 +48,26 @@ export function landShapes(ground: Ground): Shape[] {
     }
     for (let i = 0; i < i1 - i0; i++) for (let j = 0; j < wide - 1; j++) {
       const a = i * wide + j, b = a + 1, c = a + wide, d = c + 1;
-      index.push(...((i + j) % 2 ? [a, c, b, b, c, d] : [a, c, d, a, d, b]));
+      const x0 = xs[j0 + j], x1 = xs[j0 + j + 1], z0 = zs[i0 + i], z1 = zs[i0 + i + 1];
+      if (isHidden(x0, z0) && isHidden(x1, z0) && isHidden(x0, z1) && isHidden(x1, z1)) continue;
+      for (const three of (i + j) % 2 ? [[a, c, b], [b, c, d]] : [[a, c, d], [a, d, b]]) {
+        if (tunnels.length && tunnels.some((tunnel) => isInTube(tunnel, three.map((k) => ({ x: positions[k * 3], y: positions[k * 3 + 1], z: positions[k * 3 + 2] }))))) continue;
+        index.push(...three);
+      }
     }
+    if (!index.length) continue;
+    // Its outer edges go down, as the next piece of land may have other corners there
+    const skirt = (list: number[]) => {
+      const first = positions.length / 3;
+      for (const k of list) {
+        positions.push(positions[k * 3], positions[k * 3 + 1] - 4, positions[k * 3 + 2]);
+        normals.push(normals[k * 3], normals[k * 3 + 1], normals[k * 3 + 2]);
+      }
+      for (let k = 0; k < list.length - 1; k++) index.push(list[k], first + k, list[k + 1], list[k + 1], first + k, first + k + 1);
+    };
+    const high = i1 - i0 + 1, all = (n: number) => Array.from({ length: n }, (_, k) => k);
+    if (j1 === xs.length - 1) skirt(all(high).map((i) => i * wide + wide - 1).reverse());
+    if (j0 === 0) skirt(all(high).map((i) => i * wide));
     tiles.push({ positions: new Float32Array(positions), normals: new Float32Array(normals), index: new Uint32Array(index) });
   }
   return tiles;
@@ -75,7 +95,7 @@ export function stripShape(ground: Ground, road: Road, { profile, isOn, on }: St
   let before = -1;
   for (let k = 0; k < rows; k++) {
     const i = road.step(k, 0), along = k * road.spacing;
-    if (isOn && !isOn(i)) {
+    if ((isOn && !isOn(i)) || (on === "land" && road.tunnel && along > road.tunnel[0] && along < road.tunnel[1])) {
       before = -1;
       continue;
     }

@@ -118,6 +118,9 @@ export class CarView {
   }
 
   /** lamps and brake from 0 to 1. */
+  /** How deep in a tunnel it is, from 0 to 1. */
+  set shelter(share: number) { this.colors.uShelter.value = share; }
+
   update(wheels: WheelPose[], { lamps, brake, isFlying }: { lamps: number; brake: number; isFlying: boolean }) {
     this.wheels.forEach(({ hub, turning }, i) => {
       hub.position.y = wheels[i].height;

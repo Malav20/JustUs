@@ -1,6 +1,6 @@
 """Works out how much sun and how much sky every square metre of the land gets, with all trees and buildings.
 
-    blender -b -P map.py -- <folder for raw data> <apps/web/public/drive/ground>
+    blender -b -P map.py -- <folder for raw data> <number of the piece of land>
 """
 import json
 import math
@@ -14,11 +14,11 @@ from mathutils import Matrix, Vector
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import kit
 
-RAW, TARGET = sys.argv[sys.argv.index("--") + 1:]
+RAW, NUMBER = sys.argv[sys.argv.index("--") + 1:]
 SIZE = 2048
 SUN = (math.radians(24), math.radians(229.5))  # as in src/drive/world/sky.ts
-about = json.load(open(f"{RAW}/map.json"))
-reach = about["reach"]
+about = json.load(open(f"{RAW}/map{NUMBER}.json"))
+reach, mid_x, mid_z = about["reach"], about["x"], about["z"]
 scene = kit.start((64, 64))
 turned = lambda p: np.stack([p[:, 0], -p[:, 2], p[:, 1]], 1)
 
@@ -67,7 +67,7 @@ models = []
 for name in about["trees"]:
     load = lambda part: np.fromfile(f"{RAW}/tree-{name}-mid-{part}.bin", np.float32).reshape(-1, 9)
     models.append([solid(name, load("leaves")[:, :3], leaves, load("leaves")[:, 6:8]), solid(name, load("bark")[:, :3], wood)])
-trees = np.fromfile(f"{RAW}/map-trees.bin", np.float32).reshape(-1, 6)
+trees = np.fromfile(f"{RAW}/map{NUMBER}-trees.bin", np.float32).reshape(-1, 6)
 for x, y, z, kind, size, turn in trees.tolist():
     matrix = Matrix.Translation((x, -z, y)) @ Matrix.Rotation(turn, 4, "Z") @ Matrix.Scale(size, 4)
     for data in models[int(kind)]:
@@ -77,16 +77,17 @@ props = {}
 for thing in about["things"]:
     name = thing["model"]
     if name not in props:
-        rows = np.fromfile(f"{RAW}/prop-{name}-far.bin", np.float32).reshape(-1, 14)
-        keep = [rows[p["start"] // 56:p["start"] // 56 + p["corners"], :3] for p in json.load(open(f"{RAW}/prop-{name}-far.json")) if p["kind"] != "fence"]
+        file = f"{RAW}/city/{name}-far" if os.path.exists(f"{RAW}/city/{name}-far.bin") else f"{RAW}/prop-{name}-far"
+        rows = np.fromfile(f"{file}.bin", np.float32).reshape(-1, 14)
+        keep = [rows[p["start"] // 56:p["start"] // 56 + p["corners"], :3] for p in json.load(open(f"{file}.json")) if p["kind"] not in ("fence", "bars", "panes")]
         props[name] = solid(name, np.concatenate(keep), wood)
-    long = Matrix.Diagonal((1, thing.get("long", 1), 1, 1))
+    long = Matrix.Diagonal((thing.get("wide", 1), thing.get("long", 1), 1, 1))
     # Along the model's length (z in the game) is -y here
     stand(props[name], Matrix.Translation((thing["x"], -thing["z"], thing["y"])) @ Matrix.Rotation(thing["heading"], 4, "Z") @ Matrix.Rotation(-thing.get("climb", 0), 4, "X") @ long)
 
-points = np.fromfile(f"{RAW}/map-points.bin", np.float32).reshape(-1, 3)
-flat = np.stack([points[:, 0] / (2 * reach) + 0.5, 0.5 - points[:, 2] / (2 * reach)], 1)
-land = bpy.data.objects.new("land", solid("land", points, earth, flat, np.fromfile(f"{RAW}/map-index.bin", np.uint32)))
+points = np.fromfile(f"{RAW}/map{NUMBER}-points.bin", np.float32).reshape(-1, 3)
+flat = np.stack([(points[:, 0] - mid_x) / (2 * reach) + 0.5, 0.5 - (points[:, 2] - mid_z) / (2 * reach)], 1)
+land = bpy.data.objects.new("land", solid("land", points, earth, flat, np.fromfile(f"{RAW}/map{NUMBER}-index.bin", np.uint32)))
 scene.collection.objects.link(land)
 picture = bpy.data.images.new("bake", SIZE, SIZE, float_buffer=True, is_data=True)
 nodes = earth.node_tree.nodes
@@ -123,9 +124,9 @@ sun = np.where(full > 0.01, np.clip(sun / np.maximum(full, 0.01), 0, 1), 0)
 # Where trees stand, the ground is covered with old leaves and needles
 high = trees[trees[:, 3] < 5]
 cell = 2 * reach / SIZE
-floor = np.histogram2d((high[:, 2] + reach) / cell, (high[:, 0] + reach) / cell, SIZE, ((0, SIZE), (0, SIZE)))[0]
+floor = np.histogram2d((high[:, 2] - mid_z + reach) / cell, (high[:, 0] - mid_x + reach) / cell, SIZE, ((0, SIZE), (0, SIZE)))[0]
 f = np.fft.fftfreq(SIZE, cell)
 soft = np.exp(-2 * (math.pi * 4.5) ** 2 * (f[:, None] ** 2 + f[None, :] ** 2))
 floor = np.clip(np.fft.ifft2(np.fft.fft2(floor) * soft).real / cell ** 2 * 85 * 0.9, 0, 1)
-np.savez_compressed(f"{RAW}/map.npz", sky=sky, sun=sun, floor=floor.astype(np.float32))
+np.savez_compressed(f"{RAW}/map{NUMBER}.npz", sky=sky, sun=sun, floor=floor.astype(np.float32))
 print("MAP", sky.mean(), sun.mean(), floor.mean())

@@ -1,6 +1,6 @@
 // Where the trees and bushes stand: the same on every device, and in Blender, which works out their shadows.
 
-import type { Ground } from "./ground.ts";
+import type { Ground, Land } from "./ground.ts";
 
 /** The same "random" numbers on every device. */
 export function dice(seed: number): () => number {
@@ -40,17 +40,22 @@ function wood(x: number, z: number): number {
 }
 
 export function plantForest(ground: Ground): Tree[] {
-  const { place } = ground, roll = dice(77), trees: Tree[] = [];
-  const steps = Math.floor((place.reach * 1.96) / GAP), inClearing = (x: number, z: number, more: number) =>
+  return [...ground.place.lands.flatMap((land, i) => woods(ground, land, 77 + i)), ...ground.streetTrees.map(({ x, z, kind, size }, i) => ({ x, y: ground.heightAt(x, z) - 0.05, z, kind, size, turn: (i * 2.39996) % 6.28, own: ((i * 0.618) % 1) * 0.55 }))];
+}
+
+function woods(ground: Ground, land: Land, seed: number): Tree[] {
+  const { place, city } = ground, roll = dice(seed), trees: Tree[] = [];
+  const steps = Math.floor((land.reach * 1.96) / GAP), inClearing = (x: number, z: number, more: number) =>
     (place.clearings ?? []).some((c) => Math.abs(x - c.x) < c.wide / 2 + more && Math.abs(z - c.z) < c.deep / 2 + more);
   for (let i = 0; i < steps; i++) for (let j = 0; j < steps; j++) {
     // Always the same number of throws, so that a change here doesn't move the trees there
     const [a, b, own, which, big, turn] = [roll(), roll(), roll(), roll(), roll(), roll()];
-    const x = -place.reach * 0.98 + (j + a) * GAP, z = -place.reach * 0.98 + (i + b) * GAP;
+    const x = land.x - land.reach * 0.98 + (j + a) * GAP, z = land.z - land.reach * 0.98 + (i + b) * GAP;
     const density = wood(x, z);
     if (density < -0.13) continue;
     const isEdge = density < 0.1;
     if (own > (isEdge ? 0.3 : Math.min(0.94, 0.55 + density))) continue;
+    if (city && city.outside(x, z) < 26) continue;
     if (ground.outsidePads(x, z) < 14 || inClearing(x, z, 5)) continue;
     const spot = ground.nearest(x, z), away = spot ? Math.abs(spot.across) - spot.half : 99;
     if (away < EDGE + 5 * big) continue;

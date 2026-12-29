@@ -6,7 +6,7 @@ import * as THREE from "three";
 import { LAND_LIGHT, addLandLight, type LandLight } from "./land-light";
 
 export interface GroundPictures { color: THREE.Texture; shape: THREE.Texture }
-export type GroundName = "asphalt" | "grass" | "gravel" | "concrete";
+export type GroundName = "asphalt" | "grass" | "gravel" | "concrete" | "paving";
 export type GroundSet = Record<GroundName, GroundPictures>;
 
 export const NOISE = /* glsl */ `
@@ -37,10 +37,12 @@ interface Look {
   paint?: string;
   hasPlace?: boolean;
   shine?: number;
+  /** Metres along where it goes through a tunnel. */
+  tunnel?: [from: number, to: number] | null;
 }
 
 /** offset: how far to lift it towards the eye, for things that lie flat on others. */
-export function groundMaterial({ pictures, size, bumps, paint = "", hasPlace, light, shine = 1 }: Look, offset = 0): THREE.MeshStandardMaterial {
+export function groundMaterial({ pictures, size, bumps, paint = "", hasPlace, light, shine = 1, tunnel }: Look, offset = 0): THREE.MeshStandardMaterial {
   const material = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0, polygonOffset: offset > 0, polygonOffsetFactor: -offset, polygonOffsetUnits: -offset * 24 });
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, { uColor: { value: pictures.color }, uShape: { value: pictures.shape }, uWoods: { value: light.pictures.woods } });
@@ -62,11 +64,21 @@ export function groundMaterial({ pictures, size, bumps, paint = "", hasPlace, li
         vec2 lean = (shape.rg * 2.0 - 1.0) * ${bumps.toFixed(2)} * (1.0 - isFar * 0.7);
         normal = normalize(normal + (viewMatrix * vec4(lean.x, 0.0, -lean.y, 0.0)).xyz);`);
     addLandLight(shader, light, THREE.ShaderChunk.lights_fragment_begin, shine);
+    if (tunnel) shader.fragmentShader = shader.fragmentShader.replace("vec3 outgoingLight =", /* glsl */ `
+        // No sun and sky in there, but two rows of lamps
+        float deep0 = min(vPlace.x - ${tunnel[0].toFixed(1)}, ${tunnel[1].toFixed(1)} - vPlace.x);
+        float sun0 = 1.0 - smoothstep(-1.5, 0.5, deep0), sky0 = 1.0 - 0.985 * smoothstep(-4.0, 30.0, deep0);
+        reflectedLight.directDiffuse *= sun0; reflectedLight.directSpecular *= sun0; reflectedLight.indirectDiffuse *= sky0; reflectedLight.indirectSpecular *= sky0 * sky0;
+        reflectedLight.directDiffuse += diffuseColor.rgb * ${TUNNEL_LIGHT} * (0.72 + 0.28 * cos((vPlace.x - ${tunnel[0].toFixed(1)}) * ${((2 * Math.PI) / LAMP_EVERY).toFixed(5)})) * smoothstep(-3.0, 3.0, deep0);
+        vec3 outgoingLight =`);
   };
   // Materials with other paint are other programs
-  material.customProgramCacheKey = () => `ground ${shine} ${size} ${bumps} ${hasPlace} ${paint}`;
+  material.customProgramCacheKey = () => `ground ${tunnel} ${shine} ${size} ${bumps} ${hasPlace} ${paint}`;
   return material;
 }
+
+/** The light of the lamps in a tunnel, and metres from one to the next. */
+export const TUNNEL_LIGHT = "vec3(1.15, 1.0, 0.74)", LAMP_EVERY = 10;
 
 export const GRASS_PAINT = /* glsl */ `
   ground = field0(spot, ground);

@@ -4,7 +4,7 @@ import { Camera, CameraOff, Mic, MicOff } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { NamePicker } from "@/components/NamePicker";
-import type { CarChoice, Drive } from "@/drive/engine";
+import type { CarChoice, Drive, PlaceId } from "@/drive/engine";
 import { withEmoji } from "@/lib/party";
 import { CarPicker } from "./CarPicker";
 import { hasSeenHomeHint, rememberHomeHint } from "./saved";
@@ -15,6 +15,8 @@ interface GarageProps {
   onName: (name: string) => void;
   choice: CarChoice;
   onChoice: (choice: CarChoice) => void;
+  place: PlaceId;
+  onPlace: (place: PlaceId) => void;
   hasParty: boolean;
   /** An iPhone fills the screen only from an icon on its Home Screen. */
   needsIcon: boolean;
@@ -28,7 +30,7 @@ interface GarageProps {
 const big = "min-h-[56px] w-full rounded-xl bg-white px-6 text-lg font-bold text-slate-950 hover:bg-slate-200 disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white phone:min-h-[52px]";
 
 /** Before you drive: who you are, your car and its colour, and whether the others see and hear you. */
-export function Garage({ drive, name, onName, choice, onChoice, hasParty, needsIcon, wants, onWants, isCalling, onEnter }: GarageProps) {
+export function Garage({ drive, name, onName, choice, onChoice, place, onPlace, hasParty, needsIcon, wants, onWants, isCalling, onEnter }: GarageProps) {
   const panel = useRef<HTMLDivElement>(null);
   const [isNaming, setIsNaming] = useState(!name.trim());
   const [hasHint, setHasHint] = useState(false);
@@ -60,8 +62,13 @@ export function Garage({ drive, name, onName, choice, onChoice, hasParty, needsI
         <div data-scrolls className="min-h-0 space-y-4 overflow-y-auto overscroll-contain p-5 pb-3 phone:p-3">
           <h1 className="text-2xl font-black tracking-tight phone:hidden">Choose your car</h1>
           {/* On a phone there is no room for both, and without a name nobody can call */}
-          <div className="flex flex-col gap-4">
-          <div className={isNaming ? "phone:order-2" : ""}><CarPicker choice={choice} onChoice={onChoice} /></div>
+          <div className="flex flex-col gap-4 phone:gap-3">
+          <div className={isNaming ? "phone:order-2" : ""}><CarPicker choice={choice} onChoice={onChoice} isShort /></div>
+          <div role="group" aria-label="Where to drive" className={`flex rounded-xl bg-white/10 p-1 ${isNaming ? "phone:order-1" : "phone:-order-1"}`}>
+            {([["circuit", "Circuit"], ["city", "City"]] as const).map(([id, text]) => (
+              <button key={id} type="button" aria-pressed={id === place} onClick={() => onPlace(id)} className={`min-h-[44px] flex-1 rounded-lg px-2 text-[15px] font-semibold ${id === place ? "bg-white text-slate-950" : "text-slate-200 hover:bg-white/10"}`}>{text}</button>
+            ))}
+          </div>
           {isNaming ? <NamePicker name={name} onChange={onName} /> : (
             <p className="flex items-center justify-between text-[15px]">
               <span className="text-slate-300">Driving as <strong className="text-white">{withEmoji(name)}</strong></span>
