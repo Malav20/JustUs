@@ -8,8 +8,8 @@ export const primaryButton =
 export const secondaryButton =
   "min-h-[44px] px-4 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-sm font-semibold text-white transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-300";
 
-/** A code for this device's party, to type on another device. */
-export function ShowCode({ partyId, onClose }: { partyId: string; onClose: () => void }) {
+/** A code for this device's party, to type on another device. onClose: with a button to close it. */
+export function ShowCode({ partyId, onClose }: { partyId: string; onClose?: () => void }) {
   const [code, setCode] = useState("");
   const [worksUntil, setWorksUntil] = useState(0);
   const [isExpired, setIsExpired] = useState(false);
@@ -44,7 +44,7 @@ export function ShowCode({ partyId, onClose }: { partyId: string; onClose: () =>
       {!error && !isExpired && (
         <>
           <p className="text-sm text-slate-300">
-            On the other device, open JustUS, tap <strong className="text-white">Enter a code</strong> and type:
+            On the other device, open JustUS and tap <strong className="text-white">Enter a code</strong>. On the website it is under <strong className="text-white">Call Each Other</strong>. Then type:
           </p>
           <p
             role="status"
@@ -59,9 +59,9 @@ export function ShowCode({ partyId, onClose }: { partyId: string; onClose: () =>
       {(error || isExpired) && (
         <p role="alert" className="text-sm text-amber-100">{error || "This code has expired."}</p>
       )}
-      <div className="flex gap-2">
+      <div className="flex gap-2 empty:hidden">
         {!isUsable && (error || isExpired) && <button className={primaryButton} onClick={load}>New code</button>}
-        <button className={isUsable ? primaryButton : secondaryButton} onClick={onClose}>Done</button>
+        {onClose && <button className={isUsable ? primaryButton : secondaryButton} onClick={onClose}>Done</button>}
       </div>
     </div>
   );

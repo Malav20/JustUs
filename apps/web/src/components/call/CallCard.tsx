@@ -32,6 +32,20 @@ export function whoIs(names: string[]): string {
   return `${all.join(" and ")} ${all.length > 1 ? "are" : "is"}`;
 }
 
+/** To start the call, or to join those who are on it. */
+export function StartButtons({ isJoin, onStart }: { isJoin: boolean; onStart: (isCamOn: boolean) => void }) {
+  return (
+    <div className="flex gap-2">
+      <button type="button" onClick={() => onStart(true)} className="flex min-h-[52px] flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 text-base font-bold text-white transition-colors hover:bg-emerald-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-200">
+        <Video size={22} aria-hidden="true" />{isJoin ? "Join" : "Video call"}
+      </button>
+      <button type="button" onClick={() => onStart(false)} className="flex min-h-[52px] flex-1 items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 px-4 text-base font-semibold text-white transition-colors hover:bg-white/15 focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-300">
+        <Phone size={20} aria-hidden="true" />{isJoin ? "Join by voice" : "Voice only"}
+      </button>
+    </div>
+  );
+}
+
 /** The call on the home page. It goes on when you open a movie or a game. */
 export function CallCard({ settings }: { settings: PartySettings }) {
   const { call, state, isOn } = useMyCall();
@@ -60,14 +74,7 @@ export function CallCard({ settings }: { settings: PartySettings }) {
         {isElsewhere ? (
           <button type="button" onClick={takeCallBack} className="min-h-[52px] w-full rounded-xl bg-emerald-600 px-4 text-base font-bold text-white hover:bg-emerald-500">Use this one instead</button>
         ) : (
-          <div className="flex gap-2">
-            <button type="button" onClick={() => start(true)} className="flex min-h-[52px] flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 text-base font-bold text-white transition-colors hover:bg-emerald-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-200">
-              <Video size={22} aria-hidden="true" />{names.length ? "Join" : "Video call"}
-            </button>
-            <button type="button" onClick={() => start(false)} className="flex min-h-[52px] flex-1 items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 px-4 text-base font-semibold text-white transition-colors hover:bg-white/15 focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-300">
-              <Phone size={20} aria-hidden="true" />{names.length ? "Join by voice" : "Voice only"}
-            </button>
-          </div>
+          <StartButtons isJoin={names.length > 0} onStart={start} />
         )}
       </section>
     );

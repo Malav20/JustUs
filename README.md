@@ -6,8 +6,8 @@ join. The call and the games run in any browser.
 
 ## How it works for the people using it
 
-1. **Set up once.** Tap **Show a code** on one device (its home page, or the extension's popup) and
-   type the six digits on the others. They are then in the same private party for good.
+1. **Set up once.** Tap **Show a code** on one device (under **Call Each Other** on the website, in the app, or in
+   the extension's popup) and type the six digits on the others. They are then in the same private party for good.
 2. **Call from the home page**, and stay on as long as you like. The call comes along into movies and games.
 3. Open a movie and tap **Watch together**. Everyone else taps **Join** and is taken to the movie.
    If no call is on yet, it starts by itself there, with cameras on and mics off. Play, pause and jumps apply to

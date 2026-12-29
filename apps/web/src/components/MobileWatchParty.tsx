@@ -123,33 +123,6 @@ export function MobileWatchParty() {
 
         <CallCard settings={settings} />
 
-        <h2 className="pt-2 text-lg font-bold text-white">Watch together</h2>
-        <ServiceButtons onOpen={openService} />
-
-        <h2 className="pt-2 text-lg font-bold text-white">Play together</h2>
-
-        {/* Runs in any browser, so it needs neither the extension nor the app */}
-        <Link
-          href="/cats"
-          className="w-full min-h-[84px] flex items-center gap-4 px-5 rounded-2xl bg-gradient-to-r from-emerald-700 to-sky-700 hover:from-emerald-600 hover:to-sky-600 border border-white/15 text-left transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-300"
-        >
-          <span aria-hidden="true" className="w-12 h-12 shrink-0 rounded-xl flex items-center justify-center bg-white/20 text-2xl">🐾</span>
-          <span>
-            <span className="block text-xl font-bold text-white">Paw Island</span>
-            <span className="block text-sm text-emerald-50">Explore an island together, as cat or dog</span>
-          </span>
-        </Link>
-        <Link
-          href="/drive"
-          className="w-full min-h-[84px] flex items-center gap-4 px-5 rounded-2xl bg-gradient-to-r from-slate-700 to-red-800 hover:from-slate-600 hover:to-red-700 border border-white/15 text-left transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-300"
-        >
-          <span aria-hidden="true" className="w-12 h-12 shrink-0 rounded-xl flex items-center justify-center bg-white/20 text-2xl">🏁</span>
-          <span>
-            <span className="block text-xl font-bold text-white">Drive</span>
-            <span className="block text-sm text-slate-100">Race each other in a 911 or an M4</span>
-          </span>
-        </Link>
-
         <section className="rounded-2xl bg-[#12141F] border border-white/15 p-5 space-y-4">
           <h2 className="text-base font-bold text-white">{settings.partyId ? "Other devices" : "Connect your devices once"}</h2>
 
@@ -186,6 +159,33 @@ export function MobileWatchParty() {
 
           <p role="status" className="text-sm text-indigo-200 empty:hidden">{message}</p>
         </section>
+
+        <h2 className="pt-2 text-lg font-bold text-white">Watch together</h2>
+        <ServiceButtons onOpen={openService} />
+
+        <h2 className="pt-2 text-lg font-bold text-white">Play together</h2>
+
+        {/* Runs in any browser, so it needs neither the extension nor the app */}
+        <Link
+          href="/cats"
+          className="w-full min-h-[84px] flex items-center gap-4 px-5 rounded-2xl bg-gradient-to-r from-emerald-700 to-sky-700 hover:from-emerald-600 hover:to-sky-600 border border-white/15 text-left transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-300"
+        >
+          <span aria-hidden="true" className="w-12 h-12 shrink-0 rounded-xl flex items-center justify-center bg-white/20 text-2xl">🐾</span>
+          <span>
+            <span className="block text-xl font-bold text-white">Paw Island</span>
+            <span className="block text-sm text-emerald-50">Explore an island together, as cat or dog</span>
+          </span>
+        </Link>
+        <Link
+          href="/drive"
+          className="w-full min-h-[84px] flex items-center gap-4 px-5 rounded-2xl bg-gradient-to-r from-slate-700 to-red-800 hover:from-slate-600 hover:to-red-700 border border-white/15 text-left transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-300"
+        >
+          <span aria-hidden="true" className="w-12 h-12 shrink-0 rounded-xl flex items-center justify-center bg-white/20 text-2xl">🏁</span>
+          <span>
+            <span className="block text-xl font-bold text-white">Drive</span>
+            <span className="block text-sm text-slate-100">Race each other in a 911 or an M4</span>
+          </span>
+        </Link>
       </div>
     </main>
   );
