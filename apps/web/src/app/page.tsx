@@ -1,7 +1,8 @@
 "use client";
 
-import { Suspense } from "react";
 import Link from "next/link";
+import { Suspense } from "react";
+import { CallButton } from "@/components/call/CallButton";
 
 function LandingPageContent() {
   return (
@@ -59,19 +60,19 @@ function LandingPageContent() {
 
           <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-gradient-to-r from-rose-500/15 via-purple-500/15 to-amber-500/15 border border-rose-500/30 text-rose-200 text-xs font-bold tracking-wide shadow-inner">
             <span>🍓</span>
-            <span>Strawberry & Lion's Private Cinema</span>
+            <span>Strawberry & Lion's Private World</span>
             <span>🦁</span>
           </div>
 
           <h1 className="text-4xl sm:text-6xl font-black tracking-tight text-white leading-[1.1]">
             Where Princess & Her Mango{" "}
             <span className="bg-gradient-to-r from-rose-400 via-purple-300 to-amber-300 bg-clip-text text-transparent">
-              Watch Movies Together
+              Watch, Play & Talk
             </span>.
           </h1>
 
           <p className="text-base sm:text-lg text-slate-300 leading-relaxed max-w-xl mx-auto font-normal">
-            When my Cheetah 🐆 wants a Netflix marathon and Sweetums just wants to see her laugh. Real-time video sync, live face-to-face video call, and zero distance.
+            A Netflix marathon with my Cheetah 🐆, an island to explore on four paws, or a race to the last corner. One call for all of it, face to face, and zero distance.
           </p>
 
           <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
@@ -82,6 +83,7 @@ function LandingPageContent() {
               <span>🍿</span>
               <span>Start Our Movie Date</span>
             </Link>
+            <CallButton />
             <Link
               href="/cats"
               className="px-6 py-3 bg-gradient-to-r from-emerald-600 to-sky-600 hover:from-emerald-500 hover:to-sky-500 text-white font-bold text-sm rounded-xl shadow-lg shadow-emerald-600/20 transition-all flex items-center gap-2"
@@ -89,14 +91,13 @@ function LandingPageContent() {
               <span>🐾</span>
               <span>Play Paw Island</span>
             </Link>
-            {/* Not a Link: each 3D game needs a page of its own, see DriveGame.tsx */}
-            <a
+            <Link
               href="/drive"
               className="px-6 py-3 bg-gradient-to-r from-slate-100 to-slate-300 hover:from-white hover:to-slate-200 text-slate-950 font-bold text-sm rounded-xl shadow-lg shadow-black/20 transition-all flex items-center gap-2"
             >
               <span>🏁</span>
-              <span>Drive</span>
-            </a>
+              <span>Race Each Other</span>
+            </Link>
             <Link
               href="/downloads"
               className="px-5 py-3 bg-white/5 hover:bg-white/10 text-slate-200 font-semibold text-sm rounded-xl border border-white/10 transition-all flex items-center gap-2"
@@ -115,37 +116,37 @@ function LandingPageContent() {
             </div>
             <h3 className="font-bold text-base text-white">See My Princess Live</h3>
             <p className="text-xs text-slate-400 leading-relaxed">
-              Floating, draggable video call so Lion never misses a single laugh, gasp, or sleepy yawn from Strawberry.
+              One video call that stays on: just to talk, in every movie and in every game. So Lion never misses a laugh, gasp, or sleepy yawn from Strawberry.
             </p>
           </div>
 
           <div className="p-6 rounded-2xl bg-[#121422]/70 border border-purple-500/20 shadow-xl space-y-3 relative overflow-hidden backdrop-blur-md">
             <div className="w-10 h-10 rounded-xl bg-purple-500/15 border border-purple-500/30 flex items-center justify-center text-xl">
-              🥭
+              🍿
             </div>
-            <h3 className="font-bold text-base text-white">Sync for Snack Breaks</h3>
+            <h3 className="font-bold text-base text-white">Movies in Perfect Sync</h3>
             <p className="text-xs text-slate-400 leading-relaxed">
-              When Cheetah pauses for chai or Mango grabs snacks, both screens pause in exact frame-by-frame sync.
+              Prime Video, Netflix and YouTube. When Cheetah pauses for chai or Mango grabs snacks, both screens pause.
             </p>
           </div>
 
           <div className="p-6 rounded-2xl bg-[#121422]/70 border border-amber-500/20 shadow-xl space-y-3 relative overflow-hidden backdrop-blur-md">
             <div className="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-xl">
-              👑
+              🎮
             </div>
-            <h3 className="font-bold text-base text-white">Our Private World</h3>
+            <h3 className="font-bold text-base text-white">Games for Just Us Two</h3>
             <p className="text-xs text-slate-400 leading-relaxed">
-              Private chat, cute 🍓🦁🐆🥭 reactions, and a secret 6-digit code to connect just the two of us.
+              Paw Island 🐾 to explore as cat or dog, and a real race track 🏁 for the 911 and the M4. A secret 6-digit code connects our devices, once.
             </p>
           </div>
         </section>
 
-        {/* Romantic Movie Date Rules */}
+        {/* Romantic Date Rules */}
         <section className="p-6 rounded-2xl bg-[#121422]/50 border border-white/5 space-y-4 backdrop-blur-md">
           <div className="flex items-center justify-between border-b border-white/5 pb-3">
             <h2 className="text-sm font-bold text-rose-300 uppercase tracking-wider flex items-center gap-2">
               <span>📜</span>
-              <span>Our Official Movie Date Rules</span>
+              <span>Our Official Date Rules</span>
             </h2>
             <span className="text-[10px] text-slate-500">Established by Strawberry & Lion</span>
           </div>
@@ -157,11 +158,11 @@ function LandingPageContent() {
             </div>
             <div className="space-y-1">
               <span className="font-bold text-purple-200">Rule #2 🦁</span>
-              <p className="text-slate-400">Lion must pause instantly when Cheetah asks for snack time.</p>
+              <p className="text-slate-400">Lion must pause instantly when Cheetah asks for snack time, even when leading the race.</p>
             </div>
             <div className="space-y-1">
               <span className="font-bold text-amber-200">Rule #3 👑</span>
-              <p className="text-slate-400">Face-to-face video calling is mandatory for cute reactions.</p>
+              <p className="text-slate-400">Cameras on: cute reactions count in movies and games alike.</p>
             </div>
           </div>
         </section>
@@ -172,7 +173,7 @@ function LandingPageContent() {
         <p className="font-semibold text-rose-300/90">
           Crafted with all my ❤️ for my Strawberry 🍓, Cheetah 🐆 & Princess 👑 from her Lion 🦁, Mango 🥭 & Sweetums
         </p>
-        <p className="text-[11px] text-slate-500">Forever Our Favorite Midnight Movie Dates</p>
+        <p className="text-[11px] text-slate-500">Forever Our Favorite Midnight Dates</p>
       </footer>
     </div>
   );
@@ -180,7 +181,7 @@ function LandingPageContent() {
 
 export default function HomePage() {
   return (
-    <Suspense fallback={<div className="min-h-screen bg-[#0A0B12] text-white flex items-center justify-center text-sm font-bold">Loading Strawberry & Lion's Cinema...</div>}>
+    <Suspense fallback={<div className="min-h-screen bg-[#0A0B12] text-white flex items-center justify-center text-sm font-bold">Loading Strawberry & Lion's World...</div>}>
       <LandingPageContent />
     </Suspense>
   );

@@ -7,7 +7,7 @@ export function NamePicker({ name, onChange }: NamePickerProps) {
   const picked = findOurName(name);
   return (
     <div className="space-y-2">
-      <div role="group" aria-label="Who's watching?" className="grid grid-cols-4 gap-2">
+      <div role="group" aria-label="Who are you?" className="grid grid-cols-4 gap-2">
         {OUR_NAMES.map((ours) => (
           <button
             key={ours.name}

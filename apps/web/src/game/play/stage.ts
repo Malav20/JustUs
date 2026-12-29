@@ -7,7 +7,7 @@ import type { Role } from "../rules/paths";
 import { joinRecords, listRecords, packRecords, readRecord, type Entry, type Kind, type Records, type Value } from "../rules/records";
 import type { Celebration } from "../rules/seasons";
 import type { Sound } from "../sound";
-import { Store } from "../store";
+import { Store } from "@/call/store";
 import type { Steering, Walker } from "../walker";
 import type { FollowCamera } from "../follow-camera";
 import type { Input } from "../input";

@@ -1,14 +1,16 @@
-# JustUS: watch together
+# JustUS: watch, play and talk together
 
-A private app for watching Prime Video, Netflix and YouTube together, with a video call. It runs
-as an iPad/iPhone app, an Android app and a Chrome extension, and two or more devices can join.
+A private app for two: a video call that stays on, Prime Video, Netflix and YouTube in sync, and two 3D
+games. It runs as an iPad/iPhone app, an Android app and a Chrome extension, and two or more devices can
+join. The call and the games run in any browser.
 
 ## How it works for the people using it
 
 1. **Set up once.** Tap **Show a code** on one device (its home page, or the extension's popup) and
    type the six digits on the others. They are then in the same private party for good.
-2. Open a movie and tap **Watch together**. Everyone else taps **Join** and is taken to the movie.
-3. The call starts by itself, with cameras on and mics off. Play, pause and jumps apply to
+2. **Call from the home page**, and stay on as long as you like. The call comes along into movies and games.
+3. Open a movie and tap **Watch together**. Everyone else taps **Join** and is taken to the movie.
+   If no call is on yet, it starts by itself there, with cameras on and mics off. Play, pause and jumps apply to
    everyone. The movie and the call have their own volume.
 
 ## How it is put together
@@ -37,6 +39,24 @@ apps/web/public/party-overlay.js ──► iPad and Android apps load it from th
 - **No tables are used in the database.** `/api/cleanup` runs daily (see `apps/web/vercel.json`) and deletes
   what versions before 2 left there. It also keeps Supabase awake, which pauses unused free projects.
 
+## The call
+
+There is one call, in **`apps/web/src/call/`**. The home page, both games and the party controls use it.
+
+- **`call.ts`** is the call itself, and carries the games' messages: each game has its own line. **`my-call.ts`** is the
+  website's one call. It lives outside the pages, so it goes on from the home page into a game and back.
+- **Into a movie and back**, the address says how the call was, and it starts again there by itself: a call can't
+  survive a change of website. The same goes for a page load. Alone, it ends after half an hour.
+- **In the party controls**, the build takes the types out of these files and puts them in, so each import there has to
+  stand on one line, and `call.js` only says when the call is on. This needs Node 22.13 or newer; an older one keeps the
+  committed `party-overlay.js`.
+- **It looks after itself.** `pictures.ts` notices within seconds when a face stands still and starts it again,
+  `camera.ts` does the same for your own camera, and `call.ts` comes back with a new connection when nothing else helps.
+- **Echo:** if you hear yourself, the other device's echo cancelling has failed. `echo-guard.ts` compares how loud you
+  are with how loud the other side is a moment later (`echo-watch.ts`). If they match, it turns them down while you talk
+  and asks their device to open its microphone anew (`microphone.ts`), which cures it.
+- **To try it without LiveKit:** in development, add `?call=local`, and tabs of one browser call each other.
+
 ## Paw Island
 
 `/cats` is a small 3D game: an island to explore together as a cat or a dog, during the same video
@@ -50,9 +70,7 @@ call. It runs in any browser and in the apps, and uses the party ID like the mov
   notes, cottage and games, **`net/`** connects the devices. **`components/cats/`** has the screens.
 - **LiveKit** carries the game as well as the call. Each device moves its own animal and tells the others,
   15 times a second.
-- **The call looks after itself.** `net/pictures.ts` notices within seconds when a face stands still and starts
-  it again, `net/camera.ts` does the same for your own camera, and `call.ts` comes back with a new connection
-  when nothing else helps. Next to a call the game leaves a part of the graphics chip free.
+- Next to a call the game leaves a part of the graphics chip free.
 - **Two paths:** in `rules/adventures.ts` each adventure has a path for Lion, one for Strawberry, and a place
   where they meet. What they do there together is in `play/reunion.ts`.
 - **Progress is never replaced, only put together.** What was done is a list of marks that only grows; notes,

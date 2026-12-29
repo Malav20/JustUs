@@ -3,7 +3,7 @@
 // sees to that. A menu gets the pointer too, and looking around goes on when it closes.
 
 import type { Input } from "./input";
-import { Store } from "./store";
+import { Store } from "@/call/store";
 
 export interface MouseState {
   /** Not on touch screens. */

@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { callForAddress, callFromAddress, forgetCall, startCall } from "@/call/my-call";
+import { CallCard } from "@/components/call/CallCard";
 import { NamePicker } from "@/components/NamePicker";
 import { ServiceButtons } from "@/components/ServiceButtons";
 import { EnterCode, ShowCode, primaryButton, secondaryButton } from "@/components/SetupCode";
@@ -29,15 +31,20 @@ export function MobileWatchParty() {
   const [place, setPlace] = useState<{ since: number; at: number } | null>(null);
 
   useEffect(() => {
-    const since = Number(new URLSearchParams(window.location.hash.slice(1)).get("since")) || 0;
-    if (since) {
-      setPlace({ since, at: Date.now() });
-      window.history.replaceState(null, "", window.location.pathname);
-    }
+    const hash = new URLSearchParams(window.location.hash.slice(1));
+    const since = Number(hash.get("since")) || 0;
+    if (since) setPlace({ since, at: Date.now() });
+    // Back from a movie: the call goes on here, or stays off if it was ended there
+    const talk = callFromAddress(hash);
+    if (hash.has("talk")) forgetCall();
+    if (since || hash.has("talk")) window.history.replaceState(null, "", window.location.pathname + window.location.search);
 
-    setSettings(loadSettings());
+    const saved = loadSettings();
+    setSettings(saved);
+    if (talk && saved.partyId) startCall(saved, talk);
     if (isInsideApp()) return;
     askExtension().then((fromExtension) => {
+      if (talk && !saved.partyId && fromExtension?.partyId) startCall(fromExtension, talk);
       if (!fromExtension) setMissing(isPhoneOrTablet() ? "app" : "extension");
       else if (fromExtension.partyId) setSettings(fromExtension);
       else saveSettings(loadSettings()); // installed after this browser was set up
@@ -64,7 +71,7 @@ export function MobileWatchParty() {
     update({ partyId });
     setPlace(null);
     setStep(null);
-    setMessage("Done! This device is ready for movie night 🍿");
+    setMessage("Done! This device is ready for movies, games and calls 🍿");
   };
 
   const startOver = () => {
@@ -75,7 +82,7 @@ export function MobileWatchParty() {
 
   const openService = (url: string) => {
     const since = place && Date.now() - place.at < KEEP_PLACE_MS ? place.since : 0;
-    openSite(serviceUrl(url, settings, since));
+    openSite(serviceUrl(url, settings, since, callForAddress()));
   };
 
   return (
@@ -87,8 +94,8 @@ export function MobileWatchParty() {
             <h1 className="text-2xl font-bold text-white">JustUS</h1>
             <p className="text-sm text-slate-300">
               {settings.name.trim()
-                ? `Hi ${withEmoji(settings.name)}, what are we watching?`
-                : "🍓 Strawberry & 🦁 Lion's private cinema"}
+                ? `Hi ${withEmoji(settings.name)}, what are we doing today?`
+                : "Movies, games and calls for 🍓 Strawberry & 🦁 Lion"}
             </p>
           </div>
         </header>
@@ -96,8 +103,8 @@ export function MobileWatchParty() {
         {missing && (
           <p className="text-sm text-amber-100 bg-amber-500/10 border border-amber-400/30 rounded-xl p-4">
             {missing === "app"
-              ? "Open JustUS from its app on this device. In the browser, you can't watch together."
-              : "This computer still needs the Chrome extension. "}
+              ? "Calls and games work right here. For movies, open JustUS from its app on this device."
+              : "Calls and games work right here. For movies, this computer still needs the Chrome extension. "}
             {missing === "extension" && (
               <Link href="/downloads" className="font-semibold underline">
                 Get the extension
@@ -114,7 +121,12 @@ export function MobileWatchParty() {
 
         <NamePicker name={settings.name} onChange={(name) => update({ name })} />
 
+        <CallCard settings={settings} />
+
+        <h2 className="pt-2 text-lg font-bold text-white">Watch together</h2>
         <ServiceButtons onOpen={openService} />
+
+        <h2 className="pt-2 text-lg font-bold text-white">Play together</h2>
 
         {/* Runs in any browser, so it needs neither the extension nor the app */}
         <Link
@@ -127,20 +139,19 @@ export function MobileWatchParty() {
             <span className="block text-sm text-emerald-50">Explore an island together, as cat or dog</span>
           </span>
         </Link>
-        {/* Not a Link: each 3D game needs a page of its own, see DriveGame.tsx */}
-        <a
+        <Link
           href="/drive"
           className="w-full min-h-[84px] flex items-center gap-4 px-5 rounded-2xl bg-gradient-to-r from-slate-700 to-red-800 hover:from-slate-600 hover:to-red-700 border border-white/15 text-left transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-300"
         >
           <span aria-hidden="true" className="w-12 h-12 shrink-0 rounded-xl flex items-center justify-center bg-white/20 text-2xl">🏁</span>
           <span>
             <span className="block text-xl font-bold text-white">Drive</span>
-            <span className="block text-sm text-slate-100">A 911 or an M4, on the road together</span>
+            <span className="block text-sm text-slate-100">Race each other in a 911 or an M4</span>
           </span>
-        </a>
+        </Link>
 
         <section className="rounded-2xl bg-[#12141F] border border-white/15 p-5 space-y-4">
-          <h2 className="text-base font-bold text-white">{settings.partyId ? "Other devices" : "Set up once"}</h2>
+          <h2 className="text-base font-bold text-white">{settings.partyId ? "Other devices" : "Connect your devices once"}</h2>
 
           {step === "show" && settings.partyId ? (
             <ShowCode key={settings.partyId} partyId={settings.partyId} onClose={() => goTo(null)} />
@@ -161,7 +172,7 @@ export function MobileWatchParty() {
               <p className="text-sm text-slate-300">
                 {settings.partyId
                   ? "To add a device, show a code here and type it there. Each device needs this only once 🍓🦁"
-                  : "Show a code on your first device, then type it on the others."}
+                  : "Show a code on your first device, then type it on the others. After that you can call, watch and play together."}
               </p>
               <div className="flex flex-wrap gap-2">
                 <button className={primaryButton} onClick={showCode}>Show a code</button>

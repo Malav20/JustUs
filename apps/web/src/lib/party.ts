@@ -136,12 +136,11 @@ export const SERVICES = [
 ];
 
 /** The controls on the streaming site read this from the address and then remove it. */
-export function serviceUrl(url: string, { partyId, name }: PartySettings, since = 0): string {
+export function serviceUrl(url: string, { partyId, name }: PartySettings, since = 0, talk: Record<string, string> = {}): string {
   if (!partyId) return url;
-  const hash = new URLSearchParams({ justus: partyId, name });
-  if (since) {
-    hash.set("join", "1");
-    hash.set("since", String(since));
-  }
+  // Someone who comes with a call goes straight into the party, where it goes on
+  const hash = new URLSearchParams({ justus: partyId, name, ...talk });
+  if (since || talk.talk) hash.set("join", "1");
+  if (since) hash.set("since", String(since));
   return `${url}#${hash}`;
 }

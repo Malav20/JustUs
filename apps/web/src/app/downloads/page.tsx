@@ -69,7 +69,7 @@ export default function DownloadsPage() {
             Our App Downloads
           </h1>
           <p className="text-sm text-slate-400 max-w-2xl mx-auto sm:whitespace-nowrap">
-            Choose your device below so we can jump into our next movie date together in seconds.
+            Choose your device below so we can jump into our next date together in seconds.
           </p>
           <a
             href="#setup"
@@ -234,7 +234,7 @@ export default function DownloadsPage() {
       {/* Romantic Footer */}
       <footer className="border-t border-white/5 py-8 text-center text-xs text-slate-400 space-y-1">
         <p className="font-semibold text-rose-300/90">Crafted with all my ❤️ for Strawberry 🍓 & Cheetah 🐆 from Lion 🦁 & Mango 🥭</p>
-        <p className="text-[11px] text-slate-500">Forever Our Private Cinema</p>
+        <p className="text-[11px] text-slate-500">Forever Our Private World</p>
       </footer>
     </div>
   );

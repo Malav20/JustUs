@@ -16,7 +16,10 @@ export class TabWire implements Wire {
   onLeave: Wire["onLeave"] = () => {};
   private readonly channel: BroadcastChannel;
 
-  constructor(name: string, private readonly id: string) {
+  private readonly id: string;
+
+  constructor(name: string, id: string) {
+    this.id = id;
     this.channel = new BroadcastChannel(name);
     this.channel.onmessage = ({ data }: MessageEvent<TabNote>) => {
       if (data.what === "join") this.post("here");

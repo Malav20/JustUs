@@ -22,7 +22,7 @@
 
   function makeVideo(css, parent) {
     const video = makeElement("video", css, parent);
-    video.muted = true; // sound goes through call-audio.js
+    video.muted = true; // the sound comes separately, see src/call/voices.ts
     video.playsInline = true;
     for (const [name, value] of [["playsinline", ""], ["webkit-playsinline", ""], ["x-webkit-airplay", "deny"], ["disablepictureinpicture", ""], ["controlslist", "nodownload nofullscreen noremoteplayback"]]) {
       video.setAttribute(name, value);
@@ -111,7 +111,7 @@
   let isDraggingSlider = false;
   let lastTouchedAt = 0;     // the window
   let lastActivityAt = 0;    // anywhere on the page
-  const tileNodes = new Map(); // id → { box, video, note, label, track }
+  const tileNodes = new Map(); // id → { box, video, note, label, track, unmount }
 
   const isChatVisible = () => isPanelOpen && !control("chat-page").hidden;
 
@@ -165,20 +165,20 @@
     renderStage();
     controlsHost.style.display = areControlsOpen ? "block" : "none";
 
-    const canCall = isVideoCallActive || isLkConnecting;
-    const hasOthers = otherMembers().length > 0;
-    control("hear").hidden = !isSoundBlocked;
-    control("start-call").hidden = canCall || !isCallOff || !hasOthers;
+    const canCall = isCalling();
+    const isElsewhereInCall = call.read().status === "elsewhere";
+    control("hear").hidden = !canCall || !call.read().needsTap;
+    control("start-call").hidden = canCall || !(isCallOff || isElsewhereInCall);
     const party = partyMovie();
     const isElsewhere = Boolean(party) && !isSameVideo(party.url, movieUrl());
     control("to-movie").hidden = !isElsewhere;
     if (isElsewhere) setText(control("to-movie"), `Go to ${labelOf(party.id)}'s movie`);
-    setIcon(control("mic"), isMicEnabled ? "mic" : "micOff");
-    control("mic").setAttribute("aria-label", isMicEnabled ? "Turn mic off" : "Turn mic on");
-    control("mic").classList.toggle("off", !isMicEnabled);
-    setIcon(control("cam"), isCamEnabled ? "cam" : "camOff");
-    control("cam").setAttribute("aria-label", isCamEnabled ? "Turn camera off" : "Turn camera on");
-    control("cam").classList.toggle("off", !isCamEnabled);
+    setIcon(control("mic"), isMicOn() ? "mic" : "micOff");
+    control("mic").setAttribute("aria-label", isMicOn() ? "Turn mic off" : "Turn mic on");
+    control("mic").classList.toggle("off", !isMicOn());
+    setIcon(control("cam"), isCamOn() ? "cam" : "camOff");
+    control("cam").setAttribute("aria-label", isCamOn() ? "Turn camera off" : "Turn camera on");
+    control("cam").classList.toggle("off", !isCamOn());
     control("mic").hidden = control("cam").hidden = control("end").hidden = !canCall;
     control("flip").hidden = !canCall || !(IS_IOS || IS_ANDROID);
     setBadge(control("chat-badge"), unreadCount);
@@ -207,34 +207,40 @@
   function stageMessage() {
     if (isCallOff) return "You left the call";
     if (!isConnected) return isUnreachable ? "Can't reach JustUS. Trying again…" : "Connecting…";
+    const { status } = call.read();
+    if (status === "elsewhere") return "You're in the call in another tab";
+    if (status === "retrying") return "The call didn't connect. Trying again…";
     if (!otherMembers().length) return `Waiting for ${partnerOf(myName) || "others"} to join`;
-    if (callFailures) return "The call didn't connect. Trying again…";
-    return isVideoCallActive ? "Waiting for others in the call" : "Connecting the call…";
+    return status === "on" ? "Waiting for others in the call" : "Connecting the call…";
   }
 
   function renderStage() {
+    const { people } = call.read();
     for (const [id, node] of tileNodes) {
-      if (callPeople.has(id)) continue;
+      if (people.some((person) => person.id === id)) continue;
+      node.unmount();
       node.video.srcObject = null;
       node.box.remove();
       tileNodes.delete(id);
     }
-    for (const [id, person] of callPeople) {
+    for (const person of people) {
+      const { id } = person;
+      const track = person.video?.getVideoTracks()[0] || null;
       const node = tileNodes.get(id) || makeTile(id);
       const member = members.find((m) => m.id === id);
       setText(node.label, member ? labelOf(id) : withEmoji(person.name));
-      if (node.track !== person.track) {
-        node.track = person.track;
-        if (person.track) setVideoSrc(node.video, new MediaStream([person.track]));
+      if (node.track !== track) {
+        node.track = track;
+        if (track) setVideoSrc(node.video, new MediaStream([track]));
         else node.video.srcObject = null;
       }
-      const hasPicture = Boolean(person.track) && member?.cam !== false;
+      const hasPicture = Boolean(track) && member?.cam !== false;
       node.video.style.visibility = hasPicture ? "visible" : "hidden";
       node.note.style.display = hasPicture ? "none" : "flex";
-      setText(node.note, member?.cam === false ? "Camera off" : "Starting camera…");
+      setText(node.note, member?.cam ? "Starting camera…" : "Camera off");
     }
 
-    const count = callPeople.size;
+    const count = people.length;
     const layout = tileLayout(count);
     const width = Math.min(layout.width, window.innerWidth - 24);
     panel.style.width = `${width}px`;
@@ -251,16 +257,17 @@
     const video = makeVideo("position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block;background:#0D0F1A;", box);
     const note = makeElement("div", "position:absolute;inset:0;display:none;align-items:center;justify-content:center;color:#A3B0C2;font-size:12px;font-weight:600;", box);
     const label = makeElement("div", "position:absolute;right:6px;bottom:6px;max-width:calc(100% - 12px);box-sizing:border-box;padding:2px 8px;border-radius:8px;background:rgba(9,10,20,0.72);color:#F1F5F9;font-size:12px;font-weight:600;line-height:1.5;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;", box);
-    const node = { box, video, note, label, track: null };
+    const node = { box, video, note, label, track: null, unmount: call.mountPicture(id, video) };
     tileNodes.set(id, node);
     return node;
   }
 
   function renderOwnCamera() {
-    const track = isCamEnabled ? localCameraStream?.getVideoTracks()[0] : null;
+    const { myVideo } = call.read();
+    const track = isCamOn() ? myVideo?.getVideoTracks()[0] : null;
     if (track?.readyState !== "live") {
       ownVideo.style.display = "none";
-      if (!localCameraStream) ownVideo.srcObject = null;
+      if (!myVideo) ownVideo.srcObject = null;
       return;
     }
     if (ownVideo.srcObject?.getVideoTracks()[0] !== track) setVideoSrc(ownVideo, new MediaStream([track]));
@@ -388,13 +395,13 @@
 
   // ── buttons ───────────────────────────────────────────────────────────────
   const onTap = (id, handler) =>
-    bindOverlayTap(control(id), () => { lastTouchedAt = Date.now(); unlockCallAudio(); handler(); });
-  onTap("hear", allowSound);
+    bindOverlayTap(control(id), () => { lastTouchedAt = Date.now(); call.voices.unlock(); handler(); });
+  onTap("hear", () => call.allowSound());
   onTap("start-call", restartCall);
   onTap("to-movie", goToPartyMovie);
-  onTap("mic", toggleMic);
-  onTap("cam", toggleCam);
-  onTap("flip", flipCamera);
+  onTap("mic", () => call.toggleMic());
+  onTap("cam", () => call.toggleCamera());
+  onTap("flip", () => call.flipCamera());
   onTap("end", endCall);
   onTap("open-chat", () => openChat(true));
   onTap("close-chat", () => openChat(false));
@@ -405,7 +412,7 @@
 
   bindOverlayTap(floating.getElementById("pill-home"), goHome);
   bindOverlayTap(floating.getElementById("pill-go"), () => {
-    unlockCallAudio();
+    call.voices.unlock();
     if (!partyId) openPage(HOME_URL);
     else if (isInParty()) showPanel(true);
     else enterParty();

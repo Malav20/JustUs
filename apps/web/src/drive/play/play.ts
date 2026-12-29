@@ -2,7 +2,7 @@
 // one, or a drag race. Each device times its own car, and tells the other its result.
 
 import type * as THREE from "three";
-import { Store } from "@/game/store";
+import { Store } from "@/call/store";
 import type { CarModels } from "../car/models";
 import type { Driver } from "../net/drivers";
 import type { CarBody, Controls } from "../physics/car";

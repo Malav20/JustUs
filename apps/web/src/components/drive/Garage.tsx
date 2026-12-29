@@ -20,13 +20,15 @@ interface GarageProps {
   needsIcon: boolean;
   wants: { isMicOn: boolean; isCamOn: boolean };
   onWants: (wants: { isMicOn: boolean; isCamOn: boolean }) => void;
+  /** The call is already on: it goes on, whatever you choose. */
+  isCalling: boolean;
   onEnter: (withCall: boolean) => void;
 }
 
 const big = "min-h-[56px] w-full rounded-xl bg-white px-6 text-lg font-bold text-slate-950 hover:bg-slate-200 disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white phone:min-h-[52px]";
 
 /** Before you drive: who you are, your car and its colour, and whether the others see and hear you. */
-export function Garage({ drive, name, onName, choice, onChoice, hasParty, needsIcon, wants, onWants, onEnter }: GarageProps) {
+export function Garage({ drive, name, onName, choice, onChoice, hasParty, needsIcon, wants, onWants, isCalling, onEnter }: GarageProps) {
   const panel = useRef<HTMLDivElement>(null);
   const [isNaming, setIsNaming] = useState(!name.trim());
   const [hasHint, setHasHint] = useState(false);
@@ -85,7 +87,7 @@ export function Garage({ drive, name, onName, choice, onChoice, hasParty, needsI
             </div>
           ) : <button type="button" onClick={() => onEnter(false)} className={big}>Drive</button>}
           {hasParty ? (
-            <button type="button" onClick={() => onEnter(false)} className="min-h-[44px] w-full text-[15px] font-semibold text-slate-300 underline phone:min-h-[36px] phone:text-sm">Drive alone, without the call</button>
+            <button type="button" onClick={() => onEnter(false)} className="min-h-[44px] w-full text-[15px] font-semibold text-slate-300 underline phone:min-h-[36px] phone:text-sm">{isCalling ? "Drive alone, and stay on the call" : "Drive alone, without the call"}</button>
           ) : (
             <p className="text-center text-[15px] text-slate-300 phone:text-sm">To drive together, <Link href="/mobile" className="font-semibold text-white underline">connect your devices with a code</Link>.</p>
           )}

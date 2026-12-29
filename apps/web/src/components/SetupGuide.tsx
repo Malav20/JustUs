@@ -182,6 +182,19 @@ export function SetupGuide() {
           </ul>
         </div>
       </section>
+
+      <section id="calls-and-games" aria-labelledby="calls-and-games-title" className={`${cardStyle} scroll-mt-24`}>
+        <h2 id="calls-and-games-title" className="text-xl font-extrabold text-white">
+          Calls and Games <Emoji>🎮</Emoji>
+        </h2>
+        <p>
+          Tap <Label>Video call</Label> on the JustUS home page, and your other device shows <Label>Join</Label>. Just
+          talk for as long as you like. When you open a movie or a game from there, the call comes along.
+        </p>
+        <p>
+          <Label>Paw Island</Label> and <Label>Drive</Label> run in any browser and in the apps, without the extension.
+        </p>
+      </section>
     </div>
   );
 }

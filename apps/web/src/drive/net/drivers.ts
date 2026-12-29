@@ -2,7 +2,7 @@
 
 import * as THREE from "three";
 import { MessageJoiner, splitMessage } from "@/game/rules/messages";
-import type { Wire } from "@/game/net/wire";
+import type { Wire } from "@/call/wire";
 import { CarView, newPoses } from "../car/car-view";
 import type { CarModels } from "../car/models";
 import type { CarBody } from "../physics/car";
