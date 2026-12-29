@@ -7,11 +7,11 @@ import { SunLight } from "three/addons/lights/SunLight.js";
 // These come from pictures.py
 const BRIGHTEST = 16, STEEP = 32;
 const BELOW = 6; // degrees below the horizon that are in the picture
-const SUN = { up: 47.9, around: 214.2 };
+const SUN = { up: 24, around: 229.5 };
 const DEGREE = Math.PI / 180;
 
 /** The colour of the haze at the horizon. Far things fade into it. */
-export const HAZE = new THREE.Color(0.46, 0.53, 0.66);
+export const HAZE = new THREE.Color(0.53, 0.56, 0.52);
 const HAZE_DENSITY = 0.00055;
 
 const SKY = /* glsl */ `
@@ -37,7 +37,9 @@ const SKY = /* glsl */ `
 export class Sky {
   /** Towards the sun. */
   readonly sun = new THREE.Vector3();
-  readonly light = new SunLight(0xfff1dc, 5.2);
+  readonly light = new SunLight(0xffdcb0, 5.4);
+  /** The light that comes from the whole sky into the shade. */
+  readonly shade = new THREE.Color(0.36, 0.41, 0.48);
   readonly environment: THREE.Texture;
   private readonly dome: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial>;
   private readonly target: THREE.WebGLRenderTarget;

@@ -55,6 +55,13 @@ const DEGREE = Math.PI / 180;
 // how far the car leans notices when a newer version no longer does
 const BAR_ERROR = 8.6e-4;
 const RPM = 60 / (2 * Math.PI);
+/** A slide that the driver wants. angle: how far the tail hangs out with the steering straight, in radians.
+ * more: how much steering into the bend adds. hold: how hard the car is kept from spinning round. */
+const DRIFTS: Record<Help, { angle: number; more: number; hold: number }> = {
+  easy: { angle: 16 * DEGREE, more: 10 * DEGREE, hold: 7 },
+  sport: { angle: 22 * DEGREE, more: 16 * DEGREE, hold: 6 },
+  off: { angle: 26 * DEGREE, more: 20 * DEGREE, hold: 4.5 },
+};
 const TURN_IN = 0.17; // seconds until most of a turn is there
 const TURN_HELP = 0.45; // radians of steering for each radian a second that is missing
 
@@ -113,6 +120,13 @@ export class CarBody implements Stepping {
   private driftRate = 0;
   /** How fast it should be turning to the right by now, in radians a second. */
   private turnGoal = 0;
+  /** The way a wanted slide turns: 1 right, -1 left, 0 none. And how far it has begun, from 0 to 1. */
+  private slideTo = 0;
+  private slide = 0;
+  private slideFor = 0;
+  /** How fast its way bends to the right, in radians a second. */
+  private bending = 0;
+  private wayBefore = 0;
   private boost = 0;
   private reverseFor = 0;
 
@@ -266,6 +280,8 @@ export class CarBody implements Stepping {
     if (gearbox.gear < 0 && speed > 14) gas = 0;
     this.brake = brake;
 
+    const slide = this.updateSlide(dt, gas, brake);
+
     // ── steering ────────────────────────────────────────────────────────────
     // The faster, the less: at most what the front tyres can still use
     const most = spec.maxSteer * DEGREE;
@@ -273,22 +289,26 @@ export class CarBody implements Stepping {
     const useful = Math.atan((spec.wheelbase * pressed * spec.front.gripAcross) / Math.max(1, speed * speed)) + spec.front.bestAngle * DEGREE * help.steerRoom;
     let steer = clamp(controls.steer, -1, 1) * Math.min(most, useful);
     // Sliding, the front wheels follow the road by themselves, as they do in a real car
-    if (this.speed > 4) steer += this.drift * help.counter * clamp((this.speed - 4) / 6, 0, 1);
+    if (this.speed > 4) steer += this.drift * help.counter * clamp((this.speed - 4) / 6, 0, 1) * (1 - slide);
     // The car should build up its turn once, smoothly, and then hold it. The front wheels correct what differs,
     // as rear steering and torque vectoring do in the real cars
     if (help.turning) {
       const holds = Math.min((speed * Math.tan(most)) / spec.wheelbase, (pressed * spec.front.gripAcross * 0.93) / Math.max(1, speed));
       this.turnGoal += (clamp(controls.steer, -1, 1) * holds - this.turnGoal) * Math.min(1, dt / TURN_IN);
       const isRolling = clamp((this.speed - 6) / 8, 0, 1);
-      steer += clamp((this.turnGoal + this.spin.y) * TURN_HELP, -4 * DEGREE, 4 * DEGREE) * isRolling;
+      steer += clamp((this.turnGoal + this.spin.y) * TURN_HELP, -4 * DEGREE, 4 * DEGREE) * isRolling * (1 - slide);
     }
+    // In a slide the front wheels point where the car goes, and a little into the bend
+    if (slide > 0) steer += (this.drift + (this.slideTo * 0.55 + controls.steer * 0.35) * spec.front.bestAngle * DEGREE - steer) * slide;
     steer = clamp(steer, -most, most);
     // What is left for braking and accelerating, so that the car still turns
     const turning = Math.abs(clamp(controls.steer, -1, 1)) * clamp((speed - 3) / 5, 0, 1);
     const spare = Math.sqrt(1 - (help.turning * turning) ** 2);
 
     // ── engine and gearbox ──────────────────────────────────────────────────
-    gearbox.update(dt, { gas, brake, speed, isManual: controls.isManual, isSporty: controls.help !== "easy" });
+    // In a slide the rear wheels spin faster than the car goes, and the engine with them
+    const atRear = ((this.wheels[2].turning + this.wheels[3].turning) / 2) * spec.rear.tyreRadius;
+    gearbox.update(dt, { gas, brake: controls.handbrake > 0.3 ? Math.max(brake, 0.2) : brake, speed: slide > 0.5 ? Math.max(speed, atRear * 1.03) : speed, isManual: controls.isManual, isSporty: controls.help !== "easy" });
     if (spec.speedLimit) gas *= clamp((spec.speedLimit / 3.6 - speed) / 1.5, 0, 1);
     const engine = controller.GetEngine();
     const rpm = engine.GetCurrentRPM();
@@ -304,7 +324,8 @@ export class CarBody implements Stepping {
     const atWheels = Math.max(1, torque * ratio), frontFree = axleFree(0), rearFree = axleFree(2);
     const { usual } = spec.frontDrive;
     const mostFront = usual + (spec.frontDrive.most - usual) * (1 - 0.7 * turning * help.turning); // pulling front wheels steer badly
-    const front = clamp((atWheels - rearFree) / atWheels, usual * help.front, Math.max(usual * help.front, Math.min(mostFront * help.front, frontFree / Math.max(1, frontFree + rearFree))));
+    // In a slide the rear gets nearly all, so that its wheels keep spinning
+    const front = clamp((atWheels - rearFree) / atWheels, usual * help.front, Math.max(usual * help.front, Math.min(mostFront * help.front, frontFree / Math.max(1, frontFree + rearFree)))) * (1 - 0.8 * slide);
     const [frontDrive, rearDrive] = [controller.GetDifferentials().at(0), controller.GetDifferentials().at(1)];
     frontDrive.mEngineTorqueRatio = front;
     rearDrive.mEngineTorqueRatio = 1 - front;
@@ -313,7 +334,8 @@ export class CarBody implements Stepping {
     if (Number.isFinite(help.traction) && gas > 0) {
       const holds = Math.min(rearFree / (1 - front), frontFree / front) * help.traction;
       const spinning = Math.max(...this.joltWheels.map((wheel, i) => (wheels[i].hasContact && speed > 2 ? wheel.mLongitudinalSlip : 0)));
-      const share = clamp(holds / atWheels, 0.05, 1) * clamp(1 - (spinning - 0.14) * 3, 0.1, 1);
+      const wild = clamp(1.05 - (spinning - 0.45) * 2, 0.15, 1); // the wheels may spin, but not without end
+      const share = clamp(holds / atWheels, 0.05, 1) * clamp(1 - (spinning - 0.14) * 3, 0.1, 1) * (1 - slide) + wild * slide;
       this.isHelping.traction = share < 0.93;
       throttle *= share;
       passes *= share;
@@ -322,7 +344,7 @@ export class CarBody implements Stepping {
     // ── keeping it from spinning round ──────────────────────────────────────
     // Looks a moment ahead: a slide that is only beginning is easy to stop
     const coming = this.drift + this.driftRate * 0.14;
-    const over = speed > 8 ? (Math.max(Math.abs(this.drift), Math.abs(coming)) - help.slip) / (4 * DEGREE) : 0;
+    const over = speed > 8 && slide < 0.05 ? (Math.max(Math.abs(this.drift), Math.abs(coming)) - help.slip) / (4 * DEGREE) : 0;
     this.isHelping.stability = over > 0;
     if (over > 0) throttle *= 1 - clamp(over, 0, 1) * help.firmness;
 
@@ -357,7 +379,7 @@ export class CarBody implements Stepping {
         this.isHelping.abs = true;
       }
       if (over > 0 && i === (coming < 0 ? 0 : 1)) strength = Math.max(strength, Math.min(clamp(over, 0, 1) * help.firmness * 3600, free(i) * 0.9));
-      if (i > 1) strength = Math.max(strength, clamp(controls.handbrake, 0, 1) * 4200);
+      if (i > 1) strength = Math.max(strength, clamp(controls.handbrake, 0, 1) * (speed > 6 ? Math.min(4200, this.limits[i].whole * axle.tyreRadius * 1.25) : 4200));
       this.wheelSettings[i].mMaxBrakeTorque = strength;
     }
 
@@ -375,6 +397,38 @@ export class CarBody implements Stepping {
       bodies.AddForce(this.id, this.vec(up.x * newton, up.y * newton, up.z * newton), this.point, kit.EActivation_Activate);
     }
     this.remember();
+  }
+
+  /** Pulling the handbrake while steering starts a slide. From then on the steering sets its angle and the gas
+   * keeps it going. Off the gas, or steering against it, the car straightens up. Returns how far it has begun. */
+  private updateSlide(dt: number, gas: number, brake: number): number {
+    const { spec, controls, speed } = this, { angle, more, hold } = DRIFTS[controls.help];
+    const isOnRoad = this.wheels.filter((wheel) => wheel.hasContact).length > 2;
+    const way = Math.atan2(this.velocity.x, this.velocity.z), bent = this.wayBefore - way;
+    this.wayBefore = way;
+    if (speed > 3) this.bending += (clamp(Math.atan2(Math.sin(bent), Math.cos(bent)) / dt, -3, 3) - this.bending) * Math.min(1, dt / 0.08);
+    const isPulled = controls.handbrake > 0.3 && speed > 7;
+    if (isPulled && !this.slideTo) this.slideTo = Math.abs(controls.steer) > 0.12 ? Math.sign(controls.steer) : 0;
+    const to = this.slideTo, out = -this.drift * to; // how far the tail hangs out
+    if (to) {
+      const into = controls.steer * to;
+      this.slideFor += dt;
+      // Steering over to the other side at once swings it round into the next bend
+      if (into < -0.5 && out < 7 * DEGREE && this.slideFor > 0.4 && gas > 0.4 && speed > 9) { this.slideTo = -to; this.slideFor = 0; }
+      else if (speed < 6 || !isOnRoad || (!isPulled && this.slideFor > 0.4 && out < 4 * DEGREE) || (!isPulled && brake > 0.3)) this.slideTo = 0;
+    } else this.slideFor = 0;
+    this.slide += clamp((this.slideTo || isPulled ? 1 : 0) - this.slide, -dt / 0.35, dt / 0.08);
+    if (this.slide <= 0 || !isOnRoad || speed < 3) return Math.max(0, this.slide);
+
+    // The angle it should have now, and how fast it has to turn for that
+    const into = controls.steer * this.slideTo, keeps = isPulled ? 1 : clamp(gas * 1.6, 0, 1);
+    const goal = this.slideTo * Math.max(0, angle + (into > 0 ? into * more : into * angle * 1.3)) * keeps * clamp(1.3 - speed / 75, 0.45, 1);
+    const wanted = this.bending + clamp((goal + this.drift) * 2.6, -1.5, 1.5);
+    const missing = clamp((wanted + this.spin.y) * 7, -hold, hold) * this.slide;
+    // About its upright axis; to the right is negative there
+    const turning = -missing * spec.mass * 1.75, { up } = this;
+    this.world.bodies.AddTorque(this.id, this.vec(up.x * turning, up.y * turning, up.z * turning), this.world.kit.EActivation_Activate);
+    return this.slide;
   }
 
   /** Runs inside the step, when Jolt knows where the wheels touch: works out what each tyre can hold. */

@@ -91,6 +91,11 @@ export class CarView {
     return this.model.about.eyes;
   }
 
+  /** Metres from the middle of the car's place to its rear axle, forwards. */
+  get rearHub(): number {
+    return this.model.about.hubs.rear[2];
+  }
+
   setInside(isInside: boolean) {
     this.colors.uInside.value = isInside ? 1 : 0;
   }

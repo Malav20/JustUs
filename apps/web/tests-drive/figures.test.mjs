@@ -154,6 +154,42 @@ for (const { id, name, published, spec = CARS[id] } of Object.values(CARS)) {
     assert.ok(slide("sport", true) > 15, `handbrake: ${slide("sport", true).toFixed(0)}`);
   });
 
+  test(`${name}: the handbrake starts a drift that can be held, at any speed, and never spins the car`, () => {
+    for (const help of ["easy", "sport", "off"]) for (const kmh of [60, 100, 160, 220]) {
+      const { car, run } = track(id), said = `${help}, ${kmh} km/h`;
+      car.controls.help = help;
+      car.placeAt({ x: 0, y: 0, z: 0 }, 0, kmh / 3.6);
+      let worst = 0, least = 90;
+      run(4, (c, _, t) => {
+        const angle = -car.drift * DEGREES;
+        Object.assign(c, { steer: Math.min(0.6, t * 5), handbrake: t > 0.2 && t < 0.8 ? 1 : 0, gas: t > 0.8 ? 1 : 0, brake: 0 });
+        worst = Math.max(worst, Math.abs(angle));
+        if (t > 2) least = Math.min(least, angle);
+      });
+      assert.ok(worst < 42, `${said}: ${worst.toFixed(0)} degrees`);
+      assert.ok(least > (help === "easy" ? 4 : 11), `${said}: only ${least.toFixed(0)} degrees while it is held`);
+      assert.ok(Math.max(car.wheels[2].sliding, car.wheels[3].sliding) > (help === "easy" ? 0.8 : 1.8), `${said}: the rear tyres slide`);
+      // Off the gas and with straight wheels it goes straight again
+      run(1.5, (c) => Object.assign(c, { steer: 0, gas: 0 }));
+      assert.ok(Math.abs(car.drift) * DEGREES < 4, `${said}: ${(car.drift * DEGREES).toFixed(0)} degrees afterwards`);
+    }
+  });
+
+  test(`${name}: a drift swings over to the other side, and the handbrake alone keeps the car straight`, () => {
+    const { car, run } = track(id);
+    car.placeAt({ x: 0, y: 0, z: 0 }, 0, 26);
+    run(2.2, (c, _, t) => Object.assign(c, { steer: 0.7, handbrake: t < 0.6 ? 1 : 0, gas: t > 0.6 ? 1 : 0, brake: 0 }));
+    assert.ok(-car.drift * DEGREES > 12, `right: ${(-car.drift * DEGREES).toFixed(0)}`);
+    let worst = 0;
+    run(2.6, (c) => { c.steer = -0.8; worst = Math.max(worst, Math.abs(car.drift) * DEGREES); });
+    assert.ok(car.drift * DEGREES > 10 && worst < 45, `left: ${(car.drift * DEGREES).toFixed(0)}, at most ${worst.toFixed(0)}`);
+    const next = track(id);
+    next.car.placeAt({ x: 0, y: 0, z: 0 }, 0, 50);
+    let most = 0;
+    next.run(2, (c) => { Object.assign(c, { steer: 0, handbrake: 1, gas: 0, brake: 0 }); most = Math.max(most, Math.abs(next.car.drift) * DEGREES); });
+    assert.ok(most < 4 && next.car.speed < 42, `straight: ${most.toFixed(1)} degrees, ${next.car.speed.toFixed(0)} m/s`);
+  });
+
   test(`${name}: reverses, and goes forward again`, () => {
     const { car, run } = track(id);
     run(3, (c) => { c.brake = 1; });
