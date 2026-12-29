@@ -5,7 +5,9 @@ import { Euler, Quaternion } from "three";
 import type { Ground } from "../rules/ground.ts";
 import { BUSH, plantForest, type Tree } from "../rules/forest.ts";
 import { furnish, type Solid, type Thing } from "../rules/trackside.ts";
-import { conePlaces, kerbShape, landShapes, railLines, roadShape, runOffShape, type Shape } from "../rules/shapes.ts";
+import { conePlaces, deckShape, kerbShape, landShapes, railLines, roadShape, runOffShape, type Shape } from "../rules/shapes.ts";
+import { furnishWild, type Sign } from "../rules/roadside.ts";
+import type { BakedLand } from "../rules/land-file.ts";
 import { cityShapes, type CityShapes } from "../rules/city-shapes.ts";
 import { tunnelShape } from "../rules/tunnel.ts";
 import type { PhysicsWorld } from "./world.ts";
@@ -16,6 +18,7 @@ export interface LandShapes {
   /** The tiles of each piece of land. */
   lands: Shape[][];
   tubes: Shape[];
+  bridges: Shape[];
   city: CityShapes | null;
   roads: Shape[];
   kerbs: Shape[];
@@ -24,18 +27,24 @@ export interface LandShapes {
   /** What stands along the roads, and what of it is solid. */
   things: Thing[];
   solids: Solid[];
+  signs: Sign[];
   trees: Tree[];
 }
 
-export function makeShapes(ground: Ground): LandShapes {
+/** baked: what models/drive/world/land-pack.mjs has worked out before, as that takes a while. */
+export function makeShapes(ground: Ground, baked?: BakedLand): LandShapes {
+  const track = furnish(ground, ground.roads.flatMap((road) => railLines(ground, road))), wild = furnishWild(ground);
   return {
-    ...furnish(ground, ground.roads.flatMap((road) => railLines(ground, road))),
-    trees: plantForest(ground),
-    lands: ground.place.lands.map((land) => landShapes(ground, land)),
+    things: [...track.things, ...wild.things],
+    solids: [...track.solids, ...wild.solids],
+    signs: wild.signs,
+    trees: baked?.trees ?? plantForest(ground),
+    lands: baked?.lands ?? ground.place.lands.map((land) => landShapes(ground, land)),
     tubes: ground.tunnels.map(tunnelShape),
+    bridges: ground.bridges.map((road) => deckShape(ground, road)),
     city: ground.city && cityShapes(ground.city),
     roads: ground.roads.map((road) => roadShape(ground, road)),
-    runOffs: ground.roads.flatMap((road) => [runOffShape(ground, road, 0), runOffShape(ground, road, 1)]),
+    runOffs: baked?.runOffs ?? ground.roads.flatMap((road) => [runOffShape(ground, road, 0), runOffShape(ground, road, 1)]),
     kerbs: ground.roads.filter((road) => road.kind === "track").flatMap((road) => [kerbShape(ground, road, 0), kerbShape(ground, road, 1)]),
   };
 }
@@ -62,7 +71,7 @@ export class LandBodies {
 
   constructor(world: PhysicsWorld, ground: Ground, shapes: LandShapes) {
     this.world = world;
-    for (const shape of [...shapes.lands.flat(), ...shapes.runOffs, ...shapes.roads, ...shapes.kerbs, ...shapes.tubes]) this.fixed.push(world.addMesh(shape, 0.7));
+    for (const shape of [...shapes.lands.flat(), ...shapes.runOffs, ...shapes.roads, ...shapes.kerbs, ...shapes.tubes, ...shapes.bridges]) this.fixed.push(world.addMesh(shape, 0.7));
     const { city } = ground;
     if (city && shapes.city) {
       // One large box is flatter than any triangles

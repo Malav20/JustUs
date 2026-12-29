@@ -77,7 +77,7 @@ props = {}
 for thing in about["things"]:
     name = thing["model"]
     if name not in props:
-        file = f"{RAW}/city/{name}-far" if os.path.exists(f"{RAW}/city/{name}-far.bin") else f"{RAW}/prop-{name}-far"
+        file = next((f"{RAW}/{folder}/{name}-far" for folder in ("city", "wild") if os.path.exists(f"{RAW}/{folder}/{name}-far.bin")), f"{RAW}/prop-{name}-far")
         rows = np.fromfile(f"{file}.bin", np.float32).reshape(-1, 14)
         keep = [rows[p["start"] // 56:p["start"] // 56 + p["corners"], :3] for p in json.load(open(f"{file}.json")) if p["kind"] not in ("fence", "bars", "panes")]
         props[name] = solid(name, np.concatenate(keep), wood)

@@ -4,9 +4,12 @@ import { useEffect, useMemo, useRef } from "react";
 import type { Drive } from "@/drive/engine";
 import type { City } from "@/drive/rules/city";
 import type { Road } from "@/drive/rules/roads";
+import { SEA, inlandAt } from "@/drive/rules/coast";
 import { useEachFrame } from "./frames";
 
 const REACH = 235; // metres from you to the edge of the small map, and more when you are fast
+/** Where the names of the roads stand on the large map: the share of the road, and metres beside it. */
+const NAMES = [{ id: "highway", text: "Highway", share: 0.3, x: 190, z: 0 }, { id: "coast", text: "Ocean Beach", share: 0.55, x: 0, z: 130 }, { id: "pass", text: "Mountain", share: 0.45, x: -190, z: 0 }];
 const ME = "#19d3f3", FRIEND = "#ff9f1c", GHOST = "#b9c6ff", BOT = "#f4f6fa";
 
 /** The line of a road, seen from above: x to the east, z to the south. */
@@ -31,14 +34,33 @@ function pathsOf(city: City) {
   return { streets, avenues, park, ring: pathOf(city.ring) };
 }
 
+/** The sea, as a picture that lies under the roads: water, a bright line of surf, and sand. */
+const COAST = { x: -1100, z: -2500, step: 10, wide: 380, deep: 150 };
+function seaPicture(): HTMLCanvasElement {
+  const canvas = document.createElement("canvas"), g = canvas.getContext("2d")!, { x, z, step, wide, deep } = COAST;
+  canvas.width = wide;
+  canvas.height = deep;
+  const picture = g.createImageData(wide, deep);
+  for (let i = 0; i < deep; i++) for (let j = 0; j < wide; j++) {
+    const inland = inlandAt(x + (j + 0.5) * step, z + (i + 0.5) * step), at = (i * wide + j) * 4;
+    // Soft from one to the next, or the coast would have steps
+    const water = Math.max(0, Math.min(1, 0.5 - inland / 14)), mix = (a: number, b: number) => a + (b - a) * water;
+    if (inland < 24) picture.data.set([mix(226, 38), mix(206, 118), mix(160, 168), mix(Math.max(0, 200 - Math.max(0, inland) * 8.4), Math.min(235, 180 - inland))], at);
+  }
+  // Its rim fades out
+  for (let i = 0; i < deep; i++) for (let j = 0; j < wide; j++) picture.data[(i * wide + j) * 4 + 3] *= Math.min(1, i / 14, j / 14, (wide - 1 - j) / 14);
+  g.putImageData(picture, 0, 0);
+  return canvas;
+}
+
 /** Where you are. Small, it turns with you. Large, it shows the whole world. */
 export function TrackMap({ drive, isTouch, isLarge, onTap }: { drive: Drive; isTouch: boolean; isLarge: boolean; onTap: () => void }) {
   const canvas = useRef<HTMLCanvasElement>(null), away = useRef(REACH);
   const map = useMemo(() => {
-    const { roads, city } = drive.ground, [track] = roads, line = track.at(drive.events.line);
-    const x = [...track.x, ...(city?.ring.x ?? [])], z = [...track.z, ...(city?.ring.z ?? [])];
+    const { ground } = drive, { roads, city } = ground, [track] = roads, line = track.at(drive.events.line);
+    const x = roads.flatMap((road) => [...road.x]).concat([...(city?.ring.x ?? [])]), z = roads.flatMap((road) => [...road.z]).concat([...(city?.ring.z ?? [])]);
     const [left, right, top, bottom] = [Math.min(...x), Math.max(...x), Math.min(...z), Math.max(...z)];
-    return { track: pathOf(track), others: roads.slice(1).map(pathOf), city: city && pathsOf(city), names: [{ text: "Circuit", x: track.x.reduce((a, b) => a + b) / track.count, z: track.z.reduce((a, b) => a + b) / track.count }, ...(city ? [{ text: "City", x: city.plan.circle.x, z: Math.min(...city.ring.z) - 45 }] : [])], line, width: track.half[0] * 2, middle: { x: (left + right) / 2, z: (top + bottom) / 2 }, wide: right - left, deep: bottom - top };
+    return { track: pathOf(track), others: roads.slice(1).map((road) => ({ path: pathOf(road), share: road.kind === "highway" ? 0.95 : 0.6 })), sea: ground.place.sea === SEA ? seaPicture() : null, city: city && pathsOf(city), names: [{ text: "Circuit", x: track.x.reduce((a, b) => a + b) / track.count, z: track.z.reduce((a, b) => a + b) / track.count }, ...(city ? [{ text: "City", x: city.plan.circle.x, z: Math.min(...city.ring.z) - 45 }] : []), ...NAMES.flatMap(({ text, id, share, x, z }) => { const road = roads.find((road) => road.id === id), at = road?.at(road.length * share); return at ? [{ text, x: at.x + x, z: at.z + z }] : []; })], line, width: track.half[0] * 2, middle: { x: (left + right) / 2, z: (top + bottom) / 2 }, wide: right - left, deep: bottom - top };
   }, [drive]);
 
   useEffect(() => {
@@ -75,6 +97,7 @@ export function TrackMap({ drive, isTouch, isLarge, onTap }: { drive: Drive; isT
     g.lineJoin = g.lineCap = "round";
     const draw = (path: Path2D, pixels: number, color: string) => { g.lineWidth = (pixels * pixel) / scale; g.strokeStyle = color; g.stroke(path); };
     const thick = isLarge ? 5 : isTouch ? 6 : 8;
+    if (map.sea) g.drawImage(map.sea, COAST.x, COAST.z, COAST.wide * COAST.step, COAST.deep * COAST.step);
     if (map.city) {
       g.fillStyle = "rgba(74,160,96,0.4)";
       g.fill(map.city.park);
@@ -82,7 +105,7 @@ export function TrackMap({ drive, isTouch, isLarge, onTap }: { drive: Drive; isT
       draw(map.city.avenues, thick * 0.8, "rgba(255,255,255,0.6)");
       draw(map.city.ring, thick * 0.8, "rgba(255,255,255,0.6)");
     }
-    for (const road of map.others) draw(road, thick * 0.6, "rgba(255,255,255,0.5)");
+    for (const { path, share } of map.others) draw(path, thick * share, share > 0.7 ? "rgba(255,214,120,0.75)" : "rgba(255,255,255,0.55)");
     draw(map.track, thick + 4, "rgba(5,8,14,0.85)");
     draw(map.track, thick, "#e8edf4");
     g.restore();

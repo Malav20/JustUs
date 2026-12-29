@@ -8,9 +8,9 @@ import { CIRCUIT } from "../src/drive/rules/circuit.ts";
 import { KERB_UP } from "../src/drive/rules/city.ts";
 import { Ground } from "../src/drive/rules/ground.ts";
 import { TUBE } from "../src/drive/rules/tunnel.ts";
-import { follow, makeWorld, surfaceOf } from "./drive.mjs";
+import { bakedLand, follow, makeWorld, surfaceOf } from "./drive.mjs";
 
-const ground = new Ground(CIRCUIT), shapes = makeShapes(ground), { city } = ground, { plan } = city;
+const ground = new Ground(CIRCUIT), shapes = makeShapes(ground, await bakedLand()), { city } = ground, { plan } = city;
 const link = ground.roads.find(({ id }) => id === "link"), [{ from, to }] = ground.tunnels;
 const world = makeWorld();
 const bodies = new LandBodies(world, ground, shapes);

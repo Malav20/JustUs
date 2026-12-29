@@ -15,31 +15,42 @@ const DEGREE = Math.PI / 180;
 export const HAZE = new THREE.Color(0.53, 0.56, 0.52);
 const HAZE_DENSITY = 0.00055;
 
-const SKY = /* glsl */ `
-  varying vec3 vWay;
+/** The light that comes from the sky in one direction. calm: 0 for the picture of the sky, more for the light in the
+ * shade, which also comes from clouds and land beyond the photo and is less blue. */
+export const SKY_LIGHT = /* glsl */ `
   uniform sampler2D uSky, uHills;
-  uniform float uCalm;
-  uniform vec3 uHaze, uGround, uSun;
-  uniform float uSunShare;
-  void main() {
-    vec3 way = normalize(vWay);
+  uniform vec3 uHaze0, uSun;
+  vec3 skyLight(vec3 way, float calm) {
     float up = asin(clamp(way.y, -1.0, 1.0)) / 3.14159265 * 180.0;
     vec2 at = vec2(fract(atan(way.z, way.x) / 6.2831853), (max(up, -${BELOW}.0 + 0.3) + ${BELOW}.0) / ${90 + BELOW}.0);
     vec3 code = textureLod(uSky, at, 0.0).rgb;
     vec3 light = (exp2(code * ${Math.log2(1 + STEEP * BRIGHTEST).toFixed(6)}) - 1.0) / ${STEEP}.0;
-    light = mix(uHaze, light, smoothstep(-0.5, 5.0, up));
+    light = mix(uHaze0, light, smoothstep(-0.5, 5.0, up));
+    // The mountains (models/drive/world/mountains.py). None in the north: there is the open sea
+    float rise = (up - ${HILLS.low.toFixed(1)}) / ${(HILLS.high - HILLS.low).toFixed(1)};
+    // Below their foot the land goes on, or the end of the world would be a white strip
+    if (rise < 1.0) {
+      vec4 hill = textureLod(uHills, vec2(at.x, max(rise, 0.06)), 0.0);
+      float north = -way.z / max(length(way.xz), 0.001);
+      light = mix(light, hill.rgb * hill.rgb * 2.0, hill.a * (1.0 - smoothstep(-0.05, 0.1, north)));
+    }
+    return mix(light, vec3(dot(light, vec3(0.2126, 0.7152, 0.0722))) * vec3(1.03, 1.0, 0.94), calm);
+  }`;
+
+const SKY = /* glsl */ `
+  varying vec3 vWay;
+  uniform float uCalm;
+  uniform vec3 uGround;
+  uniform float uSunShare;
+  ${SKY_LIGHT}
+  void main() {
+    vec3 way = normalize(vWay), light = skyLight(way, 0.0);
+    float up = asin(clamp(way.y, -1.0, 1.0)) / 3.14159265 * 180.0;
     // The sun: small and far brighter than anything else
     float toSun = dot(way, uSun);
     light += vec3(1.0, 0.93, 0.8) * (smoothstep(0.99995, 0.99999, toSun) * 90.0 + pow(max(toSun, 0.0), 900.0) * 1.6) * uSunShare;
-    // The mountains (models/drive/world/mountains.py)
-    float rise = (up - ${HILLS.low.toFixed(1)}) / ${(HILLS.high - HILLS.low).toFixed(1)};
-    if (rise > 0.0 && rise < 1.0) {
-      vec4 hill = textureLod(uHills, vec2(at.x, rise), 0.0);
-      light = mix(light, hill.rgb * hill.rgb * 2.0, hill.a);
-    }
-    // The light in the shade: also from clouds and land beyond the photo, so less blue
     light = mix(light, vec3(dot(light, vec3(0.2126, 0.7152, 0.0722))) * vec3(1.03, 1.0, 0.94), uCalm);
-    gl_FragColor = vec4(mix(light, uGround, 1.0 - smoothstep(-2.5, -0.2, up)), 1.0);
+    gl_FragColor = vec4(mix(light, uGround, 1.0 - smoothstep(-16.0, -9.0, up)), 1.0);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }`;
@@ -51,6 +62,9 @@ export class Sky {
   /** The light that comes from the whole sky into the shade. */
   readonly shade = new THREE.Color(0.36, 0.41, 0.48);
   readonly environment: THREE.Texture;
+  readonly haze = { color: HAZE, density: HAZE_DENSITY };
+  /** What SKY_LIGHT needs. */
+  readonly uniforms: { uSky: { value: THREE.Texture }; uHills: { value: THREE.Texture }; uHaze0: { value: THREE.Color }; uSun: { value: THREE.Vector3 } };
   private readonly dome: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial>;
   private readonly target: THREE.WebGLRenderTarget;
   private readonly pictures: THREE.Texture[];
@@ -65,8 +79,9 @@ export class Sky {
       one.wrapT = THREE.ClampToEdgeWrapping;
     }
     this.sun.set(Math.cos(SUN.up * DEGREE) * Math.cos(SUN.around * DEGREE), Math.sin(SUN.up * DEGREE), Math.cos(SUN.up * DEGREE) * Math.sin(SUN.around * DEGREE));
+    this.uniforms = { uSky: { value: picture }, uHills: { value: mountains }, uHaze0: { value: HAZE }, uSun: { value: this.sun } };
     this.dome = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 32), new THREE.ShaderMaterial({
-      uniforms: { uSky: { value: picture }, uHills: { value: mountains }, uHaze: { value: HAZE }, uGround: { value: HAZE.clone() }, uSun: { value: this.sun }, uSunShare: { value: 1 }, uCalm: { value: 0 } },
+      uniforms: { ...this.uniforms, uGround: { value: HAZE.clone() }, uSunShare: { value: 1 }, uCalm: { value: 0 } },
       vertexShader: "varying vec3 vWay;\nvoid main() { vWay = position; vec4 at = projectionMatrix * vec4(mat3(viewMatrix) * position, 1.0); gl_Position = at.xyww; }",
       fragmentShader: SKY, side: THREE.BackSide, depthWrite: false,
     }));

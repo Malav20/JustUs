@@ -8,9 +8,9 @@ import { CIRCUIT } from "../src/drive/rules/circuit.ts";
 import { Ground } from "../src/drive/rules/ground.ts";
 import { VERGE } from "../src/drive/rules/roads.ts";
 import { corners } from "../src/drive/rules/trackside.ts";
-import { follow, makeWorld, surfaceOf } from "./drive.mjs";
+import { bakedLand, follow, makeWorld, surfaceOf } from "./drive.mjs";
 
-const ground = new Ground(CIRCUIT), shapes = makeShapes(ground);
+const ground = new Ground(CIRCUIT), shapes = makeShapes(ground, await bakedLand());
 const [course] = ground.roads;
 const world = makeWorld();
 new LandBodies(world, ground, shapes);
@@ -115,6 +115,8 @@ test("nothing solid stands on a road or a kerb", () => {
   for (const { x, z, size, heading } of shapes.solids) for (const side of [-0.5, 0, 0.5]) {
     const at = { x: x + Math.sin(heading) * size.z * side, z: z + Math.cos(heading) * size.z * side };
     const spot = ground.nearest(at.x, at.z);
+    // In the north there are rails right beside the road, and a barrier in the middle of the highway (north.test.mjs)
+    if (["highway", "coast", "pass"].includes(spot?.road.id)) continue;
     assert.ok(!spot || Math.abs(spot.across) - spot.half > 1.2, `${at.x.toFixed(0)}, ${at.z.toFixed(0)}`);
   }
 });

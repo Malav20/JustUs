@@ -19,6 +19,9 @@ import { Play, type PlayDash, type PlayState } from "./play/play";
 import { findCar, type CarId } from "./rules/cars";
 import { Ground, type Place } from "./rules/ground";
 import { CIRCUIT } from "./rules/circuit";
+import { SEA, inlandAt } from "./rules/coast";
+import { readLand, type BakedLand, type Decoder } from "./rules/land-file";
+import type { PlaceId } from "./rules/starts";
 import type { Best } from "./rules/records";
 import { DriveSound } from "./sound/drive-sound";
 import { VIEWS, DriveCamera, type ViewId } from "./view/cameras";
@@ -30,8 +33,6 @@ import { Scenery } from "./world/scenery";
 import { Sky } from "./world/sky";
 import { TyreMarks } from "./world/tyre-marks";
 
-/** Where to drive: they are one world, with a road between them. */
-export type PlaceId = "circuit" | "city";
 export interface CarChoice { car: CarId; paint: string }
 export interface DriveSettings { help: Help; isManual: boolean; view: ViewId }
 
@@ -109,6 +110,12 @@ async function loadPhysics(): Promise<PhysicsWorld> {
   return new PhysicsWorld(await init());
 }
 
+async function loadLand(): Promise<BakedLand> {
+  const [{ MeshoptDecoder }, file] = await Promise.all([import("three/addons/libs/meshopt_decoder.module.js"), fetch("/drive/ground/land.bin")]);
+  if (!file.ok) throw new Error(`The land didn't load: ${file.status}`);
+  return readLand(await file.arrayBuffer(), MeshoptDecoder as unknown as Decoder);
+}
+
 export async function startDrive(canvas: HTMLCanvasElement, options: DriveOptions): Promise<Drive> {
   const { isTouch, isPhone } = options;
   const isRich = !isTouch;
@@ -118,17 +125,17 @@ export async function startDrive(canvas: HTMLCanvasElement, options: DriveOption
   renderer.toneMappingExposure = 1.25;
   useToneCurve(renderer);
   // near and mid: metres up to where trees are whole models, and light ones
-  const quality = isPhone ? { shadowSize: 1024, shadowReach: 60, forest: { share: 0.3, near: 0, mid: 55, isRich, shadows: 0 }, props: { near: 0, far: 260, shadows: 0 }, grass: [], tyres: { puffs: 90, marks: 900 } }
-    : isTouch ? { shadowSize: 1536, shadowReach: 110, forest: { share: 0.55, near: 0, mid: 110, isRich, shadows: 70 }, props: { near: 12, far: 450, shadows: 110 }, grass: [{ reach: 26, from: 0, per: 3, cards: 2, wide: 0.42 }], tyres: { puffs: 170, marks: 2500 } }
-      : { shadowSize: 3072, shadowReach: 210, forest: { share: 1, near: 85, mid: 190, isRich, shadows: 150 }, props: { near: 45, far: 800, shadows: 210 }, grass: [{ reach: 20, from: 0, per: 11, cards: 3, wide: 0.34 }, { reach: 70, from: 19, per: 2.6, cards: 2, wide: 0.7 }], tyres: { puffs: 460, marks: 9000 } };
+  const quality = isPhone ? { shadowSize: 1024, shadowReach: 60, forest: { share: 0.3, near: 0, mid: 55, isRich, shadows: 0 }, props: { near: 0, far: 260, shadows: 0 }, grass: [], sea: { rings: 70, sectors: 90 }, tyres: { puffs: 90, marks: 900 } }
+    : isTouch ? { shadowSize: 1536, shadowReach: 110, forest: { share: 0.55, near: 0, mid: 110, isRich, shadows: 70 }, props: { near: 12, far: 450, shadows: 110 }, grass: [{ reach: 26, from: 0, per: 3, cards: 2, wide: 0.42 }], sea: { rings: 100, sectors: 140 }, tyres: { puffs: 170, marks: 2500 } }
+      : { shadowSize: 3072, shadowReach: 210, forest: { share: 1, near: 85, mid: 190, isRich, shadows: 150 }, props: { near: 45, far: 800, shadows: 210 }, grass: [{ reach: 20, from: 0, per: 11, cards: 3, wide: 0.34 }, { reach: 70, from: 19, per: 2.6, cards: 2, wide: 0.7 }], sea: { rings: 190, sectors: 260 }, tyres: { puffs: 460, marks: 9000 } };
 
   const loaded = { pictures: 0, cars: 0 }, sharpest = Math.min(isPhone ? 4 : 8, renderer.capabilities.getMaxAnisotropy());
   const progress = (what: keyof typeof loaded) => (share: number) => { loaded[what] = share; options.onProgress(loaded.pictures * 0.5 + loaded.cars * 0.3); };
-  const [physics, pictures, models, trees, props, cityPictures] = await Promise.all([loadPhysics(), loadPictures({ isSmall: isPhone, isRich, hasGrass: !isPhone, sharpness: sharpest }, progress("pictures")), loadCars(isPhone ? "phone" : isTouch ? "tablet" : "pc", sharpest, progress("cars")), loadTrees(isRich, sharpest), loadProps(isRich, sharpest), loadCityPictures(isRich, sharpest)]);
+  const [physics, pictures, models, trees, props, cityPictures, baked] = await Promise.all([loadPhysics(), loadPictures({ isSmall: isPhone, isRich, hasGrass: !isPhone, sharpness: sharpest }, progress("pictures")), loadCars(isPhone ? "phone" : isTouch ? "tablet" : "pc", sharpest, progress("cars")), loadTrees(isRich, sharpest), loadProps(isRich, sharpest), loadCityPictures(isRich, sharpest), loadLand()]);
   const pause = () => new Promise((done) => setTimeout(done, 0)); // lets the page breathe
   const ground = new Ground(CIRCUIT);
   await pause();
-  const shapes = makeShapes(ground);
+  const shapes = makeShapes(ground, baked);
   await pause();
   const land = new LandBodies(physics, ground, shapes);
   options.onProgress(0.88);
@@ -136,7 +143,7 @@ export async function startDrive(canvas: HTMLCanvasElement, options: DriveOption
 
   const scene = new THREE.Scene();
   const sky = new Sky(renderer, scene, pictures.sky, quality);
-  const scenery = new Scenery(scene, ground, shapes, pictures.ground, pictures.lands, trees, props, cityPictures, land, physics, quality);
+  const scenery = new Scenery(scene, ground, shapes, pictures.ground, pictures.lands, pictures.sea, baked.heights, sky, trees, props, cityPictures, land, physics, quality);
   const tyres = new TyreMarks(scene, pictures.smoke, sky, (x, y, z) => physics.surfaceAt(x, y, z), quality.tyres);
   const view = new DriveCamera();
   view.view = options.settings.view;
@@ -148,7 +155,7 @@ export async function startDrive(canvas: HTMLCanvasElement, options: DriveOption
   // ── your car ──────────────────────────────────────────────────────────────
   // Where you start depends on your ID, so that two rarely stand on one spot
   const { city } = ground, own = parseInt(options.id.slice(0, 4), 36);
-  const starts: Record<PlaceId, Place["starts"]> = { circuit: ground.place.starts, city: city?.starts ?? ground.place.starts };
+  const { starts: grid, more } = ground.place, starts: Record<PlaceId, Place["starts"]> = { circuit: grid, city: city?.starts ?? grid, coast: more?.coast ?? grid, mountain: more?.mountain ?? grid };
   let place = options.place, start = starts[place][own % starts[place].length];
   let choice = options.choice;
   const mirror = isRich && renderer.extensions.has("EXT_color_buffer_float") ? new Mirror(renderer, scene, {
@@ -298,7 +305,7 @@ export async function startDrive(canvas: HTMLCanvasElement, options: DriveOption
   resize();
 
   const dash: Dash = { speed: 0, rpm: 800, redline: 7200, gear: 1, abs: false, traction: false, stability: false, gas: 0, brake: 0, steer: 0, x: 0, z: 0, heading: 0, others: [], play: play.dash, friend: null };
-  let shift = { x: 0, y: 0 }, brakeLight = 0, turnedOverFor = 0;
+  let shift = { x: 0, y: 0 }, brakeLight = 0, turnedOverFor = 0, inSeaFor = 0;
 
   const frame = (dt: number) => {
     input.drive(dt, body.controls, body.speed, play.isDrag ? { ...settings, isManual: true } : settings);
@@ -326,6 +333,7 @@ export async function startDrive(canvas: HTMLCanvasElement, options: DriveOption
     // Only a crash changes the speed this much in one step
     if (isDriving && body.hardest > HIT) sound.hit((body.hardest - HIT) * 0.03);
     body.hardest = 0;
+    sound.shore = body.position.z < -900 ? Math.max(0, 1 - Math.max(0, inlandAt(body.position.x, body.position.z)) / 260) ** 2 : 0;
     sound.update(dt, body, view.view, isDriving, input.hasHorn, view.camera, others);
     const near = drivers.nearest(body.position);
     if (near) {
@@ -341,6 +349,9 @@ export async function startDrive(canvas: HTMLCanvasElement, options: DriveOption
       ...body.isHelping, x: body.position.x, z: body.position.z, heading: Math.atan2(body.ahead.x, body.ahead.z),
     });
     turnedOverFor = isDriving && body.up.y < 0.35 && body.velocity.lengthSq() < 9 ? turnedOverFor + dt : 0;
+    // Whoever drives into the sea gets back onto the road
+    inSeaFor = isDriving && body.position.y < SEA - 0.9 && inlandAt(body.position.x, body.position.z) < 0 ? inSeaFor + dt : 0;
+    if (inSeaFor > 1.2) { inSeaFor = 0; reset(); }
     const needsReset = turnedOverFor > UPSIDE_DOWN_S || body.position.y < -40;
     if (needsReset !== screen.read().needsReset) screen.show({ needsReset });
   };

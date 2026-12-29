@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import type { ReactNode } from "react";
-import type { CarChoice, PlaceId } from "@/drive/engine";
+import type { CarChoice } from "@/drive/engine";
+import { PLACES, type PlaceId } from "@/drive/rules/starts";
 import type { Help } from "@/drive/physics/car";
 import type { ViewId } from "@/drive/view/cameras";
 import { CarPicker } from "./CarPicker";
@@ -45,10 +46,10 @@ export function Menu({ settings, onSettings, choice, onChoice, isTouch, callVolu
           <div className="space-y-4">
             <div role="group" aria-label="Go to">
               <p className="mb-1.5 text-sm text-slate-300">Go to</p>
-              <div className="flex gap-2">
-                {([["circuit", "Circuit"], ["city", "City"]] as const).map(([id, text]) => <button key={id} type="button" onClick={() => onPlace(id)} className="min-h-[44px] flex-1 rounded-xl bg-white/10 px-2 text-[15px] font-semibold hover:bg-white/20">{text}</button>)}
+              <div className="grid grid-cols-2 gap-2">
+                {PLACES.map(([id, text]) => <button key={id} type="button" onClick={() => onPlace(id)} className="min-h-[44px] flex-1 rounded-xl bg-white/10 px-2 text-[15px] font-semibold hover:bg-white/20">{text}</button>)}
               </div>
-              <p className="mt-1.5 text-sm text-slate-400">Or drive there: a tunnel joins the two.</p>
+              <p className="mt-1.5 text-sm text-slate-400">Or drive there: roads join them all.</p>
             </div>
             <Pick label="Help" value={settings.help} options={[["easy", "Easy"], ["sport", "Sport"], ["off", "Off"]]} onPick={(help) => set({ help })} note={HELPS[settings.help]} />
             <Pick label="Gears" value={settings.isManual ? "manual" : "auto"} options={[["auto", "Automatic"], ["manual", "Manual"]]} onPick={(gears) => set({ isManual: gears === "manual" })} />

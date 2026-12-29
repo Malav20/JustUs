@@ -67,12 +67,14 @@ export class DriveSound {
   private echo: GainNode | null = null;
   /** How deep in a tunnel you are, from 0 to 1. */
   shelter = 0;
+  /** How close the sea is, from 0 to 1. */
+  shore = 0;
   private isReady = false;
   private recordings: Recordings | null = null;
   private noise: AudioBuffer | null = null;
   private mine: { car: CarId; engine: Engine } | null = null;
   private readonly others = new Map<SeenCar, { car: CarId; engine: Engine; distance: number }>();
-  private hiss: Record<"squeal" | "squealHigh" | "road" | "wind" | "stones", { gain: GainNode; tone: BiquadFilterNode }> | null = null;
+  private hiss: Record<"squeal" | "squealHigh" | "road" | "wind" | "stones" | "waves" | "surf", { gain: GainNode; tone: BiquadFilterNode }> | null = null;
   private readonly listeners = new AbortController();
   private lastHitAt = 0;
 
@@ -110,7 +112,7 @@ export class DriveSound {
       const noise = context.createBuffer(1, context.sampleRate * 3, context.sampleRate), samples = noise.getChannelData(0);
       for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
       this.noise = noise;
-      this.hiss = { squeal: this.rush("bandpass", 880, 9), squealHigh: this.rush("bandpass", 1320, 12), road: this.rush("lowpass", 240, 0.5), wind: this.rush("bandpass", 600, 0.45), stones: this.rush("bandpass", 1900, 0.8) };
+      this.hiss = { squeal: this.rush("bandpass", 880, 9), squealHigh: this.rush("bandpass", 1320, 12), road: this.rush("lowpass", 240, 0.5), wind: this.rush("bandpass", 600, 0.45), stones: this.rush("bandpass", 1900, 0.8), waves: this.rush("lowpass", 320, 0.4), surf: this.rush("bandpass", 2300, 0.35) };
       await context.audioWorklet.addModule("/drive/engine-voice.js");
       if (!this.listeners.signal.aborted) this.isReady = true;
     } catch (error) {
@@ -219,6 +221,10 @@ export class DriveSound {
     set("squealHigh", slide * slide * 0.8, 1180 + speed * 7);
     set("road", Math.min(1, speed / 45) * 0.3 + rough * Math.min(1, speed / 14) * 0.5, 170 + speed * 5);
     set("wind", Math.min(1, speed / 80) ** 2 * 0.5, 420 + speed * 9);
+    // Waves break one after the other, a deep roar first, and then the hiss of the foam
+    const roll = (at: number) => Math.max(0, Math.sin((Date.now() / 1000) * at)) ** 2;
+    set("waves", this.shore * (0.16 + 0.42 * Math.max(roll(0.42), roll(0.31) * 0.8)), 260 + 160 * roll(0.42));
+    set("surf", this.shore * (0.025 + 0.11 * Math.max(roll(0.42) * roll(0.4), roll(0.31) * 0.7)), 1900 + 900 * roll(0.36));
     set("stones", Math.min(0.6, stones), 1500 + speed * 12);
 
     // ── the others ──────────────────────────────────────────────────────────
