@@ -80,7 +80,8 @@ video call as everything else. So far there is a race circuit of 3.8 km in the w
 - **Two cars at speed:** each device drives its own car and reports it 20 times a second. `rules/guess.ts` works out
   where the other one is by now, and `physics/other-car.ts` makes it solid, so that both share a crash.
 - **Engine sounds** are recordings of real cars from Freesound: a [Porsche 911 Carrera S](https://freesound.org/people/mrpeet/sounds/148780/)
-  by mrpeet (CC BY-NC 4.0, so **not for commercial use**), a [BMW M3](https://freesound.org/people/ikbenraar/sounds/415276/) by ikbenraar
+  by mrpeet (CC BY-NC 4.0, so **not for commercial use**), a [Porsche 911](https://freesound.org/people/jerry.berumen/sounds/772802/) idling
+  and revving up by jerry.berumen (CC BY 4.0), a [BMW M3](https://freesound.org/people/ikbenraar/sounds/415276/) by ikbenraar
   (CC BY 4.0) and a [BMW M4](https://freesound.org/people/Andreabarata/sounds/335345/) at idle by Andreabarata (CC0).
   `models/drive/engine-sounds.py` makes one run through all engine speeds of each, and `public/drive/engine-voice.js` plays them
   in step with the engine. The originals aren't in the repository.

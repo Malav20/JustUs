@@ -1,9 +1,9 @@
-"""Makes the engine sounds in public/drive/sound from three recordings of real cars.
+"""Makes the engine sounds in public/drive/sound from four recordings of real cars.
 
     python -P engine-sounds.py <folder with the recordings> <folder to write to>
 
 The recordings (Freesound, not in the repository; see README.md for who made them):
-    148780 a Porsche 911 Carrera S, 415276 a BMW M3, 335345 a BMW M4 at idle
+    148780 a Porsche 911 Carrera S, 772802 a Porsche 911 idling and revving up, 415276 a BMW M3, 335345 a BMW M4 at idle
 
 Every car gets two runs through its engine speeds: "pull" (foot on the gas) and "coast" (foot off it). A run is
 put together from the best stretches of a recording. The engine is followed turn by turn, so that stretches
@@ -126,43 +126,6 @@ def shape(sound, change):
     return fftconvolve(sound, ring, "same")
 
 
-def low_end(stretch, seconds=9.0):
-    """An engine speed that was never recorded: the tone of a recorded stretch, rung by slower firings."""
-    rng = np.random.default_rng(911)
-    n = int(seconds * RATE)
-    share = np.linspace(0, 1, n)
-    rpm = IDLE * 0.97 + 60 * np.minimum(1, share / 0.3) + (2560 - IDLE * 0.97 - 60) * np.maximum(0, (share - 0.3) / 0.7) ** 1.3
-    cycles = np.cumsum(rpm / 120 / RATE)
-    # Its tone without its pitch: the smooth shape of the spectrum, as a ring that begins at once
-    size, body = 16384, stretch.sound[2000:-2000]
-    power = np.mean([np.abs(np.fft.rfft(body[a:a + size] * np.hanning(size))) ** 2 for a in range(0, len(body) - size, size // 4)], 0)
-    hz = np.arange(len(power)) * RATE / size
-    even = np.array([power[(hz >= f * 0.8 - 45) & (hz <= f * 1.25 + 45)].mean() for f in hz[1:1200]])
-    level = np.log(np.concatenate([[even[0]], even, smooth(power, 60)[1200:]])) / 2
-    cepstrum = np.fft.irfft(level)
-    cepstrum[1:size // 2] *= 2
-    cepstrum[size // 2 + 1:] = 0
-    ring = np.fft.irfft(np.exp(np.fft.rfft(cepstrum)))[:6000] * np.linspace(1, 0, 6000) ** 2
-    # The six cylinders are never quite alike, and each firing is a little different
-    alike = np.array([1, 0.82, 1.12, 0.9, 1.06, 0.84])
-    fires = np.zeros(n)
-    firing = np.floor(cycles * 6)
-    for k, at in enumerate(np.flatnonzero(np.diff(firing) > 0)):
-        fires[min(n - 1, max(0, at + int(rng.normal(0, 10))))] = alike[k % 6] * rng.normal(1, 0.07)
-    after = (cycles * 6) % 1
-    gas = rng.normal(0, 1, n) * np.exp(-after * 3) * 0.016
-    sound = fftconvolve(fires + gas, ring)[:n]
-    # A slow engine is duller
-    dull = smooth(sound, RATE / 2 / np.pi / 650)
-    blend = np.clip((rpm - 900) / 1500, 0, 1)
-    sound = dull * (1 - blend) + sound * blend
-    made = object.__new__(Stretch)
-    made.sound = np.pad(sound, 2000)
-    made.cycles, made.long, made.slip = cycles - cycles[0], cycles[-1] - cycles[0], 0
-    made.rpm_of = lambda c: np.interp(c, made.cycles, rpm)
-    return made
-
-
 def loudness(rpm):
     """How loud a run should be, in dB: an idling engine is quiet, one at the limit is not."""
     return np.interp(rpm, [IDLE, 1800, 3500, 5500, 7300], [-29, -23.5, -19.5, -17, -15.5])
@@ -250,12 +213,17 @@ def main():
     os.makedirs(out, exist_ok=True)
     for old in glob.glob(os.path.join(out, "*.flac")):
         os.remove(old)
-    porsche, m3, m4 = (load(raw, number) for number in (148780, 415276, 335345))
+    porsche, standing, m3, m4 = (load(raw, number) for number in (148780, 772802, 415276, 335345))
     runs = {}
 
     # ── Porsche ──────────────────────────────────────────────────────────────
     quiet = Stretch(porsche, [(9.8, 2540), (11.5, 2870), (12.6, 3250)])
-    parts = level([low_end(quiet), quiet, Stretch(porsche, [(17.0, 3320), (18.15, 3750)]), Stretch(porsche, [(2.6, 4680), (4.05, 5770)]), Stretch(porsche, [(21.4, 5660), (23, 6430), (25.3, 7450)])])
+    low = [Stretch(standing, [(4.0, 700), (8.4, 703)], 0.06), Stretch(standing, [(27.62, 760), (28.06, 1230), (28.68, 1870), (29.24, 2600), (29.8, 3230)])]
+    for s in reversed(low):
+        match(s, quiet if s is low[1] else low[1])
+    idling = low[0]
+    idling.rpm_of = lambda c: IDLE * 0.97 + 60 * c / idling.long
+    parts = level([*low, quiet, Stretch(porsche, [(17.0, 3320), (18.15, 3750)]), Stretch(porsche, [(2.6, 4680), (4.05, 5770)]), Stretch(porsche, [(21.4, 5660), (23, 6430), (25.3, 7450)])])
     runs["porsche", "pull"] = join(parts)
     # It was recorded without gas only near the limit. What the gas changes there is taken from the whole run
     off, on = porsche[int(31.95 * RATE):int(33.3 * RATE)], porsche[int(23.9 * RATE):int(25.25 * RATE)]
