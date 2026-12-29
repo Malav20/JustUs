@@ -79,7 +79,11 @@ video call as everything else. So far there is a race circuit of 3.8 km in the w
   installed, so it is separate from `npm test`.
 - **Two cars at speed:** each device drives its own car and reports it 20 times a second. `rules/guess.ts` works out
   where the other one is by now, and `physics/other-car.ts` makes it solid, so that both share a crash.
-- **`public/drive/engine-voice.js`** works out the engine sounds from the firing of the cylinders. There are no recordings.
+- **Engine sounds** are recordings of real cars from Freesound: a [Porsche 911 Carrera S](https://freesound.org/people/mrpeet/sounds/148780/)
+  by mrpeet (CC BY-NC 4.0, so **not for commercial use**), a [BMW M3](https://freesound.org/people/ikbenraar/sounds/415276/) by ikbenraar
+  (CC BY 4.0) and a [BMW M4](https://freesound.org/people/Andreabarata/sounds/335345/) at idle by Andreabarata (CC0).
+  `models/drive/engine-sounds.py` makes one run through all engine speeds of each, and `public/drive/engine-voice.js` plays them
+  in step with the engine. The originals aren't in the repository.
 - **Full screen** (`components/drive/fullscreen.ts`) comes with the tap on Drive. An iPhone doesn't allow it, so there
   the game offers to be added to the Home Screen.
 - **To try it alone:** in development, `/drive?pair=1` shows two players side by side, `/drive?touch` the controls of a

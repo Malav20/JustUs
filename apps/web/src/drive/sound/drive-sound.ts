@@ -1,18 +1,19 @@
-// Everything you hear: the engines, tyres, wind, kerbs, crashes and the horn. All of it is worked out
-// here, without recordings. The engines themselves are in public/drive/engine-voice.js.
+// Everything you hear: the engines, tyres, wind, kerbs, crashes and the horn. The engines are recordings of
+// real cars, which public/drive/engine-voice.js plays at any engine speed. All the rest is worked out here.
 
 import type { CarBody } from "../physics/car";
 import type { CarId } from "../rules/cars";
-import { findCar } from "../rules/cars";
 import type { ViewId } from "../view/cameras";
 import type { Driver } from "../net/drivers";
 import type * as THREE from "three";
+import { Recordings } from "./recordings";
+import type { Recording } from "./recordings";
 
 const HEARD_M = 260;
 const SOUND_SPEED = 343;
 
 /** What an engine does at the moment. */
-interface Running { rpm: number; gas: number; boost: number; redline: number; isFar: boolean }
+interface Running { rpm: number; gas: number; boost: number; redline: number; idle: number; isFar: boolean }
 
 class Engine {
   readonly level: GainNode;
@@ -22,8 +23,8 @@ class Engine {
   private readonly horn: GainNode;
   private readonly tones: OscillatorNode[];
 
-  constructor(private readonly context: AudioContext, out: AudioNode, car: CarId) {
-    this.voice = new AudioWorkletNode(context, "engine-voice", { numberOfInputs: 0, outputChannelCount: [2], processorOptions: { voice: findCar(car).engine.cylinders } });
+  constructor(private readonly context: AudioContext, out: AudioNode, recording: Recording) {
+    this.voice = new AudioWorkletNode(context, "engine-voice", { numberOfInputs: 0, outputChannelCount: [2], processorOptions: recording });
     this.level = context.createGain();
     this.level.gain.value = 0;
     this.soft = context.createBiquadFilter();
@@ -64,6 +65,7 @@ export class DriveSound {
   private context: AudioContext | null = null;
   private out: GainNode | null = null;
   private isReady = false;
+  private recordings: Recordings | null = null;
   private noise: AudioBuffer | null = null;
   private mine: { car: CarId; engine: Engine } | null = null;
   private readonly others = new Map<Driver, { car: CarId; engine: Engine; distance: number }>();
@@ -94,6 +96,7 @@ export class DriveSound {
     try {
       const context = new AudioContext();
       this.context = context;
+      this.recordings = new Recordings(context);
       const press = context.createDynamicsCompressor(); // two engines, tyres and a crash at once stay clean
       press.threshold.value = -14;
       press.ratio.value = 5;
@@ -145,16 +148,17 @@ export class DriveSound {
 
   /** Once a frame. car: which one the body is. */
   update(dt: number, body: CarBody, view: ViewId, isDriving: boolean, hasHorn: boolean, camera: THREE.Camera, drivers: Iterable<Driver>) {
-    const { context, out, hiss } = this;
-    if (!context || !out || !this.isReady || !hiss || context.state !== "running") return;
-    const id = body.spec.id, now = context.currentTime, { redline } = body.spec.engine;
+    const { context, out, hiss, recordings } = this;
+    if (!context || !out || !this.isReady || !hiss || !recordings || context.state !== "running") return;
+    const id = body.spec.id, now = context.currentTime, { redline, idle } = body.spec.engine;
     if (this.mine?.car !== id) {
       this.mine?.engine.stop();
-      this.mine = { car: id, engine: new Engine(context, out, id) };
+      const recording = recordings.of(id);
+      this.mine = recording && { car: id, engine: new Engine(context, out, recording) };
     }
     const isInside = view === "inside";
-    this.mine.engine.update(
-      { rpm: body.rpm, gas: body.gas, boost: body.gas * Math.min(1, body.rpm / 3200), redline, isFar: false },
+    this.mine?.engine.update(
+      { rpm: body.rpm, gas: body.gas, boost: body.gas * Math.min(1, body.rpm / 3200), redline, idle, isFar: false },
       { loud: (isDriving ? 0.85 : 0.3) * (isInside ? 0.8 : 1), tone: isInside ? 1700 : 7500, side: 0, hasHorn },
     );
 
@@ -193,7 +197,10 @@ export class DriveSound {
       let known = this.others.get(driver);
       if (known?.car !== theirs.id) {
         known?.engine.stop();
-        this.others.set(driver, (known = { car: theirs.id, engine: new Engine(context, out, theirs.id), distance: 0 }));
+        this.others.delete(driver);
+        const recording = recordings.of(theirs.id);
+        if (!recording) continue; // still loading
+        this.others.set(driver, (known = { car: theirs.id, engine: new Engine(context, out, recording), distance: 0 }));
       }
       const distance = camera.position.distanceTo(driver.position);
       // Higher when it comes, lower when it goes
@@ -204,7 +211,7 @@ export class DriveSound {
       const side = right.dot(driver.position.clone().sub(camera.position)) / Math.max(3, distance);
       const isFar = distance > HEARD_M || driver.isAway;
       known.engine.update(
-        { rpm: state.rpm * bent, gas: state.gas, boost: state.gas * Math.min(1, state.rpm / 3200), redline: theirs.engine.redline, isFar },
+        { rpm: state.rpm * bent, gas: state.gas, boost: state.gas * Math.min(1, state.rpm / 3200), redline: theirs.engine.redline, idle: theirs.engine.idle, isFar },
         { loud: isFar ? 0 : (0.8 / (1 + (distance / 9) ** 1.4)) * muffled, tone: Math.max(700, (isInside ? 2200 : 8000) / (1 + distance / 60)), side: Math.max(-0.8, Math.min(0.8, side)), hasHorn: state.hasHorn },
       );
     }
