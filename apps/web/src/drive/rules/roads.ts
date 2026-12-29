@@ -154,9 +154,9 @@ export class Road {
       const kerb = new Float64Array(count), gravel = new Float64Array(count);
       for (let i = 0; i < count; i++) {
         const inwards = side ? -this.curve[i] : this.curve[i];
-        if (inwards > 1 / 150) for (let k = -4; k <= 4; k++) kerb[this.step(i, k)] = 1;
-        if (-inwards > 1 / 150) for (let k = 2; k <= 16; k++) kerb[this.step(i, k)] = 1;
-        if (-inwards > 1 / 110) for (let k = -8; k <= 14; k++) gravel[this.step(i, k)] = 1;
+        if (inwards > 1 / 220) for (let k = -4; k <= 4; k++) kerb[this.step(i, k)] = 1;
+        if (-inwards > 1 / 220) for (let k = 2; k <= 16; k++) kerb[this.step(i, k)] = 1;
+        if (-inwards > 1 / 210) for (let k = -10; k <= 18; k++) gravel[this.step(i, k)] = 1;
       }
       this.kerb[side].set(this.blur(kerb, 2));
       this.gravel[side].set(this.blur(gravel, 9));

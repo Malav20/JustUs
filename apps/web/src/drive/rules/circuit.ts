@@ -1,7 +1,9 @@
-// The race circuit: about 4 km through a wooded valley, driven clockwise. The straight with the pits and
-// the stand lies in the south, the track climbs to a ridge in the east and drops back through fast bends.
+// The race circuit: a good 4 km through a wooded valley, driven clockwise and made for overtaking. A long
+// straight with the pits and the stand, a climb to a ridge, a second straight down to a hairpin, fast esses
+// through the valley, and a quick last corner.
 
 import type { Place } from "./ground.ts";
+import { trackThrough, type Corner } from "./line.ts";
 
 const MIDDLE = 235; // the points below count from the straight, the place from its middle
 
@@ -12,6 +14,30 @@ function hills(x: number, z: number): number {
   const inside = 5 + 0.011 * (x - 100) + 2.2 * wave(340, 0.5, 0.8) * wave(290, 2.0, 0.4) + 0.8 * wave(130, 2.7, 1.4) * wave(150, 1.0, 0.3);
   return inside + far * far * (3 - 2 * far) * (46 + 20 * wave(820, 0.6, 1.9) + 13 * wave(430, 2.2, 0.5) + 5 * wave(190, 1.2, 2));
 }
+
+// Where the straights would meet, in the order you drive
+const CORNERS: Corner[] = [
+  // Start and finish: more than a kilometre, level in front of the pits
+  { x: -400, z: 0, y: 0, width: 16 }, { x: 420, z: 0, y: 0, width: 16 },
+  // The first corner: from almost 300 km/h down to 100, uphill
+  { x: 628, z: 0, radius: 52, y: 4.5, width: 16 },
+  // A fast left up to the ridge, and round the top
+  { x: 600, z: 178, radius: 120, y: 9 },
+  { x: 742, z: 330, radius: 62, y: 16.5 },
+  { x: 612, z: 492, radius: 78, y: 17 },
+  // The second straight, downhill, to the hairpin: the best place to overtake
+  { x: 250, z: 492, y: 10 },
+  { x: -86, z: 492, radius: 27, y: 4.6, width: 16 },
+  // Up through the esses, left, right and left, each faster than the one before
+  { x: -34, z: 330, radius: 46, y: 4.4 },
+  { x: -262, z: 268, radius: 95, y: 5 },
+  { x: -418, z: 414, radius: 120, y: 8 },
+  // Braking into the bend at the woods, and back down
+  { x: -640, z: 446, radius: 58, y: 9.4 },
+  { x: -588, z: 214, radius: 190, y: 5 },
+  // The last corner, long and fast, on to the straight
+  { x: -668, z: 0, radius: 84, y: 0.6, width: 16 },
+];
 
 const track = ([x, z, y, width]: number[]) => ({ x, z: z - MIDDLE, y, width });
 
@@ -33,20 +59,8 @@ export const CIRCUIT: Place = {
   clearings: [{ x: -20, z: -38 - MIDDLE, wide: 640, deep: 56 }, { x: 40, z: 190 - MIDDLE, wide: 480, deep: 110 }],
   roads: [
     {
-      id: "circuit", kind: "track", isClosed: true, width: 13,
-      points: [
-        // Start and finish
-        [-430, 0, 0, 14], [-250, 0, 0, 14], [-60, 0, 0, 14], [130, 0, 0, 14], [300, 0, 0.4, 14], [440, 0, 2.2, 14],
-        // First bend: hard braking uphill, then left up to the ridge
-        [528, 14, 4], [572, 62, 5.4], [582, 128, 7.4], [612, 190, 10.4], [672, 236, 13.6], [716, 300, 16.4],
-        // Around the top, blind, and down again
-        [708, 378, 18.4], [646, 430, 19.2], [560, 436, 18.4], [462, 408, 15.8], [362, 396, 12.4], [268, 420, 9],
-        // Fast bends in the valley
-        [186, 462, 6.4], [96, 462, 4.8], [22, 414, 4], [-62, 384, 4], [-150, 412, 5], [-232, 462, 7], [-328, 484, 9.4],
-        [-432, 478, 11], [-522, 430, 11.2], [-556, 344, 10], [-514, 268, 8], [-426, 246, 6.2],
-        // The hairpin, and the last bend back to the straight
-        [-344, 240, 4.8], [-284, 204, 3.6], [-296, 148, 2.6], [-372, 128, 1.8], [-478, 130, 1], [-570, 116, 0.4], [-610, 62, 0], [-572, 10, 0], [-510, 0, 0, 14],
-      ].map(track),
+      id: "circuit", kind: "track", isClosed: true, width: 15,
+      points: trackThrough(CORNERS.map(({ z, ...corner }) => ({ ...corner, z: z - MIDDLE })), 15),
     },
     {
       id: "pits", kind: "street", isClosed: false, width: 11,
