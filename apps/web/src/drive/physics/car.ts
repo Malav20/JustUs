@@ -68,7 +68,15 @@ const TURN_IN = 0.1; // seconds until most of a turn is there
  * the whole share: like the wings and fins of a racing car, but without squeezing the springs. Real road cars
  * don't have it. Without it, fast bends feel as if the car hardly turned. */
 const FAST = { from: 14, over: 42, share: 1.3 };
-const moreAt = (speed: number) => FAST.share * Math.max(0, Math.min(1, (speed - FAST.from) / FAST.over));
+/** Slowly it holds a little more too, so that it can turn round on the road. */
+const SLOW_SHARE = 0.3;
+const moreAt = (speed: number) => Math.max(SLOW_SHARE * Math.min(1, speed / 6), FAST.share * Math.min(1, (speed - FAST.from) / FAST.over));
+/** Turning round, in m/s. With the wheel all the way round the gas alone doesn't take it past "hold", because
+ * then the bend would get wider and wider. Above "until" it is a fast bend, and the gas is the driver's. */
+const ROUND = { hold: 7.5, until: 19 };
+/** With the handbrake and the wheel all the way round, below this speed (m/s) the car swings right round, at so
+ * many radians a second. Faster than that it only drifts, and never spins. */
+const SWING = { below: 21, turning: 2.7, catching: 0.7 };
 const TURN_HELP = 0.45; // radians of steering for each radian a second that is missing
 
 /** What the systems do. slip: how far the car may drift before they step in, in radians. front: how much of
@@ -130,6 +138,10 @@ export class CarBody implements Stepping {
   private slideTo = 0;
   private slide = 0;
   private slideFor = 0;
+  private isSwinging = false;
+  private pulledAt = 0;
+  /** Seconds since the last handbrake turn. */
+  private caught = Infinity;
   /** How fast its way bends to the right, in radians a second. */
   private bending = 0;
   private wayBefore = 0;
@@ -289,6 +301,8 @@ export class CarBody implements Stepping {
     if (gearbox.gear < 0) [gas, brake] = [brake, gas];
     if (gearbox.gear < 0 && speed > 14) gas = 0;
     this.brake = brake;
+    const lock = clamp((Math.abs(controls.steer) - 0.8) / 0.15, 0, 1);
+    if (help.turning && this.speed > 0 && controls.handbrake < 0.3 && !this.slideTo) gas *= 1 - 0.92 * lock * clamp((speed - ROUND.hold + 1) / 1.5, 0, 1) * clamp((ROUND.until - speed) / 2, 0, 1);
 
     const slide = this.updateSlide(dt, gas, brake);
 
@@ -420,6 +434,7 @@ export class CarBody implements Stepping {
   private updateSlide(dt: number, gas: number, brake: number): number {
     const { spec, controls, speed } = this, { angle, more, hold } = DRIFTS[controls.help];
     const isOnRoad = this.wheels.filter((wheel) => wheel.hasContact).length > 2;
+    if (this.swing(dt, isOnRoad)) return this.slide;
     const way = Math.atan2(this.velocity.x, this.velocity.z), bent = this.wayBefore - way;
     this.wayBefore = way;
     if (speed > 3) this.bending += (clamp(Math.atan2(Math.sin(bent), Math.cos(bent)) / dt, -3, 3) - this.bending) * Math.min(1, dt / 0.08);
@@ -445,6 +460,23 @@ export class CarBody implements Stepping {
     const turning = -missing * spec.mass * 1.75, { up } = this;
     this.world.bodies.AddTorque(this.id, this.vec(up.x * turning, up.y * turning, up.z * turning), this.world.kit.EActivation_Activate);
     return this.slide;
+  }
+
+  /** A handbrake turn: the tail comes all the way round, for as long as the handbrake and the wheel are held. */
+  private swing(dt: number, isOnRoad: boolean): boolean {
+    const { controls, up } = this, goes = Math.hypot(this.velocity.x, this.velocity.z), isPulled = controls.handbrake > 0.3;
+    if (!isPulled) this.pulledAt = goes; // what counts is how fast it was when the handbrake was pulled
+    const isHeld = isPulled && Math.abs(controls.steer) > 0.75 && isOnRoad;
+    this.isSwinging = isHeld && goes > 1.5 && (this.isSwinging || (this.pulledAt < SWING.below && this.speed > 3));
+    this.caught = this.isSwinging ? 0 : this.caught + dt;
+    // Let go, it stops turning where it points, even if it still rolls backwards
+    if (this.caught > SWING.catching || !isOnRoad) return false;
+    this.slide = 1;
+    this.slideTo = this.slideFor = 0;
+    const wanted = this.isSwinging ? Math.sign(controls.steer) * SWING.turning : controls.steer * 0.8;
+    const missing = clamp((wanted + this.spin.y) * 8, -9, 9), turning = -missing * this.spec.mass * 1.75;
+    this.world.bodies.AddTorque(this.id, this.vec(up.x * turning, up.y * turning, up.z * turning), this.world.kit.EActivation_Activate);
+    return true;
   }
 
   /** Runs inside the step, when Jolt knows where the wheels touch: works out what each tyre can hold. */
@@ -562,6 +594,8 @@ export class CarBody implements Stepping {
     this.joltWheels.forEach((wheel, i) => wheel.SetAngularVelocity(speed / (i < 2 ? this.spec.front : this.spec.rear).tyreRadius));
     this.gearbox.gear = 1;
     this.weak.for = 0;
+    this.pulledAt = speed;
+    this.caught = Infinity;
     while (this.gearbox.gear < this.spec.gears.length && this.gearbox.rpmAt(speed) > this.spec.engine.redline * 0.8) this.gearbox.gear++;
     this.controller.GetEngine().SetCurrentRPM(Math.max(this.spec.engine.idle, this.gearbox.rpmAt(speed)));
     [turn, none].forEach((thing) => kit.destroy(thing));
