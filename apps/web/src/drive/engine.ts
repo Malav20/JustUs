@@ -8,6 +8,7 @@ import { CarView, newPoses } from "./car/car-view";
 import { disposeCars, loadCars } from "./car/models";
 import { DriveInput, type Press } from "./input";
 import { Drivers } from "./net/drivers";
+import type { SeenCar } from "./net/seen-car";
 import { CarBody, type Help } from "./physics/car";
 import { LandBodies, makeShapes } from "./physics/land";
 import { PhysicsWorld } from "./physics/world";
@@ -56,7 +57,7 @@ export interface DriveState {
 }
 
 /** The dials. They change in every frame, so whoever draws them reads this. */
-export interface Dash { speed: number; rpm: number; redline: number; gear: number; abs: boolean; traction: boolean; stability: boolean; gas: number; brake: number; steer: number; x: number; z: number; heading: number; /** Everybody else, for the map. */ others: { x: number; z: number; heading: number; isGhost: boolean }[]; play: PlayDash; friend: { name: string; distance: number; side: number } | null }
+export interface Dash { speed: number; rpm: number; redline: number; gear: number; abs: boolean; traction: boolean; stability: boolean; gas: number; brake: number; steer: number; x: number; z: number; heading: number; /** Everybody else, for the map. */ others: { x: number; z: number; heading: number; isGhost: boolean; isBot: boolean }[]; play: PlayDash; friend: { name: string; distance: number; side: number } | null }
 
 export interface Drive {
   readonly input: DriveInput;
@@ -173,6 +174,7 @@ export async function startDrive(canvas: HTMLCanvasElement, options: DriveOption
     onOldVersion: () => tell("The other device has another version of the game. Reload both."),
     onRace: (driver, news) => play.hear(driver, news),
     onBest: (best) => play.hearBest(best),
+    onBot: (from, number, state) => play.hearBot(from, number, state),
   }, models, isRich);
 
   // ── laps and races ────────────────────────────────────────────────────────
@@ -190,8 +192,9 @@ export async function startDrive(canvas: HTMLCanvasElement, options: DriveOption
     get me() { return { id: options.id, ...who }; },
     get paint() { return choice.paint; },
     get friends() { return [...drivers.all.values()].filter(({ hasArrived }) => hasArrived); },
-    put, tell, sound,
+    put, tell, sound, physics, isRich,
     send: (news) => drivers.share(news),
+    sendBot: (state) => drivers.shareBot(state),
     setGhostly: (isGhostly) => { drivers.isGhostly = isGhostly; },
     keep: options.onBests,
   }, scene, models, ground, options.bests);
@@ -297,20 +300,21 @@ export async function startDrive(canvas: HTMLCanvasElement, options: DriveOption
     scenery.update(dt, view.camera);
     drivers.update(dt, body, view.camera.position, input.hasHorn);
     if (isDriving) play.update(dt, view.camera.position);
-    tyres.update(dt, body, drivers.all.values(), view.camera);
+    const others = [...drivers.all.values(), ...play.cars];
+    tyres.update(dt, body, others, view.camera);
     stepAside();
     // Only a crash changes the speed this much in one step
     if (isDriving && body.hardest > HIT) sound.hit((body.hardest - HIT) * 0.03);
     body.hardest = 0;
-    sound.update(dt, body, view.view, isDriving, input.hasHorn, view.camera, drivers.all.values());
+    sound.update(dt, body, view.view, isDriving, input.hasHorn, view.camera, others);
     const near = drivers.nearest(body.position);
     if (near) {
       const to = near.driver.position, way = Math.atan2(to.x - body.position.x, to.z - body.position.z) - Math.atan2(body.ahead.x, body.ahead.z);
       dash.friend = { name: near.driver.name, distance: near.distance, side: -Math.atan2(Math.sin(way), Math.cos(way)) };
     } else dash.friend = null;
 
-    dash.others = [...drivers.all.values()].filter(({ hasArrived }) => hasArrived).map(({ position: { x, z }, body: { velocity }, view: { group: { quaternion: q } } }) => ({ x, z, heading: velocity.lengthSq() > 4 ? Math.atan2(velocity.x, velocity.z) : Math.atan2(2 * (q.x * q.z + q.w * q.y), 1 - 2 * (q.x * q.x + q.y * q.y)), isGhost: false }));
-    if (play.ghost?.isShown) dash.others.push({ x: play.ghost.position.x, z: play.ghost.position.z, heading: play.ghost.heading, isGhost: true });
+    dash.others = others.filter(({ hasArrived }) => hasArrived).map(({ id, position: { x, z }, body: { velocity }, view: { group: { quaternion: q } } }) => ({ x, z, heading: velocity.lengthSq() > 4 ? Math.atan2(velocity.x, velocity.z) : Math.atan2(2 * (q.x * q.z + q.w * q.y), 1 - 2 * (q.x * q.x + q.y * q.y)), isGhost: false, isBot: id.startsWith("bot") }));
+    if (play.ghost?.isShown) dash.others.push({ x: play.ghost.position.x, z: play.ghost.position.z, heading: play.ghost.heading, isGhost: true, isBot: false });
 
     Object.assign(dash, {
       speed: Math.abs(body.speed) * 3.6, rpm: body.rpm, redline: car.spec.engine.redline, gear: body.gearbox.gear, gas: body.controls.gas, brake: body.controls.brake, steer: body.controls.steer,
@@ -335,8 +339,9 @@ export async function startDrive(canvas: HTMLCanvasElement, options: DriveOption
     const dt = Math.max(0, Math.min(0.1, timer.getDelta()));
     if (sharpness.measure(timer.getDelta())) resize();
     frame(dt);
-    const friend = drivers.nearest(body.position)?.driver, { ghost } = play;
-    const second = ghost?.isShown ? ghost.moving() : friend?.view.moving(friend.id);
+    const { ghost } = play, far = ({ position }: SeenCar) => position.distanceTo(body.position);
+    const [next] = [...drivers.all.values(), ...play.cars].filter(({ hasArrived }) => hasArrived).sort((a, b) => far(a) - far(b));
+    const second = ghost?.isShown ? ghost.moving() : next?.view.moving(next.id);
     picture.render({ dt, cars: [car.moving("me"), ...(second ? [second] : [])], wheels: car.turningWheels(poses) });
   });
 

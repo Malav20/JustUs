@@ -100,6 +100,12 @@ video call as everything else. So far there is a race circuit of 3.6 km between 
 - **Races** (`src/drive/play/`, screens in `components/drive/`): time trials against a ghost, races over 1, 3 or 5 laps, and
   drag races over a quarter of a mile. Each device times its own car; `rules/race.ts` agrees on the start through the shared
   clock, so both see GO at the same moment. `rules/laps.ts` doesn't count laps with a shortcut or with all wheels off the road.
+- **Computer drivers** (`play/bots.ts`): 1, 3 or 5 in three strengths, alone or with your friend. Each sits in a real car and
+  only has wheel and pedals (`play/pilot.ts`). `rules/racing-line.ts` finds the quickest way round and how fast each place
+  can be taken. One device drives them, a computer if there is one, and reports them 10 times a second. If it leaves or
+  goes quiet, the other one takes over. `tests-drive/rivals.test.mjs` lets five of them race a lap.
+- **Turning and drifting** (`physics/handling.ts`): the way the car goes and the angle it stands at are led together, so
+  that a drift tightens a bend: steering sets the angle, gas keeps it going.
 - **Best times** stay in the browser with the way that was driven (`rules/trace.ts`), and go to the other device when you
   meet, so each can race the other's ghost.
 - **Drag shifts:** `rules/shift.ts` says when a shift is early, perfect or late, and what that costs. A perfect one is as good

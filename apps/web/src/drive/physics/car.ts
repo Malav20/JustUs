@@ -11,7 +11,7 @@ import { SHIFTS, judgeShift, type ShiftKind } from "../rules/shift.ts";
 import { SURFACES, type Surface } from "../rules/surfaces.ts";
 import { carShape } from "./car-shape.ts";
 import { Gearbox, clutchGrip } from "./gearbox.ts";
-import { Handling, type Help } from "./handling.ts";
+import { Handling, moreAt, mostSide, pressAt, type Help } from "./handling.ts";
 import { tyreLimits, type TyreInput, type TyreLimits } from "./tyres.ts";
 import { LAYER, STEP, type PhysicsWorld, type Stepping, type Vec } from "./world.ts";
 
@@ -58,13 +58,6 @@ const DEGREE = Math.PI / 180;
 const BAR_ERROR = 8.6e-4;
 const RPM = 60 / (2 * Math.PI);
 const TURN_IN = 0.1; // seconds until most of a turn is there
-/** From this speed on (m/s) the car holds more in bends than its tyres alone would, and at so many m/s more by
- * the whole share: like the wings and fins of a racing car, but without squeezing the springs. Real road cars
- * don't have it. Without it, fast bends feel as if the car hardly turned. */
-const FAST = { from: 14, over: 42, share: 1.3 };
-/** Slowly it holds a little more too, so that it can turn round on the road. */
-const SLOW_SHARE = 0.3;
-const moreAt = (speed: number) => Math.max(SLOW_SHARE * Math.min(1, speed / 6), FAST.share * Math.min(1, (speed - FAST.from) / FAST.over));
 /** Turning on the spot with full gas goes at this speed (m/s): faster, the bend would get wider and wider. */
 const ROUND = 9.2;
 /** What the car loses (m/s²) while it drifts with the handbrake on, and with the gas down. Less than locked
@@ -109,6 +102,7 @@ export class CarBody implements Stepping {
   /** The hardest push since somebody set this back to 0, for the sound of a crash. */
   hardest = 0;
   readonly id: Jolt.BodyID;
+  isGhost = false;
 
   private readonly world: PhysicsWorld;
   private readonly body: Jolt.Body;
@@ -243,7 +237,7 @@ export class CarBody implements Stepping {
     vehicle.mController = drive;
 
     this.constraint = new kit.VehicleConstraint(this.body, vehicle);
-    this.constraint.SetVehicleCollisionTester(new kit.VehicleCollisionTesterCastCylinder(LAYER.MOVING, 0.1));
+    this.feel(LAYER.MOVING);
     this.controller = kit.castObject(this.constraint.GetController(), kit.WheeledVehicleController);
     this.joltWheels = axles.map((_, i) => kit.castObject(this.constraint.GetWheel(i), kit.WheelWV));
     this.wheelSettings = this.joltWheels.map((wheel) => wheel.GetSettings());
@@ -304,11 +298,11 @@ export class CarBody implements Stepping {
     // ── steering ────────────────────────────────────────────────────────────
     // The faster, the less: at most what the front tyres can still use
     const most = spec.maxSteer * DEGREE;
-    const pressed = GRAVITY - (AIR * speed * speed * (spec.liftFront + spec.liftRear)) / spec.mass; // the wings add to the weight
+    const pressed = pressAt(spec, speed);
     const more = moreAt(speed);
     const useful = Math.atan((spec.wheelbase * pressed * spec.front.gripAcross * (1 + more)) / Math.max(1, speed * speed)) + spec.front.bestAngle * DEGREE * help.steerRoom;
     let steer = clamp(controls.steer, -1, 1) * Math.min(most, useful);
-    this.mostTurn = Math.min((speed * Math.tan(most)) / spec.wheelbase, (pressed * spec.front.gripAcross * (1 + more) * 0.93) / Math.max(1, speed));
+    this.mostTurn = Math.min((speed * Math.tan(most)) / spec.wheelbase, mostSide(spec, speed) / Math.max(1, speed));
     // Sliding, the front wheels follow the road by themselves, as they do in a real car
     if (this.speed > 4) steer += this.drift * help.counter * clamp((this.speed - 4) / 6, 0, 1) * (1 - slide);
     // The car should build up its turn once, smoothly, and then hold it. The front wheels correct what differs,
@@ -586,6 +580,20 @@ export class CarBody implements Stepping {
     if (!gearbox.shiftBy(1, this.speed, seconds)) return null;
     this.weak = { share, for: seconds + lasts };
     return kind;
+  }
+
+  /** What the wheels stand on. The constraint keeps the tester, and frees it with the next one. */
+  private feel(layer: number) {
+    this.constraint.SetVehicleCollisionTester(new this.world.kit.VehicleCollisionTesterCastCylinder(layer, 0.1));
+  }
+
+  /** Others drive through it, and it through them. */
+  setGhost(isGhost: boolean) {
+    if (isGhost === this.isGhost) return;
+    this.isGhost = isGhost;
+    const layer = isGhost ? LAYER.GHOST : LAYER.MOVING;
+    this.world.bodies.SetObjectLayer(this.id, layer);
+    this.feel(layer);
   }
 
   /** Puts it somewhere, standing or already going at a speed. */

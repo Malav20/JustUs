@@ -8,6 +8,8 @@
 //
 // Only numbers, no physics engine. Everything is positive to the right, in radians and seconds.
 
+import type { CarSpec } from "../rules/cars.ts";
+
 export type Help = "easy" | "sport" | "off";
 
 const DEGREE = Math.PI / 180;
@@ -21,6 +23,20 @@ const DRIFTS: Record<Help, { idle: number; full: number; pulled: number; power: 
   sport: { idle: 6 * DEGREE, full: 34 * DEGREE, pulled: 40 * DEGREE, power: 26 * DEGREE, firm: 9 },
   off: { idle: 12 * DEGREE, full: 42 * DEGREE, pulled: 50 * DEGREE, power: 34 * DEGREE, firm: 6 },
 };
+
+/** From this speed on (m/s) the car holds more in bends than its tyres alone would, and at so many m/s more by
+ * the whole share: like the wings and fins of a racing car, but without squeezing the springs. Real road cars
+ * don't have it. Without it, fast bends feel as if the car hardly turned. */
+const FAST = { from: 14, over: 42, share: 1.3 };
+/** Slowly it holds a little more too, so that it can turn round on the road. */
+const SLOW_SHARE = 0.3;
+/** How much more than its tyres it holds. */
+export const moreAt = (speed: number) => Math.max(SLOW_SHARE * Math.min(1, speed / 6), FAST.share * Math.min(1, (speed - FAST.from) / FAST.over));
+/** What presses the car on the road, in m/s²: its weight and, at speed, the wings. */
+export const pressAt = (spec: CarSpec, speed: number) => 9.81 - (1.2 * speed * speed * (spec.liftFront + spec.liftRear)) / spec.mass;
+/** The most that its way can bend, in m/s² to the side. */
+export const mostSide = (spec: CarSpec, speed: number) => pressAt(spec, speed) * spec.front.gripAcross * (1 + moreAt(speed)) * 0.93;
+
 const GRIPPED = 3 * DEGREE; // the tail in an ordinary fast bend: just enough to see that the car turns in
 /** Below this speed (m/s), handbrake and full wheel swing the car right round, at so many radians a second.
  * It goes on turning for a moment after the handbrake is let go, until it points where it should. */

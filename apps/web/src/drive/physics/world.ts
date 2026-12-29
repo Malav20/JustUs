@@ -8,8 +8,9 @@ export type JoltKit = Awaited<ReturnType<typeof Jolt>>;
 
 export const STEP = 1 / 120;
 const MOST_STEPS = 14; // on a device that can't keep up, time goes slower instead of the page standing still
-const FIXED = 0, MOVING = 1, LAYERS = 2;
-export const LAYER = { FIXED, MOVING };
+// A ghost touches the ground and the walls, but nothing that moves
+const FIXED = 0, MOVING = 1, GHOST = 2, LAYERS = 3;
+export const LAYER = { FIXED, MOVING, GHOST };
 
 export interface Vec { x: number; y: number; z: number }
 export interface Turn extends Vec { w: number }
@@ -45,10 +46,12 @@ export class PhysicsWorld {
     const pairs = new kit.ObjectLayerPairFilterTable(LAYERS);
     pairs.EnableCollision(FIXED, MOVING);
     pairs.EnableCollision(MOVING, MOVING);
+    pairs.EnableCollision(FIXED, GHOST);
     const fixed = new kit.BroadPhaseLayer(0), moving = new kit.BroadPhaseLayer(1);
     const phases = new kit.BroadPhaseLayerInterfaceTable(LAYERS, 2);
     phases.MapObjectToBroadPhaseLayer(FIXED, fixed);
     phases.MapObjectToBroadPhaseLayer(MOVING, moving);
+    phases.MapObjectToBroadPhaseLayer(GHOST, moving);
     settings.mObjectLayerPairFilter = pairs;
     settings.mBroadPhaseLayerInterface = phases;
     settings.mObjectVsBroadPhaseLayerFilter = new kit.ObjectVsBroadPhaseLayerFilterTable(phases, 2, pairs, LAYERS);

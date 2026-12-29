@@ -6,7 +6,7 @@ import type { Road } from "@/drive/rules/roads";
 import { useEachFrame } from "./frames";
 
 const REACH = 235; // metres from you to the edge of the small map, and more when you are fast
-const ME = "#19d3f3", FRIEND = "#ff9f1c", GHOST = "#b9c6ff";
+const ME = "#19d3f3", FRIEND = "#ff9f1c", GHOST = "#b9c6ff", BOT = "#f4f6fa";
 
 /** The line of a road, seen from above: x to the east, z to the south. */
 function pathOf(road: Road): Path2D {
@@ -103,7 +103,7 @@ export function TrackMap({ drive, isTouch, isLarge, onTap }: { drive: Drive; isT
       g.restore();
     };
     const size = isTouch && !isLarge ? 7 : 9;
-    for (const other of dash.others) arrow(other.x, other.z, other.heading, other.isGhost ? GHOST : FRIEND, size * 0.92);
+    for (const other of dash.others) arrow(other.x, other.z, other.heading, other.isGhost ? GHOST : other.isBot ? BOT : FRIEND, size * 0.92);
     arrow(dash.x, dash.z, dash.heading, ME, size * 1.1);
   });
 

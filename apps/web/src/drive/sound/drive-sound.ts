@@ -4,7 +4,7 @@
 import type { CarBody } from "../physics/car";
 import type { CarId } from "../rules/cars";
 import type { ViewId } from "../view/cameras";
-import type { Driver } from "../net/drivers";
+import type { SeenCar } from "../net/seen-car";
 import type * as THREE from "three";
 import { Recordings } from "./recordings";
 import type { Recording } from "./recordings";
@@ -68,7 +68,7 @@ export class DriveSound {
   private recordings: Recordings | null = null;
   private noise: AudioBuffer | null = null;
   private mine: { car: CarId; engine: Engine } | null = null;
-  private readonly others = new Map<Driver, { car: CarId; engine: Engine; distance: number }>();
+  private readonly others = new Map<SeenCar, { car: CarId; engine: Engine; distance: number }>();
   private hiss: Record<"squeal" | "squealHigh" | "road" | "wind" | "stones", { gain: GainNode; tone: BiquadFilterNode }> | null = null;
   private readonly listeners = new AbortController();
   private lastHitAt = 0;
@@ -163,7 +163,7 @@ export class DriveSound {
   }
 
   /** Once a frame. car: which one the body is. */
-  update(dt: number, body: CarBody, view: ViewId, isDriving: boolean, hasHorn: boolean, camera: THREE.Camera, drivers: Iterable<Driver>) {
+  update(dt: number, body: CarBody, view: ViewId, isDriving: boolean, hasHorn: boolean, camera: THREE.Camera, drivers: Iterable<SeenCar>) {
     const { context, out, hiss, recordings } = this;
     if (!context || !out || !this.isReady || !hiss || !recordings || context.state !== "running") return;
     const id = body.spec.id, now = context.currentTime, { redline, idle } = body.spec.engine;
