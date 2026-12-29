@@ -1,18 +1,20 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import type { Line } from "@/call/call";
+import { callVolume as loadCallVolume, callerId, setCallVolume as saveCallVolume, startCall, useMyCall } from "@/call/my-call";
+import { TabWire } from "@/call/wire";
+import { CallWindow } from "@/components/call/CallWindow";
+import { needsFreshPage } from "@/components/fresh-page";
 import { findCoat } from "@/game/animal/coats";
 import { loadRealAnimals } from "@/game/animal/real/model";
 import { startGame, type Game } from "@/game/engine";
 import { startGallery } from "@/game/gallery";
-import { Call } from "@/game/net/call";
 import { Mailbox } from "@/game/net/mailbox";
-import { TabWire } from "@/game/net/wire";
 import { ownedOutfits } from "@/game/rules/outfits";
 import type { Marks } from "@/game/rules/progress";
 import { askExtension, loadSettings, saveSettings, withEmoji, type PartySettings } from "@/lib/party";
 import { AnimalPicker } from "./AnimalPicker";
-import { CallWindow } from "./CallWindow";
 import { CookPanel } from "./CookPanel";
 import { DanceBar } from "./DanceBar";
 import { Dock, type Tool } from "./Dock";
@@ -26,7 +28,7 @@ import { Journal, putOn, type JournalPage } from "./Journal";
 import { MovesMenu } from "./MovesMenu";
 import { NoteWriter } from "./NoteWriter";
 import { Popups } from "./Popups";
-import { loadCallVolume, loadLook, lastParty, loadMouseLook, loadProgress, loadVolume, playAs, rememberParty, saveCallVolume, saveLook, saveMarks, saveMouseLook, saveRecords, saveVolume, tabId, whoAmI, type MyLook } from "./saved";
+import { loadLook, lastParty, loadMouseLook, loadProgress, loadVolume, playAs, rememberParty, saveLook, saveMarks, saveMouseLook, saveRecords, saveVolume, whoAmI, type MyLook } from "./saved";
 import { FlightBar } from "./FlightBar";
 import { TouchControls } from "./TouchControls";
 import { TurnPhone } from "./TurnPhone";
@@ -63,6 +65,7 @@ export default function CatGame() {
 
   useEffect(() => {
     if (!options || isPair) return;
+    if (needsFreshPage("cats")) return window.location.reload();
     let isGone = false;
     let stop = () => {};
     (async () => {
@@ -98,7 +101,7 @@ export default function CatGame() {
         return new Date(y, m - 1, d, now.getHours(), now.getMinutes());
       };
       // Frames of one page share their session, so for tests each gets an ID of its own
-      const id = options.has("as") ? Math.random().toString(36).slice(2, 12) : tabId();
+      const id = options.has("as") ? Math.random().toString(36).slice(2, 12) : callerId();
       let mailbox: Mailbox | null = null;
       try {
         const game = await startGame(canvas.current, {
@@ -193,7 +196,8 @@ function Screens({ running, isTouch, options }: { running: Running; isTouch: boo
   const [name, setName] = useState(settings.name);
   const [hasEntered, setHasEntered] = useState(false);
   const [wants, setWants] = useState({ isMicOn: true, isCamOn: true });
-  const [call, setCall] = useState<Call | null>(null);
+  const { call, state: talk, isOn: isCalling } = useMyCall();
+  const [line, setLine] = useState<Line | null>(null);
   const [menu, setMenu] = useState<Menu>(null);
   const [page, setPage] = useState<JournalPage>("today");
   const [volume, setVolume] = useState(loadVolume);
@@ -224,14 +228,14 @@ function Screens({ running, isTouch, options }: { running: Running; isTouch: boo
       return;
     }
     if (!withCall || !settings.partyId) return game.enter(null);
-    const line = new Call(settings.partyId, id, name.trim());
-    line.setVolume(callVolume);
-    game.enter(line);
-    line.join(wants);
-    setCall(line);
-  }, [name, settings, options, game, id, wants, callVolume]);
+    const wire = startCall({ partyId: settings.partyId, name }, wants).line("paw");
+    game.enter(wire);
+    wire.start();
+    setLine(wire);
+  }, [name, settings, options, game, id, wants]);
   useEffect(() => { if (options.has("local") || options.has("in")) enter(false); }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => () => call?.leave(), [call]);
+  useEffect(() => () => line?.close(), [line]); // the call itself goes on
+  const callWindow = call && talk.status !== "off" && <CallWindow call={call} />;
 
   // ── keys and menus ────────────────────────────────────────────────────────
   useEffect(() => { if (hasEntered) input.isPaused = menu !== null && menu !== "moves"; }, [input, menu, hasEntered]);
@@ -332,6 +336,8 @@ function Screens({ running, isTouch, options }: { running: Running; isTouch: boo
 
   if (!hasEntered) {
     return (
+      <>
+      {callWindow}
       <EnterScreen
         name={name} onName={(next) => {
           setName(next);
@@ -341,10 +347,12 @@ function Screens({ running, isTouch, options }: { running: Running; isTouch: boo
           game.setLook(suits);
         }}
         coat={look.coat} onCoat={(coat) => changeLook({ ...look, coat })} hasParty={Boolean(settings.partyId)}
-        isMicOn={wants.isMicOn} isCamOn={wants.isCamOn}
-        onMic={(isMicOn) => setWants({ ...wants, isMicOn })} onCam={(isCamOn) => setWants({ ...wants, isCamOn })}
+        isMicOn={(isCalling ? talk : wants).isMicOn} isCamOn={(isCalling ? talk : wants).isCamOn}
+        onMic={(isMicOn) => (isCalling ? call?.toggleMic() : setWants({ ...wants, isMicOn }))}
+        onCam={(isCamOn) => (isCalling ? call?.toggleCamera() : setWants({ ...wants, isCamOn }))}
         onEnter={enter}
       />
+      </>
     );
   }
   return (
@@ -366,7 +374,7 @@ function Screens({ running, isTouch, options }: { running: Running; isTouch: boo
           <span className="sr-only">Open the journal</span>
         </button>
       </div>
-      {call && <CallWindow call={call} />}
+      {callWindow}
       {screen.isHome && !state.popup && <HomePanel home={game.home} screen={screen} marks={state.marks} isTouch={isTouch} isOpen={menu === "furniture"} onOpen={(isOpen) => setMenu(isOpen ? "furniture" : null)} />}
 
       {isTouch && !needsPointer && !screen.cover && <TouchControls input={input} action={state.action} flying={screen.flying} onMoves={() => setMenu("moves")} />}
@@ -403,7 +411,7 @@ function Screens({ running, isTouch, options }: { running: Running; isTouch: boo
         <Journal
           page={page} onPage={setPage} state={state} screen={screen} shared={game.shared} myName={myName} today={today()} look={look} onLook={changeLook} onTry={game.tryOn}
           volume={volume} onVolume={(next) => { setVolume(next); saveVolume(next); sound.setVolume(next); }}
-          callVolume={call ? callVolume : null} onCallVolume={(next) => { setCallVolume(next); saveCallVolume(next); call?.setVolume(next); }}
+          callVolume={isCalling ? callVolume : null} onCallVolume={(next) => { setCallVolume(next); saveCallVolume(next); }}
           isTouch={isTouch} onClose={close}
         />
       )}

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { PictureWatch } from "../src/game/rules/picture-watch.ts";
+import { PictureWatch } from "../src/call/picture-watch.ts";
 
 /** Runs a watch for some seconds. at says what grows at a time, and gets the cures so far. */
 function run(at, seconds = 90, watch = new PictureWatch()) {

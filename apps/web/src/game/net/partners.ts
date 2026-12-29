@@ -10,7 +10,7 @@ import { Smoother } from "../rules/smoothing";
 import type { Solids } from "../rules/solids";
 import { groundHeight } from "../rules/terrain";
 import type { Seat, Walker } from "../walker";
-import type { Wire } from "./wire";
+import type { Wire } from "@/call/wire";
 
 const MOVING_EVERY_MS = 66;
 const STILL_EVERY_MS = 500;

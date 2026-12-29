@@ -1,4 +1,4 @@
-import { AccessToken } from "livekit-server-sdk";
+import { AccessToken, RoomServiceClient } from "livekit-server-sdk";
 
 export const LIVEKIT_CONFIG = {
   apiKey: process.env.LIVEKIT_API_KEY || "",
@@ -30,4 +30,16 @@ export async function createLiveKitToken({
   });
 
   return await at.toJwt();
+}
+
+/** Who is in a party's call right now. Nobody, if it hasn't started. */
+export async function namesInCall(partyId: string): Promise<string[]> {
+  const { wsUrl, apiKey, apiSecret } = LIVEKIT_CONFIG;
+  if (!wsUrl || !apiKey) return [];
+  try {
+    const people = await new RoomServiceClient(wsUrl.replace(/^ws/, "http"), apiKey, apiSecret).listParticipants(partyId);
+    return people.map(({ name, identity }) => name || identity);
+  } catch {
+    return []; // LiveKit answers "not found" for a room without a call
+  }
 }

@@ -1,0 +1,47 @@
+// Writes down the place for Blender (map.py): land, trees, what stands along the track, and where grass
+// grows how high.
+//
+//     node map.mjs <folder for raw data>
+
+import fs from "node:fs";
+import { pathToFileURL } from "node:url";
+import path from "node:path";
+
+const RAW = process.argv[2], rules = path.resolve(import.meta.dirname, "../../../src/drive/rules");
+const use = (file) => import(pathToFileURL(`${rules}/${file}.ts`));
+const [{ CIRCUIT }, { Ground }, { landShapes, railLines }, { furnish }, { plantForest, TREE_NAMES }, { SURFACES }, { VERGE }] = await Promise.all(["circuit", "ground", "shapes", "trackside", "forest", "surfaces", "roads"].map(use));
+const ground = new Ground(CIRCUIT), { reach, fine } = CIRCUIT;
+
+const points = [], index = [];
+let count = 0;
+for (const { positions, index: own } of landShapes(ground)) {
+  points.push(positions);
+  index.push(Uint32Array.from(own, (i) => i + count));
+  count += positions.length / 3;
+}
+const save = (name, lists) => fs.writeFileSync(`${RAW}/${name}`, Buffer.concat(lists.map((list) => Buffer.from(list.buffer, list.byteOffset, list.byteLength))));
+save("map-points.bin", points);
+save("map-index.bin", index);
+save("map-trees.bin", [Float32Array.from(plantForest(ground).flatMap(({ x, y, z, kind, size, turn }) => [x, y, z, kind, size, turn]))]);
+
+// Grass: mown beside the track, long further out. 255 is half a metre.
+const STEP = 0.5, wide = (fine.x[1] - fine.x[0]) / STEP, deep = (fine.z[1] - fine.z[0]) / STEP, grass = new Uint8Array(wide * deep);
+const smooth = (a, b, v) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
+for (let i = 0; i < deep; i++) for (let j = 0; j < wide; j++) {
+  const x = fine.x[0] + (j + 0.5) * STEP, z = fine.z[0] + (i + 0.5) * STEP;
+  const spot = ground.nearest(x, z), out = Math.min(ground.outsidePads(x, z), spot ? Math.abs(spot.across) - spot.half : 99);
+  // The tufts lean and are wide, so they stand well away from the asphalt
+  const edge = spot && ground.roads.some((road) => road.kind === "track" && Math.abs(road.find(x, z)?.across ?? 99) < (road.find(x, z)?.half ?? 0) + VERGE + 0.9);
+  if (edge || out < 0.8 || (out < 25 && ground.surfaceAt(x, z) !== SURFACES.grass)) continue;
+  grass[i * wide + j] = Math.round((0.13 + 0.62 * smooth(6, 24, out)) * 255);
+}
+save("map-grass.bin", [grass]);
+// Where wheels and mowers wear the grass away, right beside the roads
+const CELLS = 1024, worn = new Uint8Array(CELLS * CELLS);
+for (let i = 0; i < CELLS; i++) for (let j = 0; j < CELLS; j++) {
+  const x = ((j + 0.5) / CELLS * 2 - 1) * reach, z = ((i + 0.5) / CELLS * 2 - 1) * reach, spot = ground.nearest(x, z);
+  if (spot) worn[i * CELLS + j] = Math.round((1 - smooth(0.4, 4.6, Math.abs(spot.across) - spot.half - (spot.road.kind === "track" ? VERGE : 0))) * 255);
+}
+save("map-worn.bin", [worn]);
+fs.writeFileSync(`${RAW}/map.json`, JSON.stringify({ reach, trees: TREE_NAMES, grass: [wide, deep], things: furnish(ground, ground.roads.flatMap((road) => railLines(ground, road))).things }));
+console.log(count, "points", grass.filter(Boolean).length / grass.length);

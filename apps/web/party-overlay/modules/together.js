@@ -85,15 +85,15 @@
   // ── keeping the party across page loads ───────────────────────────────────
   function saveParty() {
     saveSession("justus_party", isInParty()
-      ? { id: partyId, since: partySince, at: Date.now(), seen: seenChoice, choice: myChoice, choiceUrl: myChoiceUrl, call: !isCallOff, cam: isCamEnabled, mic: isMicEnabled, open: isPanelOpen }
+      ? { id: partyId, since: partySince, at: Date.now(), seen: seenChoice, choice: myChoice, choiceUrl: myChoiceUrl, call: !isCallOff, talk: isCallKept, cam: isCamOn(), mic: isMicOn(), open: isPanelOpen }
       : null);
   }
 
   /** For pages on another site, which can't read this site's storage. */
   function partyHash(movie) {
-    const hash = new URLSearchParams({ justus: partyId, name: myName, join: "1", since: String(partySince), seen: String(seenChoice), movie });
+    const hash = new URLSearchParams({ justus: partyId, name: myName, join: "1", since: String(partySince), seen: String(seenChoice), movie, ...callForAddress() });
     if (isCallOff) hash.set("call", "0");
-    if (!isCamEnabled) hash.set("cam", "0");
+    if (isCallKept) hash.set("talk", "1");
     return hash.toString();
   }
 
@@ -118,7 +118,8 @@
       movie: hash.get("movie") || "",
       call: hash.get("call") !== "0",
       cam: hash.get("cam") !== "0",
-      mic: false,
+      mic: hash.get("mic") === "1",
+      talk: hash.get("talk") === "1", // the call was on already
     };
   }
 
@@ -154,8 +155,8 @@
     isPlaceSettled = Boolean(keptSince) || isPresenceKnown;
     suggestedSince = 0;
     isCallOff = saved?.call === false;
-    isCamEnabled = saved?.cam !== false;
-    isMicEnabled = saved?.mic === true;
+    isCallKept = saved?.talk === true && !isCallOff;
+    setCallWishes(saved?.mic === true, saved?.cam !== false);
     isSynced = false; // partyTick decides whether there is anything to catch up with
     stateAsks = 0;
     seenChoice = saved ? saved.seen ?? null : 0;
@@ -167,6 +168,7 @@
     saveParty();
     connectParty();
     announce();
+    if (isCallKept) updateCall(); // it doesn't have to wait for the party
     partyTick();
   }
 
@@ -188,11 +190,15 @@
     renderPanel();
   }
 
-  /** Home keeps this device's place, so opening another service there brings everyone along. */
+  /**
+   * Home keeps this device's place, so opening another service there brings everyone along. The call
+   * goes on there as it is here.
+   */
   function goHome() {
-    const place = isInParty() ? `#since=${partySince}` : "";
+    const place = new URLSearchParams({ talk: isCalling() ? "1" : "0", ...callForAddress() });
+    if (isInParty()) place.set("since", String(partySince));
     if (isInParty()) leaveParty();
-    openPage(HOME_URL + place);
+    openPage(`${HOME_URL}#${place}`);
   }
 
   // ── connection ────────────────────────────────────────────────────────────
@@ -267,7 +273,7 @@
   function announce() {
     if (!isConnected || !isInParty()) return;
     if (!isPresenceKnown && Date.now() - connectedAt < 3000) return; // first learn who is here
-    const me = { name: myName, kind: myKind, since: partySince, url: movieUrl(), ready: isWatching(), chose: myChoice, seen: seenChoice || 0, synced: isSynced, cam: isCamEnabled, ad: isMyAd };
+    const me = { name: myName, kind: myKind, since: partySince, url: movieUrl(), ready: isWatching(), chose: myChoice, seen: seenChoice || 0, synced: isSynced, cam: isCamOn(), ad: isMyAd };
     const text = JSON.stringify(me);
     if (text === announced) return;
     announced = text;
