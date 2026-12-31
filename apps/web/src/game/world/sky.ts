@@ -9,6 +9,8 @@ import { smoothShadows } from "./smooth-shadows";
 
 const NEAR_REACH = 24; // metres of crisp shadows round you
 const FAR_REACH = 170; // and of soft ones beyond
+/** Seconds from one drawing of the crisp shadows to the next: every second picture of 60 a second, or each of 30. */
+const NEAR_EVERY = 0.024;
 const LIGHT_AWAY = 120;
 
 export interface Sky {
@@ -55,6 +57,7 @@ export function makeSky(scene: THREE.Scene, shadowSize = 2048, isRich = true, ph
   sun.shadow.bias = -0.00016;
   sun.shadow.normalBias = 0.016;
   sun.shadow.radius = 1.4; // the distance between samples, in pixels of the shadow
+  sun.shadow.autoUpdate = false; // see NEAR_EVERY
   // Drawn only now and then, because everything that far away hardly moves
   const farSun = makeSun(2048, FAR_REACH);
   farSun.shadow.bias = -0.0012;
@@ -62,7 +65,7 @@ export function makeSky(scene: THREE.Scene, shadowSize = 2048, isRich = true, ph
   farSun.shadow.radius = 1;
   farSun.shadow.autoUpdate = false;
   const farAt = new THREE.Vector3(0, -999, 0), farLight = new THREE.Vector3();
-  let farAge = Infinity;
+  let farAge = Infinity, nearAge = Infinity, farWaits = 0;
   const dome = makeDome(uniforms);
   scene.add(dome);
 
@@ -131,10 +134,21 @@ export function makeSky(scene: THREE.Scene, shadowSize = 2048, isRich = true, ph
       }
 
       aim(sun, focus, NEAR_REACH);
-      farAge += Math.max(0, seconds - lastSeconds);
+      const passed = Math.max(0, seconds - lastSeconds);
+      farAge += passed;
+      nearAge += passed;
       lastSeconds = seconds;
+      const isNearDue = nearAge > NEAR_EVERY || passed === 0;
+      if (isNearDue) {
+        nearAge = 0;
+        sun.shadow.needsUpdate = true;
+      }
       const hasMoved = farAt.distanceTo(focus) > 22 || farLight.angleTo(toLight) > 0.035;
-      if (hasMoved || farAge > (isRich ? 1.2 : 20)) {
+      const isFarDue = hasMoved || farAge > (isRich ? 1.2 : 20);
+      farWaits = isFarDue ? farWaits + 1 : 0;
+      // Not both in one picture, if this one can wait a moment
+      if (isFarDue && (!isNearDue || farWaits > 2 || farAge === Infinity)) {
+        farWaits = 0;
         farAge = 0;
         farAt.copy(focus);
         farLight.copy(toLight);

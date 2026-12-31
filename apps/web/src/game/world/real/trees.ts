@@ -5,7 +5,7 @@
 import * as THREE from "three";
 import type { LandId } from "../../rules/terrain";
 import type { Sky } from "../sky";
-import { FADES, clearView, snowy } from "../snow";
+import { FADES, clearView, mattMaterial, snowy, withoutReflections } from "../snow";
 import { SURFACES } from "../textures/dress";
 import { surfaceUniforms } from "../textures/surfaces";
 import { growShape } from "./leafwork";
@@ -75,8 +75,8 @@ const SHARP = /* glsl */ `
   }`;
 
 /** leaf is the colour that leaves have on average, if not as in the photo. */
-export function leafMaterial(sky: Sky, picture: THREE.Texture, { isBloom = false, leaf }: { isBloom?: boolean; leaf?: [number, number, number] } = {}): THREE.MeshStandardMaterial {
-  const material = new THREE.MeshStandardMaterial({ roughness: 0.85, side: THREE.DoubleSide, ...FADES });
+export function leafMaterial(sky: Sky, picture: THREE.Texture, { isBloom = false, leaf }: { isBloom?: boolean; leaf?: [number, number, number] } = {}): THREE.MeshLambertMaterial {
+  const material = mattMaterial();
   const own = { uPlants: { value: picture }, uLeaf: { value: new THREE.Vector4(...(leaf ?? [0, 0, 0]), leaf ? 1 : 0) }, uBloom: { value: isBloom ? 1 : 0 }, uTime: sky.uniforms.uTime, uSnow: sky.uniforms.uSnow, uAutumn: sky.uniforms.uAutumn };
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, own);
@@ -90,7 +90,7 @@ export function leafMaterial(sky: Sky, picture: THREE.Texture, { isBloom = false
         transformed.xz += vec2(0.8, 0.5) * gust * 0.0035 * position.y * min(position.y, 6.0);
         transformed += vec3(0.5, 0.8, 0.4) * vOn.z * 0.018 * sin(uTime * 3.3 + dot(position, vec3(4.0, 7.0, 5.0)) + root.x);`)
       .replace("#include <common>", "#include <common>\nattribute float normalLeaf;");
-    shader.fragmentShader = clearView(shader.fragmentShader)
+    shader.fragmentShader = clearView(withoutReflections(shader.fragmentShader))
       .replace("#include <common>", `#include <common>\nuniform sampler2D uPlants;\nuniform float uBloom, uAutumn, uSnow;\nuniform vec4 uLeaf;\nvarying vec3 vOn;\nvarying float vKind;\n${SHARP}`)
       .replace("#include <color_fragment>", /* glsl */ `#include <color_fragment>
         vec4 seen = texture2D(uPlants, vOn.xy);

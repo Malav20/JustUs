@@ -160,7 +160,8 @@ export function installAir() {
           directionalLightShadow = directionalLightShadows[ 0 ];
           vec3 airNear = abs( vDirectionalShadowCoord[ 0 ].xyz / vDirectionalShadowCoord[ 0 ].w * 2.0 - 1.0 );
           float airEdge = smoothstep( 0.8, 0.97, max( airNear.x, airNear.y ) );
-          float airShadow = airEdge < 1.0 ? getShadow( directionalShadowMap[ 0 ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ 0 ] ) : 1.0;
+          float airShadow = 1.0;
+          if ( airEdge < 1.0 ) airShadow = getShadow( directionalShadowMap[ 0 ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ 0 ] );
           #if NUM_DIR_LIGHT_SHADOWS > 1
             if ( airEdge > 0.0 ) {
               directionalLightShadow = directionalLightShadows[ 1 ];

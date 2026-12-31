@@ -7,6 +7,14 @@ export const FADES = {
   blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.ZeroFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
 } as const;
 
+/** For leaves and grass: matt light without reflections, which nobody misses there and which cost much. AIR_LIT: see air.ts. */
+export function mattMaterial(defines: Record<string, string> = {}): THREE.MeshLambertMaterial {
+  const material = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide, ...FADES });
+  material.defines = { AIR_LIT: "", ...defines };
+  return material;
+}
+export const withoutReflections = (fragmentShader: string) => fragmentShader.replace("#include <lights_fragment_maps>", "");
+
 /** Whatever is right in front of the lens fades away, so that a tree never hides what you look at. The material needs FADES. */
 export function clearView(fragmentShader: string): string {
   return fragmentShader

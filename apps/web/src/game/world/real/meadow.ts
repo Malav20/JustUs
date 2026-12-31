@@ -5,7 +5,7 @@ import * as THREE from "three";
 import type { Grass } from "../grass";
 import { LAND_SHADER, type LandMaps } from "../maps";
 import type { Sky } from "../sky";
-import { FADES } from "../snow";
+import { mattMaterial, withoutReflections } from "../snow";
 import type { RealWorld } from "./assets";
 import { realLook } from "./mode";
 import { MEADOW } from "./land";
@@ -79,7 +79,7 @@ export function growMeadow(scene: THREE.Scene, maps: LandMaps, sky: Sky, real: R
     shape.setAttribute("seed", sown);
     shape.instanceCount = count;
     const middle = { value: new THREE.Vector3() };
-    const material = new THREE.MeshStandardMaterial({ roughness: 0.8, side: THREE.DoubleSide, ...FADES });
+    const material = mattMaterial({ FEW_SHADOWS: "" });
     material.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, shared, { uCenter: middle, uPatch: { value: patch } });
       shader.vertexShader = shader.vertexShader
@@ -132,7 +132,7 @@ export function growMeadow(scene: THREE.Scene, maps: LandMaps, sky: Sky, real: R
           worldPosition.xz += (fract(seed.zw * 91.7 + card * 0.37) - 0.5) * 0.42;
           #include <shadowmap_vertex>
           worldPosition = inPlace;`);
-      shader.fragmentShader = shader.fragmentShader
+      shader.fragmentShader = withoutReflections(shader.fragmentShader)
         .replace("#include <lights_fragment_begin>", THREE.ShaderChunk.lights_fragment_begin.replace(/directionalLightShadow\.shadowRadius/g, "(directionalLightShadow.shadowRadius * 2.4)"))
         .replace("#include <common>", /* glsl */ `#include <common>
           uniform sampler2D uPlants;

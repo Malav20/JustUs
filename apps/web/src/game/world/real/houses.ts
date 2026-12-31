@@ -17,7 +17,7 @@ const turned = (x: number, z: number, yaw: number, y = 0.25) => new THREE.Matrix
 
 export class Masons {
   private readonly material: THREE.MeshStandardMaterial;
-  private readonly leaves: THREE.MeshStandardMaterial;
+  private readonly leaves: THREE.MeshLambertMaterial;
   private readonly meshes: THREE.Mesh[] = [];
   /** Where flowers and bushes belong; they can only be planted later. */
   private readonly greens: { at: THREE.Vector3; size: number }[] = [];
