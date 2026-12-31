@@ -3,12 +3,14 @@
 
 import * as THREE from "three";
 import type { Grass } from "../grass";
+import { THIN } from "../../render/through";
 import { LAND_SHADER, type LandMaps } from "../maps";
 import type { Sky } from "../sky";
 import { mattMaterial, withoutReflections } from "../snow";
 import type { RealWorld } from "./assets";
 import { realLook } from "./mode";
 import { MEADOW } from "./land";
+import { growPoppies } from "./poppies";
 
 /** How wide and high the sixteen pictures are in metres, as meadow.py prints them. */
 const SIZES = [[0.95, 0.52], [0.95, 0.52], [0.95, 0.46], [0.95, 0.6], [0.8, 0.78], [0.8, 0.72], [0.7, 0.82], [0.9, 0.4], [0.86, 0.8], [0.8, 0.86], [0.8, 0.84], [0.7, 0.88], [0.6, 0.8], [0.6, 0.8], [0.7, 0.34], [0.8, 0.36]];
@@ -45,6 +47,26 @@ interface Layer {
   pick: string;
 }
 
+/** For vertex shaders: where the clump with this seed stands, and what grows there. Needs LAND_SHADER, MEADOW and the uniforms uCenter and uPatch. */
+export const MEADOW_SPOT = /* glsl */ `
+          vec2 at = uCenter.xz + mod(seed.xy - uCenter.xz + uPatch * 0.5, uPatch) - uPatch * 0.5;
+          vec3 spot = vec3(at.x, landHeight(at), at.y);
+          float far = length(at - uCenter.xz) / (uPatch * 0.5), toLens = distance(cameraPosition, spot);
+          vec4 nature = landNature(at);`;
+/** It thins out and gets shorter towards paths and sand, in the wood and on rock. */
+export const MEADOW_GROWS = /* glsl */ `
+          float slope = length(vec2(landHeight(at + vec2(0.7, 0.0)) - spot.y, landHeight(at + vec2(0.0, 0.7)) - spot.y)) / 0.7;
+          float grows = smoothstep(0.52 - 0.34 * seed.w, 0.1, nature.r) * smoothstep(0.5, 0.25, nature.g) * smoothstep(0.55, 0.95, spot.y) * smoothstep(0.85, 0.55, slope);
+          grows *= mix(1.0, 0.55 * step(0.5 + 0.5 * uSnow, seed.z), step(0.3, nature.b)) * mix(1.0, 0.75 * step(0.3, fract(seed.z * 17.0)), uSnow);`;
+/** Gusts run over the meadow in waves, and every clump trembles on its own. */
+export const MEADOW_WIND = /* glsl */ `
+          float wave = sin(at.x * 0.23 + at.y * 0.31 - uTime * 1.25) * 0.6 + sin(at.x * 0.71 - at.y * 0.4 - uTime * 2.3) * 0.4;
+          float gust = landNoise(at * 0.08 - vec2(0.31, 0.18) * uTime);
+          wave *= 0.25 + 1.45 * gust;
+          vec2 wind = vec2(0.82, 0.5) * (0.1 + 0.13 * wave) + vec2(sin(uTime * 3.7 + seed.z * 40.0), cos(uTime * 3.1 + seed.w * 40.0)) * 0.018;`;
+/** Poppies grow in drifts. */
+export const POPPY_DRIFT = "landNoise(spot.xz * 0.075 + 40.0) * 0.75 + landNoise(spot.xz * 0.34 + 8.0) * 0.4 + 0.2 * nature.a";
+
 const GRASS = /* glsl */ `
   float wish = dry * 0.75 + luck.x * 0.5 + 0.12 * lush;
   float cell = wish < 0.42 ? (luck.y < 0.4 ? 1.0 : luck.y < 0.75 ? 15.0 : 2.0) : wish < 0.72 ? (luck.y < 0.4 ? 0.0 : luck.y < 0.7 ? 2.0 : 3.0) : wish < 0.98 ? (luck.y < 0.5 ? 3.0 : luck.y < 0.8 ? 5.0 : 7.0) : (luck.y < 0.4 ? 4.0 : luck.y < 0.75 ? 5.0 : 6.0);
@@ -52,7 +74,7 @@ const GRASS = /* glsl */ `
 
 const FLOWERS = /* glsl */ `
   // Poppies grow in drifts, sage in others
-  float drift = landNoise(spot.xz * 0.075 + 40.0) * 0.75 + landNoise(spot.xz * 0.34 + 8.0) * 0.4 + 0.2 * nature.a;
+  float drift = ${POPPY_DRIFT};
   float sage = landNoise(spot.xz * 0.09 + 90.0) * 0.8 + landNoise(spot.xz * 0.4) * 0.35;
   bool isSage = luck.x < 0.3;
   float cell = isSage ? 12.0 + step(0.5, luck.y) : 8.0 + floor(luck.y * 3.99);
@@ -68,7 +90,7 @@ export function growMeadow(scene: THREE.Scene, maps: LandMaps, sky: Sky, real: R
   const layers: Layer[] = [
     { cards: 3, rows: realLook.isLight ? 2 : 3, patch: 24, density: 8.5, pick: GRASS },
     { cards: 2, rows: realLook.isLight ? 1 : 2, patch: 84, density: realLook.isLight ? 2.1 : 2.6, pick: `${GRASS}\n size *= 1.3;` },
-    { cards: 2, rows: realLook.isLight ? 2 : 3, patch: 56, density: 1.5, pick: FLOWERS },
+    { cards: 2, rows: realLook.isLight ? 2 : 3, patch: 56, density: 1.5, pick: realLook.isLight ? FLOWERS : `${FLOWERS}\n  size *= isSage ? 1.0 : smoothstep(3.5, 7.0, toLens); // see poppies.ts` },
   ];
   const meshes = layers.map(({ cards, rows, patch, density: perMetre, pick }, layer) => {
     const count = Math.round(patch * patch * perMetre * density);
@@ -79,7 +101,7 @@ export function growMeadow(scene: THREE.Scene, maps: LandMaps, sky: Sky, real: R
     shape.setAttribute("seed", sown);
     shape.instanceCount = count;
     const middle = { value: new THREE.Vector3() };
-    const material = mattMaterial({ FEW_SHADOWS: "" });
+    const material = mattMaterial({ FEW_SHADOWS: "", ...THIN });
     material.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, shared, { uCenter: middle, uPatch: { value: patch } });
       shader.vertexShader = shader.vertexShader
@@ -94,28 +116,18 @@ export function growMeadow(scene: THREE.Scene, maps: LandMaps, sky: Sky, real: R
           varying vec2 vOn;
           varying vec4 vLook; // which picture, how dry, how high up, how far away`)
         .replace("#include <begin_vertex>", /* glsl */ `
-          vec2 at = uCenter.xz + mod(seed.xy - uCenter.xz + uPatch * 0.5, uPatch) - uPatch * 0.5;
-          vec3 spot = vec3(at.x, landHeight(at), at.y);
-          float far = length(at - uCenter.xz) / (uPatch * 0.5), toLens = distance(cameraPosition, spot);
+          ${MEADOW_SPOT}
           float shown = smoothstep(0.75, 2.1, toLens) * (1.0 - smoothstep(0.7, 0.98, far + 0.16 * (seed.w - 0.5)));
-          vec4 nature = landNature(at);
           float dry = meadowDry(at), lush = landNoise(at * 0.55 + 3.0);
           vec4 luck = fract(vec4(seed.z * 7.13 + card * 0.391, seed.w * 5.77 + card * 0.617, seed.z * 31.7 + card * 0.23, seed.w * 13.1));
           ${pick}
-          // It thins out and gets shorter towards paths and sand, in the wood and on rock
-          float slope = length(vec2(landHeight(at + vec2(0.7, 0.0)) - spot.y, landHeight(at + vec2(0.0, 0.7)) - spot.y)) / 0.7;
-          float grows = smoothstep(0.52 - 0.34 * seed.w, 0.1, nature.r) * smoothstep(0.5, 0.25, nature.g) * smoothstep(0.55, 0.95, spot.y) * smoothstep(0.85, 0.55, slope);
-          grows *= mix(1.0, 0.55 * step(0.5 + 0.5 * uSnow, seed.z), step(0.3, nature.b)) * mix(1.0, 0.75 * step(0.3, fract(seed.z * 17.0)), uSnow);
+          ${MEADOW_GROWS}
           size *= shown * grows;
           vec2 metres = uSizes[int(cell)] * size;
           float turn = seed.z * 6.2832 + card * ${(Math.PI / cards).toFixed(4)} + 0.5 * (luck.w - 0.5);
           vec3 across = vec3(cos(turn), 0.0, sin(turn)), out1 = vec3(-across.z, 0.0, across.x) * (luck.w < 0.5 ? -1.0 : 1.0);
           float up = position.y, curve = up * up;
-          // Gusts run over the meadow in waves, and every clump trembles on its own
-          float wave = sin(at.x * 0.23 + at.y * 0.31 - uTime * 1.25) * 0.6 + sin(at.x * 0.71 - at.y * 0.4 - uTime * 2.3) * 0.4;
-          float gust = landNoise(at * 0.08 - vec2(0.31, 0.18) * uTime);
-          wave *= 0.25 + 1.45 * gust;
-          vec2 wind = vec2(0.82, 0.5) * (0.1 + 0.13 * wave) + vec2(sin(uTime * 3.7 + seed.z * 40.0), cos(uTime * 3.1 + seed.w * 40.0)) * 0.018;
+          ${MEADOW_WIND}
           vec2 bend = (out1.xz * (0.13 + 0.16 * luck.z) + wind) * metres.y;
           vec2 away = at - uPaws.xz;
           float pressed = smoothstep(0.95, 0.24, length(away)) * smoothstep(0.9, 0.3, abs(uPaws.y - spot.y));
@@ -157,10 +169,9 @@ export function growMeadow(scene: THREE.Scene, maps: LandMaps, sky: Sky, real: R
           plant = mix(vec3(dot(plant, vec3(0.3, 0.6, 0.1))), plant, mix(0.78, 0.86, isPetal)); // fields are paler than single plants
           plant *= mix(1.0, 0.76, isPetal);
           plant *= mix(tint, vec3(1.15), isPetal);
-          // The sun shines through blades and petals when you look towards it
-          vec3 look = normalize(vViewPosition) * mat3(viewMatrix);
-          float through = pow(max(0.0, dot(-look, uAirSun)), 3.0) * vLook.z;
-          plant *= 1.0 + mix(vec3(0.95, 0.95, 0.5), vec3(0.9, 0.12, 0.08), isPetal) * through;
+          // The sun shines through blades and petals, but not where they stand close together
+          airThin = vec4(plant * mix(vec3(1.3, 1.25, 0.5), vec3(1.5, 0.8, 0.6), isPetal), mix(1.0, 1.7, isPetal) * vLook.z * (1.0 - uSnow * 0.7));
+          airThinLoose = 1.0;
           plant = mix(plant, vec3(0.86, 0.91, 0.98), uSnow * smoothstep(0.15, 0.9, vLook.z) * 0.62);
           // Dense roots receive less skylight than the sunlit tips.
           diffuseColor.rgb = plant * mix(0.57, 1.04, smoothstep(0.0, 0.78, vLook.z));`)
@@ -208,6 +219,7 @@ export function growMeadow(scene: THREE.Scene, maps: LandMaps, sky: Sky, real: R
     sown.addUpdateRange(0, count * 4);
     sown.needsUpdate = true;
   };
+  const poppies = realLook.isLight ? null : growPoppies(scene, shared);
   const arrangedAt = new THREE.Vector3(Infinity, 0, 0), arrangedTo = new THREE.Vector3();
 
   const ahead = new THREE.Vector3();
@@ -217,6 +229,7 @@ export function growMeadow(scene: THREE.Scene, maps: LandMaps, sky: Sky, real: R
       shared.uPaws.value.copy(center);
       // Most of it grows where you look
       camera.getWorldDirection(ahead).setY(0).normalize();
+      poppies?.update(camera.position, ahead);
       for (const { middle, patch } of meshes) middle.value.copy(camera.position).addScaledVector(ahead, patch * 0.33);
       if (camera.position.distanceTo(arrangedAt) < 0.8 && ahead.dot(arrangedTo) > 0.996) return;
       arrangedAt.copy(camera.position);
@@ -226,6 +239,7 @@ export function growMeadow(scene: THREE.Scene, maps: LandMaps, sky: Sky, real: R
       for (const layer of meshes) arrange(layer, camera.position, Math.cos(side));
     },
     dispose() {
+      poppies?.dispose();
       for (const { mesh } of meshes) {
         mesh.removeFromParent();
         mesh.geometry.dispose();

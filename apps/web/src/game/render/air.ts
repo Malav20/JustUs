@@ -4,6 +4,7 @@
 
 import * as THREE from "three";
 import { cloudMap } from "./cloud-map";
+import { THROUGH_AFTER, THROUGH_BEFORE, THROUGH_TOP, throughShadow } from "./through";
 import { TONE_CURVE } from "./tone";
 
 /** The same for every material. sky.ts keeps them up to date. */
@@ -121,6 +122,9 @@ const FOG = /* glsl */ `
   }
 #endif`;
 
+/** From the nearest to the farthest that the shadow cameras of sky.ts see, in metres. */
+export const SHADOW_DEPTH = 299;
+
 let isInstalled = false;
 
 /** Changes the shared shader pieces. Has to run before anything is drawn, and does its work once. */
@@ -146,7 +150,7 @@ export function installAir() {
   const unlit = "#if !defined(STANDARD) && !defined(AIR_LIT)\n  gl_FragColor.rgb *= 1.65;\n#endif\n";
   chunks.tonemapping_fragment = `#define AIR_TONED\n${unlit}${chunks.tonemapping_fragment}`;
   chunks.colorspace_fragment = `#ifndef AIR_TONED\n${unlit}#ifdef TONE_MAPPING\n  gl_FragColor.rgb = toneMapping(gl_FragColor.rgb);\n#endif\n#endif\n${chunks.colorspace_fragment}`;
-  chunks.common = `${chunks.common}\n#ifndef AIR_DONE\n#define AIR_DONE\n${AIR_SHADER}\n#endif`;
+  chunks.common = `${chunks.common}\n#ifndef AIR_DONE\n#define AIR_DONE\n${AIR_SHADER}\n${THROUGH_TOP}\n#endif`;
   change("tonemapping_pars_fragment", "vec3 CustomToneMapping( vec3 color ) { return color; }", TONE_CURVE);
 
   // The first directional light is the sun with crisp shadows near you, the second only lends its
@@ -155,6 +159,7 @@ export function installAir() {
     #if UNROLLED_LOOP_INDEX == 0
       directionalLight = directionalLights[ i ];
       getDirectionalLightInfo( directionalLight, directLight );
+      ${THROUGH_BEFORE}
       #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
         if ( receiveShadow ) {
           directionalLightShadow = directionalLightShadows[ 0 ];
@@ -168,11 +173,14 @@ export function installAir() {
               airShadow = mix( airShadow, getShadow( directionalShadowMap[ 1 ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ 1 ] ), airEdge );
             }
           #endif
+          ${throughShadow(SHADOW_DEPTH)}
           directLight.color *= airShadow;
         }
       #endif
-      directLight.color *= airCloudShade( - vViewPosition * mat3( viewMatrix ) + cameraPosition );
+      float airShade = airCloudShade( - vViewPosition * mat3( viewMatrix ) + cameraPosition );
+      directLight.color *= airShade;
       RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
+      ${THROUGH_AFTER}
     #endif`);
   change("lights_fragment_begin", "vec3 irradiance = getAmbientLightIrradiance( ambientLightColor );", "vec3 irradiance = getAmbientLightIrradiance( ambientLightColor ) + airAround( geometryNormal * mat3( viewMatrix ) );");
   change("lights_fragment_maps", "irradiance += getIBLIrradiance( geometryNormal );", "irradiance += getIBLIrradiance( geometryNormal ) * ( 1.0 - uAirOwn );");

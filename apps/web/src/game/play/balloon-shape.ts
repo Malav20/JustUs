@@ -2,6 +2,7 @@
 // basket, ropes, a flame, and all that hangs about.
 
 import * as THREE from "three";
+import { letThrough } from "../render/through";
 import { randomFrom } from "../rules/random";
 import { Solids } from "../rules/solids";
 import { Builder, type BuildingMaterials } from "../world/builder";
@@ -281,7 +282,12 @@ export class BalloonShape {
     const b = new Builder(new Solids());
     buildBasket(b);
     this.basket = b.finish(kit.materials);
-    this.envelope = new THREE.Mesh(kit.envelope, new THREE.MeshStandardMaterial({ map: kit.cloth, emissiveMap: kit.cloth, emissive: "#ffb27a", emissiveIntensity: 0, bumpMap: kit.folds, bumpScale: 5, roughness: 0.62, side: THREE.DoubleSide }));
+    const silk = letThrough(new THREE.MeshStandardMaterial({ map: kit.cloth, emissiveMap: kit.cloth, emissive: "#ffb27a", emissiveIntensity: 0, bumpMap: kit.folds, bumpScale: 5, roughness: 0.62, side: THREE.DoubleSide }));
+    // The side away from the sun glows, although the other one shades it
+    silk.onBeforeCompile = (shader) => {
+      shader.fragmentShader = shader.fragmentShader.replace("#include <color_fragment>", "#include <color_fragment>\nairThin = vec4(diffuseColor.rgb, 0.7);\nairThinDeep = 14.0;");
+    };
+    this.envelope = new THREE.Mesh(kit.envelope, silk);
     this.envelope.castShadow = this.envelope.receiveShadow = true;
     this.flames = (["#ff8a2e", "#ffe7a0"] as const).map((color, i) => {
       const flame = new THREE.Mesh(kit.flame, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.75, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false }));

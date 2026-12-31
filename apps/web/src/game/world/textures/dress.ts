@@ -3,6 +3,7 @@
 // its side (face), so that edges look worn and round and not cut with a knife.
 
 import * as THREE from "three";
+import { letThrough } from "../../render/through";
 import { PHOTO_METRES } from "./sizes";
 import { STUFFS, layerOf, photoUniforms, surfaceUniforms, type Stuff } from "./surfaces";
 import { WEAR, WEAR_PLACE } from "./wear";
@@ -12,6 +13,7 @@ const LOOKS: Record<Stuff, [size: number, contrast: number, lean: number, rough:
   plain: [1, 0.35, 0.4, 0.85], plaster: [2.4, 0.6, 0.5, 0.93], wood: [1.1, 0.95, 0.9, 0.78], stone: [1.5, 0.95, 1, 0.9], masonry: [2.5, 1.15, 1.2, 0.92],
   roof: [1.5, 1.05, 1.15, 0.8], cloth: [0.5, 0.6, 0.55, 0.96], straw: [0.55, 1.1, 1, 0.95], metal: [0.8, 0.8, 0.5, 0.42], bark: [1.3, 1.5, 1.4, 0.97],
   rock: [3.2, 1.3, 1.25, 0.94], grass: [1.6, 1.2, 1, 1], earth: [2.2, 1, 1, 0.97], sand: [2, 0.7, 0.9, 0.98], litter: [1.8, 1.2, 1, 1], snow: [4, 0.6, 0.9, 0.75],
+  flesh: [0.7, 0.5, 0.35, 0.52],
 };
 export const sizeOf = (stuff: Stuff) => LOOKS[stuff][0];
 
@@ -119,7 +121,15 @@ const COLOR = /* glsl */ `
     bakedRoughness = weather.g + dirt * 0.3 - polished * 0.14;
     bareMetal = alloy ? clamp(weather.b + polished * 0.18 - dirt, 0.0, 1.0) : 0.0;
   }
-  diffuseColor.rgb *= tone;`;
+  diffuseColor.rgb *= tone;
+  // Parasols, flags and sheets, and the caps of mushrooms
+  if (stuff == ${layerOf("cloth")} && uReal > 0.5) {
+    airThin = vec4(diffuseColor.rgb, 0.85);
+    airThinDeep = 0.12;
+  } else if (stuff == ${layerOf("flesh")}) {
+    airThin = vec4(diffuseColor.rgb * vec3(1.5, 0.95, 0.6), 0.5);
+    airThinDeep = 0.8;
+  }`;
 
 const NORMAL = /* glsl */ `
   {
@@ -146,7 +156,7 @@ export function dress(material: THREE.MeshStandardMaterial): THREE.MeshStandardM
       .replace("#include <metalnessmap_fragment>", "float metalnessFactor = max(metalness, bareMetal);")
       .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>\n${NORMAL}`);
   };
-  return material;
+  return letThrough(material);
 }
 
 const hsl = { h: 0, s: 0, l: 0 };

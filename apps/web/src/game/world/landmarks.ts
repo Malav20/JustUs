@@ -299,8 +299,8 @@ export function buildForest(b: Builder) {
     if (realLook.isOn) {
       const seed = dx * 7 + dz;
       b.round(mushroomStem(width * 0.24, height, seed), px, y, pz, "#cfc3aa", { of: "plaster" });
-      b.round(mushroomCap(width, seed), px, y + height - 0.12, pz, cap === RED || cap === "#e4574c" ? "#8f3a26" : cap === "#d9783b" ? "#a5673a" : "#7d5636", { of: "plaster" });
-      b.round(mushroomGills(width, seed), px, y + height - 0.12, pz, "#c9b998", { of: "plain" });
+      b.round(mushroomCap(width, seed), px, y + height - 0.12, pz, cap === RED || cap === "#e4574c" ? "#8f3a26" : cap === "#d9783b" ? "#a5673a" : "#7d5636", { of: "flesh" });
+      b.round(mushroomGills(width, seed), px, y + height - 0.12, pz, "#c9b998", { of: "flesh" });
     } else {
     b.tube(px, y, pz, width * 0.3, width * 0.2, height, "#f3e6cf", {}, 10);
     b.shape(new THREE.SphereGeometry(width, 18, 7, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.42, 1), px, y + height - 0.12, pz, cap, { of: "plain" });

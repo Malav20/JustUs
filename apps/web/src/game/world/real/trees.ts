@@ -3,6 +3,7 @@
 // further away have fewer leaves, and the rest are two crossed pictures.
 
 import * as THREE from "three";
+import { THIN } from "../../render/through";
 import type { LandId } from "../../rules/terrain";
 import type { Sky } from "../sky";
 import { FADES, clearView, mattMaterial, snowy, withoutReflections } from "../snow";
@@ -76,7 +77,7 @@ const SHARP = /* glsl */ `
 
 /** leaf is the colour that leaves have on average, if not as in the photo. */
 export function leafMaterial(sky: Sky, picture: THREE.Texture, { isBloom = false, leaf }: { isBloom?: boolean; leaf?: [number, number, number] } = {}): THREE.MeshLambertMaterial {
-  const material = mattMaterial();
+  const material = mattMaterial(THIN);
   const own = { uPlants: { value: picture }, uLeaf: { value: new THREE.Vector4(...(leaf ?? [0, 0, 0]), leaf ? 1 : 0) }, uBloom: { value: isBloom ? 1 : 0 }, uTime: sky.uniforms.uTime, uSnow: sky.uniforms.uSnow, uAutumn: sky.uniforms.uAutumn };
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, own);
@@ -95,7 +96,6 @@ export function leafMaterial(sky: Sky, picture: THREE.Texture, { isBloom = false
       .replace("#include <color_fragment>", /* glsl */ `#include <color_fragment>
         vec4 seen = texture2D(uPlants, vOn.xy);
         bool isLeaf = vOn.z > 0.5;
-        vec3 look = normalize(vViewPosition) * mat3(viewMatrix);
         if (isLeaf) {
           diffuseColor.a = sharpCover(seen.a, vOn.xy);
           if (diffuseColor.a < 0.12) discard;
@@ -107,10 +107,9 @@ export function leafMaterial(sky: Sky, picture: THREE.Texture, { isBloom = false
           else if (uLeaf.w > 0.5) seen.rgb = uLeaf.rgb * mix(vec3(0.8, 0.95, 1.0), vec3(1.2, 1.25, 1.0), vKind) * (0.12 + light * 12.5);
           seen.rgb *= 1.0 - 0.8 * shade;
           seen.rgb *= mix(vec3(1.0), vKind < 0.5 ? vec3(2.0, 1.15, 0.6) : vec3(1.4, 1.1, 0.7), uAutumn * (1.0 - uBloom) * (1.0 - uLeaf.w) * step(vOn.z, 2.5) * step(0.1, seen.g));
-          // Leaves let light through: they glow when the sun is behind them
-          float thin = smoothstep(0.012, 0.19, seen.g) * (1.0 - shade) * (1.0 - uAirMood.z);
-          float transmitted = pow(max(0.0, dot(-look, uAirSun)), 3.0);
-          seen.rgb *= 1.0 + vec3(1.25, 1.16, 0.50) * transmitted * (0.2 + 1.6 * thin);
+          // The sun shines through leaves, the more so the paler and the farther out they are
+          airThin = vec4(seen.rgb * vec3(1.45, 1.35, 0.55), (0.35 + 1.5 * smoothstep(0.012, 0.19, seen.g)) * (1.0 - shade) * (1.0 - 0.6 * uSnow));
+          airThinLoose = 1.0;
         } else if (vOn.z > 0.2) seen.rgb = vec3(0.6, 0.57, 0.51) * smoothstep(0.045, 0.1, seen.g + 0.02); // birch
         diffuseColor.rgb *= seen.rgb * 1.12;`)
       .replace("#include <normal_fragment_begin>", /* glsl */ `#include <normal_fragment_begin>

@@ -1,7 +1,7 @@
 // The sky through the day: colours, sun, moon, stars and clouds, and the light they give.
 
 import * as THREE from "three";
-import { AIR, installAir } from "../render/air";
+import { AIR, SHADOW_DEPTH, installAir } from "../render/air";
 import { makeDome } from "./dome";
 import { gatherSky, lightAt, makeLight } from "./hours";
 import { gild, goldAt, photoAt } from "./real/light";
@@ -49,7 +49,7 @@ export function makeSky(scene: THREE.Scene, shadowSize = 2048, isRich = true, ph
     const sun = new THREE.DirectionalLight();
     sun.castShadow = true;
     sun.shadow.mapSize.set(size, size);
-    Object.assign(sun.shadow.camera, { left: -reach, right: reach, bottom: -reach, top: reach, near: 1, far: 300 });
+    Object.assign(sun.shadow.camera, { left: -reach, right: reach, bottom: -reach, top: reach, near: 1, far: 1 + SHADOW_DEPTH });
     scene.add(sun, sun.target);
     return sun;
   };

@@ -6,7 +6,7 @@
 import * as THREE from "three";
 
 /** In the order in which the pictures lie on top of each other. */
-export const STUFFS = ["plain", "plaster", "wood", "stone", "masonry", "roof", "cloth", "straw", "metal", "bark", "rock", "grass", "earth", "sand", "litter", "snow"] as const;
+export const STUFFS = ["plain", "plaster", "wood", "stone", "masonry", "roof", "cloth", "straw", "metal", "bark", "rock", "grass", "earth", "sand", "litter", "snow", "flesh"] as const;
 export type Stuff = (typeof STUFFS)[number];
 export const layerOf = (stuff: Stuff) => STUFFS.indexOf(stuff);
 
