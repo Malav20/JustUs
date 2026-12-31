@@ -122,6 +122,7 @@ export function fillSea(scene: THREE.Scene, maps: LandMaps, sky: Sky, isRich: bo
         glance = min(glance, 0.72) * (1.0 - foam);
         diffuseColor.a = max(1.0 - exp(-through * 1.25) * 0.86, max(foam * 0.96, glance));
         if (${realLook.isOn ? "true" : "false"}) diffuseColor.a *= smoothstep(0.0, 0.074, depth);`)
+      .replace("#include <lights_fragment_maps>", "") // it mirrors the sky by itself, see below
       .replace("#include <roughnessmap_fragment>", "float roughnessFactor = mix(roughness + min(0.16, seaFar * 0.0011), 0.8, foam);")
       .replace("#include <normal_fragment_begin>", /* glsl */ `
         vec3 normal = normalize((viewMatrix * vec4(seaNormal, 0.0)).xyz);

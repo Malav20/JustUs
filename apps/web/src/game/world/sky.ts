@@ -24,6 +24,7 @@ export function makeSky(scene: THREE.Scene, shadowSize = 2048, isRich = true, ph
   AIR.uAirPhoto.value = photo;
   AIR.uDayPhoto.value = daylight;
   AIR.uAirGold.value = 0;
+  AIR.uAirOwn.value = 1;
   smoothShadows();
   const uniforms = {
     ...AIR,
@@ -146,6 +147,7 @@ export function makeSky(scene: THREE.Scene, shadowSize = 2048, isRich = true, ph
       AIR.uAirPhoto.value = AIR.uDayPhoto.value = null;
       AIR.uDayShare.value = 0;
       AIR.uAirGold.value = 0;
+      AIR.uAirOwn.value = 0;
       dome.removeFromParent();
       dome.geometry.dispose();
       dome.material.dispose();

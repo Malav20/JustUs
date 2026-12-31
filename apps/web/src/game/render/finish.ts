@@ -81,7 +81,7 @@ const FINISH = /* glsl */ `
     color = CustomToneMapping(color);
     // Nights a little cooler and softer, days a little warmer in the light
     float light = dot(color, vec3(0.2126, 0.7152, 0.0722));
-    color = mix(color, mix(vec3(light), color, 0.90) * mix(vec3(0.985, 0.995, 1.02), vec3(1.02, 1.0, 0.975), light), 1.0 - uShares.w * 0.6);
+    color = mix(color, color * mix(vec3(0.985, 0.995, 1.02), vec3(1.02, 1.0, 0.975), light), 1.0 - uShares.w * 0.6);
     vec2 corner = vUv - 0.5;
     color *= 1.0 - 0.3 * pow(dot(corner, corner) * 1.75, 2.0);
     gl_FragColor = vec4(color, 1.0);

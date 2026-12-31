@@ -2,7 +2,6 @@
 // loaded once, before the island is built.
 
 import * as THREE from "three";
-import { HDRLoader } from "three/addons/loaders/HDRLoader.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { SKIN_COUNT } from "./land";
 import { readShapes } from "./shapes";
@@ -11,7 +10,6 @@ const FROM = "/models/world";
 
 export interface RealWorld {
   spring: THREE.BufferGeometry | null;
-  probe: THREE.DataTexture | null;
   grain: THREE.DataArrayTexture | null;
   wear: THREE.DataArrayTexture | null;
   sky: THREE.Texture;
@@ -83,7 +81,7 @@ const shapesFrom = async (name: string) => {
 /** isLight is for phones and tablets: smaller pictures and simpler shapes. */
 export async function loadRealWorld(isLight: boolean): Promise<RealWorld> {
   const end = isLight ? "-small" : "";
-  const [sky, meadow, plants, rocks, rockBumps, boat, plantShapes, boatShapes, uSkins, uBumps, spring, daylight, probe, grain, wear] = await Promise.all([
+  const [sky, meadow, plants, rocks, rockBumps, boat, plantShapes, boatShapes, uSkins, uBumps, spring, daylight, grain, wear] = await Promise.all([
     picture(`sky${end}`), picture(`meadow${end}`), picture(`plants${end}`), picture(`rocks${end}`), picture(`rock-bumps${end}`), picture("boat"),
     shapesFrom("plants"), shapesFrom("boat"),
     layers(`skins${end}`, true), layers(`bumps${end}`, false),
@@ -93,11 +91,9 @@ export async function loadRealWorld(isLight: boolean): Promise<RealWorld> {
       return mesh.geometry;
     }).catch(() => null),
     new THREE.TextureLoader().loadAsync(isLight ? "/drive/sky/day-small.webp" : "/drive/sky/day-middle.webp").catch(() => null),
-    new HDRLoader().loadAsync(FROM + "/coastal.hdr").catch(() => null),
     isLight ? null : relief("grain").catch(() => null),
     isLight ? null : relief("wear").catch(() => null),
   ]);
-  if (probe) probe.mapping = THREE.EquirectangularReflectionMapping;
   if (daylight) daylight.wrapS = THREE.RepeatWrapping;
   sky.wrapS = THREE.RepeatWrapping;
   sky.minFilter = THREE.LinearMipmapLinearFilter;
@@ -106,12 +102,11 @@ export async function loadRealWorld(isLight: boolean): Promise<RealWorld> {
   for (const texture of [meadow, plants, rocks, boat]) texture.colorSpace = THREE.SRGBColorSpace;
   for (const texture of [plants, rocks, rockBumps, boat]) texture.flipY = false; // their shapes count from the top
   for (const texture of [meadow, plants, rocks]) texture.anisotropy = 4;
-  return { probe, grain, wear, daylight, spring, sky, meadow, plants, rocks, rockBumps, boat, shapes: new Map([...plantShapes, ...boatShapes]), skins: { uSkins: { value: uSkins }, uBumps: { value: uBumps } } };
+  return { grain, wear, daylight, spring, sky, meadow, plants, rocks, rockBumps, boat, shapes: new Map([...plantShapes, ...boatShapes]), skins: { uSkins: { value: uSkins }, uBumps: { value: uBumps } } };
 }
 
-export function freeRealWorld({ probe, grain, wear, daylight, spring, sky, meadow, plants, rocks, rockBumps, boat, shapes, skins }: RealWorld) {
+export function freeRealWorld({ grain, wear, daylight, spring, sky, meadow, plants, rocks, rockBumps, boat, shapes, skins }: RealWorld) {
   [sky, meadow, plants, rocks, rockBumps, boat, ...shapes.values()].forEach((part) => part.dispose());
-  probe?.dispose();
   grain?.dispose();
   wear?.dispose();
   daylight?.dispose();

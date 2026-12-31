@@ -26,10 +26,10 @@ const HOURS: Hour[] = [
   { at: 0.205, ...NIGHT },
   { at: 0.232, top: "#24407f", horizon: "#7f7fae", sky: 0.5, sun: "#a9bcff", sunPower: 0, warm: 0.3, haze: 1.1, dark: 1 },
   { at: 0.262, top: "#4a7ec8", horizon: "#ffc09a", sky: 0.8, sun: "#ffab74", sunPower: 3.4, warm: 0.85, haze: 1.5, dark: 0.35 },
-  { at: 0.3, top: "#4a90dc", horizon: "#ffe0bc", sky: 0.92, sun: "#ffc98c", sunPower: 4.6, warm: 0.55, haze: 1.3, dark: 0 },
-  { at: 0.37, top: "#3d8fe0", horizon: "#d8ecf6", sky: 1.02, sun: "#ffe9c8", sunPower: 5.4, warm: 0.1, haze: 1, dark: 0 },
-  { at: 0.5, top: "#2f83da", horizon: "#c6e4f7", sky: 1.05, sun: "#fff3de", sunPower: 5.7, warm: 0, haze: 0.9, dark: 0 },
-  { at: 0.62, top: "#3a8adb", horizon: "#e2eaec", sky: 1.02, sun: "#ffe8c2", sunPower: 5.5, warm: 0.12, haze: 1, dark: 0 },
+  { at: 0.3, top: "#4a90dc", horizon: "#ffe0bc", sky: 0.92, sun: "#ffc98c", sunPower: 4.9, warm: 0.55, haze: 1.15, dark: 0 },
+  { at: 0.37, top: "#3d8fe0", horizon: "#d8ecf6", sky: 1.02, sun: "#ffe9c8", sunPower: 6.1, warm: 0.1, haze: 0.72, dark: 0 },
+  { at: 0.5, top: "#2f83da", horizon: "#c6e4f7", sky: 1.05, sun: "#fff3de", sunPower: 6.5, warm: 0, haze: 0.62, dark: 0 },
+  { at: 0.62, top: "#3a8adb", horizon: "#e2eaec", sky: 1.02, sun: "#ffe8c2", sunPower: 6.2, warm: 0.12, haze: 0.72, dark: 0 },
   { at: 0.685, top: "#4a88d2", horizon: "#ffdcae", sky: 0.94, sun: "#ffc27c", sunPower: 5, warm: 0.6, haze: 1.05, dark: 0.02 },
   { at: 0.735, top: "#4a6cb8", horizon: "#ffb07c", sky: 0.88, sun: "#ffa566", sunPower: 4.4, warm: 0.85, haze: 1.15, dark: 0.35 },
   { at: 0.762, top: "#35509c", horizon: "#ee9a8c", sky: 0.72, sun: "#ff9470", sunPower: 1, warm: 0.8, haze: 1.1, dark: 0.75 },
@@ -101,7 +101,7 @@ export function gatherSky(around: THREE.Vector3[], { top, horizon, sun, sunPower
       seen.add(colorA.copy(sun).multiplyScalar(glow * sunPower));
       // Clouds, trees and walls throw light about as well, which makes it whiter than the blue sky
       const white = (0.2126 * seen.r + 0.7152 * seen.g + 0.0722 * seen.b) * 1.12;
-      seen.lerp(colorB.setRGB(white, white, white), 0.42).multiplyScalar(1.3 + 1.5 * dark);
+      seen.lerp(colorB.setRGB(white, white, white), 0.42).multiplyScalar(1.02 + 1.78 * dark);
       if (photo && gold > 0) seen.lerp(photo(d, toSun, colorB).multiplyScalar(1.25), gold);
     } else {
       // Grass, sand and paths taken together; snow throws back much more

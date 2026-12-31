@@ -27,6 +27,8 @@ export const AIR = {
   uDayShare: { value: 0 },
   uAirPhoto: { value: null as THREE.Texture | null },
   uAirGold: { value: 0 },
+  /** 1 while the island is there: its soft light comes from uAirAround alone, and not from reflections as well. */
+  uAirOwn: { value: 0 },
 };
 
 /** Needs AIR's uniforms. d is a direction; without the sun's disc and the stars. */
@@ -35,7 +37,7 @@ uniform vec3 uAirTop, uAirHorizon, uAirGlow, uAirSun;
 uniform vec4 uAirMood, uAirClouds;
 uniform sampler2D uAirCloudMap, uAirPhoto;
 uniform sampler2D uDayPhoto;
-uniform float uAirGold, uDayShare;
+uniform float uAirGold, uDayShare, uAirOwn;
 uniform vec3 uAirAround[9];
 /** What the sky and the ground shine onto a surface that faces this way. */
 vec3 airAround(vec3 n) {
@@ -171,7 +173,8 @@ export function installAir() {
       directLight.color *= airCloudShade( - vViewPosition * mat3( viewMatrix ) + cameraPosition );
       RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
     #endif`);
-  change("lights_fragment_begin", "vec3 irradiance = getAmbientLightIrradiance( ambientLightColor );", "vec3 irradiance = getAmbientLightIrradiance( ambientLightColor ) + airAround( geometryNormal * mat3( viewMatrix ) ) * (1.0 - 0.14 * uDayShare);");
+  change("lights_fragment_begin", "vec3 irradiance = getAmbientLightIrradiance( ambientLightColor );", "vec3 irradiance = getAmbientLightIrradiance( ambientLightColor ) + airAround( geometryNormal * mat3( viewMatrix ) );");
+  change("lights_fragment_maps", "irradiance += getIBLIrradiance( geometryNormal );", "irradiance += getIBLIrradiance( geometryNormal ) * ( 1.0 - uAirOwn );");
   shareAir();
 }
 

@@ -105,8 +105,6 @@ export function makeIsland(scene: THREE.Scene, quality: Quality, season: Season,
   photoUniforms.uGrainBake.value = real?.grain ?? null;
   photoUniforms.uWearBake.value = real?.wear ?? null;
   photoUniforms.uHasBake.value = Boolean(real?.grain && real?.wear);
-  // Three prefilters the high dynamic range panorama for roughness-dependent reflections.
-  scene.environment = real?.probe ?? null;
   const solids = new Solids();
   const maps = drawMaps();
   const sky = makeSky(scene, quality.shadowSize, quality.isRich, real?.sky, real?.daylight);
@@ -232,11 +230,6 @@ export function makeIsland(scene: THREE.Scene, quality: Quality, season: Season,
       sea.update(focus, camera, dt, swimSpeed);
       sailing?.update(seconds);
       const dark = sky.uniforms.uDark.value;
-      if (scene.environment) {
-        const sun = sky.uniforms.uSun.value;
-        scene.environmentRotation.y = Math.atan2(sun.z, sun.x);
-        scene.environmentIntensity = isUnderSky ? 0.26 * (1 - dark) ** 2 : 0.018;
-      }
       const flicker = 1 + 0.03 * Math.sin(seconds * 11) * Math.sin(seconds * 3.7);
       materials.glow.emissiveIntensity = dark * 1.15 * flicker;
       const lit = lamps.filter((lamp) => !lamp.wakes || lamp.wakes(awake));
@@ -295,7 +288,6 @@ export function makeIsland(scene: THREE.Scene, quality: Quality, season: Season,
       }
       halos.material.map?.dispose();
       lights.forEach((light) => { light.removeFromParent(); light.dispose(); });
-      scene.environment = null;
       photoUniforms.uGrainBake.value = photoUniforms.uWearBake.value = null;
       photoUniforms.uHasBake.value = false;
       materials.plain.dispose();

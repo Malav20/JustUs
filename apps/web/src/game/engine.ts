@@ -304,7 +304,7 @@ export async function startGame(canvas: HTMLCanvasElement, options: GameOptions)
   // ── the picture on the screen ─────────────────────────────────────────────
   const most = isPhone ? 1.1e6 : isTouch ? 5.7e6 : 9.5e6; // pixels: enough for a small screen, a big tablet, and a little more than 4K
   const sharpness = new Sharpness(() => devicePixelRatio, () => Math.sqrt(most / Math.max(1, canvas.clientWidth * canvas.clientHeight)), quality.isRich);
-  const picture = makePicture(renderer, scene, view.camera, !isTouch);
+  const picture = makePicture(renderer, scene, view.camera, !isTouch, Boolean(real));
   const resize = () => {
     const { clientWidth: width, clientHeight: height } = canvas;
     picture.setSize(width, height, sharpness.current);

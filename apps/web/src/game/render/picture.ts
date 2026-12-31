@@ -7,6 +7,7 @@ import { AIR } from "./air";
 import { Contact } from "./contact";
 import { Finish } from "./finish";
 import { Glow } from "./glow";
+import { makeReflections } from "./reflections";
 import { makeSkyMap } from "./sky-map";
 import { translate } from "./translate";
 
@@ -21,8 +22,11 @@ export interface Picture {
   dispose(): void;
 }
 
-export function makePicture(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera, isRich: boolean): Picture {
+export function makePicture(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera, isRich: boolean, isReal = false): Picture {
   const skyMap = makeSkyMap(isRich);
+  // Before anything is translated, because it is a part of every program
+  const reflections = isReal ? makeReflections(scene) : null;
+  reflections?.update(renderer, camera.position);
   const canFloat = renderer.extensions.has("EXT_color_buffer_float");
   const setSize = (width: number, height: number, ratio: number) => {
     renderer.setPixelRatio(ratio);
@@ -35,9 +39,13 @@ export function makePicture(renderer: THREE.WebGLRenderer, scene: THREE.Scene, c
       prepare: () => translate(renderer, [{ what: scene, camera, target: null }, skyMap.job()]),
       render() {
         skyMap.update(renderer);
+        reflections?.update(renderer, camera.position);
         renderer.render(scene, camera);
       },
-      dispose() { skyMap.dispose(); },
+      dispose() {
+        reflections?.dispose();
+        skyMap.dispose();
+      },
     };
   }
 
@@ -61,6 +69,7 @@ export function makePicture(renderer: THREE.WebGLRenderer, scene: THREE.Scene, c
     render() {
       renderer.info.reset();
       skyMap.update(renderer);
+      reflections?.update(renderer, camera.position);
       renderer.setRenderTarget(world);
       renderer.render(scene, camera);
       const depth = world.depthTexture!;
@@ -72,6 +81,7 @@ export function makePicture(renderer: THREE.WebGLRenderer, scene: THREE.Scene, c
       renderer.setRenderTarget(null);
     },
     dispose() {
+      reflections?.dispose();
       skyMap.dispose();
       world.depthTexture?.dispose();
       [world, contact, glow, finish].forEach((thing) => thing.dispose());
