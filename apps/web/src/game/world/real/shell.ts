@@ -5,6 +5,7 @@ import * as THREE from "three";
 import type { Sky } from "../sky";
 import { snowy } from "../snow";
 import { SURFACES } from "../textures/dress";
+import { PHOTO_METRES } from "../textures/sizes";
 import { surfaceUniforms } from "../textures/surfaces";
 import type { RealWorld } from "./assets";
 import { SKIN } from "./land";
@@ -13,8 +14,8 @@ import { realLook } from "./mode";
 /** What a face is made of: one of the photos, or paint and glass, which have none. */
 export const STUFF = { ...SKIN, paint: 6, glass: 7 } as const;
 type Stuff = (typeof STUFF)[keyof typeof STUFF];
-/** Metres that each photo covers. */
-const SIZES = [1.7, 2.6, 2, 3.4, 3.2, 4.7, 1, 1];
+/** Metres that each photo covers. Paint and glass have none. */
+const SIZES = [...(Object.keys(SKIN) as (keyof typeof SKIN)[]).map((name) => PHOTO_METRES[name]), 1, 1];
 
 type Point = [number, number, number];
 const up = new THREE.Vector3(0, 1, 0);
@@ -128,13 +129,13 @@ export function shellMaterial(sky: Sky, real: RealWorld): THREE.MeshStandardMate
       .replace("#include <color_fragment>", /* glsl */ `#include <color_fragment>
         int stuff = int(vTint.a + 0.5);
         vec2 on = vOn / SKIN_SIZE[stuff];
-        vec3 photo = vec3(1.0), bump = vec3(0.5);
+        vec4 photo = vec4(1.0), bump = vec4(0.5); // with how rough it is, and what is hollow (0) or stands out (1)
         if (stuff < 6) {
-          photo = texture(uSkins, vec3(on, float(stuff))).rgb;
-          bump = texture(uBumps, vec3(on, float(stuff))).rgb;
+          photo = texture(uSkins, vec3(on, float(stuff)));
+          bump = texture(uBumps, vec3(on, float(stuff)));
         }
         bool isGlass = stuff == ${STUFF.glass};
-        diffuseColor.rgb = photo * vTint.rgb;
+        diffuseColor.rgb = photo.rgb * vTint.rgb * (1.0 - 0.45 * smoothstep(0.42, 0.05, bump.a));
         if (stuff == 6) {
           // Fine grain and patches of sun-bleached paint on shutters and doors.
           float fibre = texture(uSkins, vec3(vOn * vec2(2.3, 0.18), 4.0)).g;
@@ -149,7 +150,7 @@ export function shellMaterial(sky: Sky, real: RealWorld): THREE.MeshStandardMate
           diffuseColor.rgb *= mix(vec3(1.0), vec3(0.62, 0.57, 0.47), stain);
           diffuseColor.rgb *= 1.0 - 0.4 * smoothstep(0.85, 0.0, vRim.x);
         }`)
-      .replace("#include <roughnessmap_fragment>", "float roughnessFactor = isGlass ? 0.12 : stuff == 6 ? 0.62 : 0.94;")
+      .replace("#include <roughnessmap_fragment>", "float roughnessFactor = isGlass ? 0.12 : stuff == 6 ? 0.62 : photo.a;")
       .replace("#include <normal_fragment_begin>", /* glsl */ `#include <normal_fragment_begin>
         if (stuff < 6) {
           vec2 lean = bump.xy * 2.0 - 1.0;

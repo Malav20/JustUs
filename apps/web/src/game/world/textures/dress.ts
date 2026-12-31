@@ -3,6 +3,7 @@
 // its side (face), so that edges look worn and round and not cut with a knife.
 
 import * as THREE from "three";
+import { PHOTO_METRES } from "./sizes";
 import { STUFFS, layerOf, photoUniforms, surfaceUniforms, type Stuff } from "./surfaces";
 
 /** Metres that a picture covers, how strong its light and dark are, how much it leans, and how rough it is. */
@@ -68,15 +69,18 @@ const COLOR = /* glsl */ `
   tone *= 1.0 + 0.16 * max(onEdge.x, onEdge.y) * strong;
   // Walls and stones carry photos, and wood is bleached and dirty in patches
   vec2 photoLean = vec2(0.0);
+  float photoRough = 0.0;
   if (uReal > 0.5) {
     bool isWall = stuff == ${layerOf("plaster")}, isStone = stuff == ${layerOf("stone")} || stuff == ${layerOf("masonry")} || stuff == ${layerOf("rock")};
     if (isWall || isStone) {
-      vec3 spot = vec3(vGrain.xy / (isWall ? 3.2 : 2.4), isWall ? 4.0 : 3.0);
-      vec3 photo = texture(uSkins, spot).rgb / (isWall ? vec3(0.741, 0.673, 0.56) : vec3(0.395, 0.255, 0.175));
+      vec3 spot = vec3(vGrain.xy / (isWall ? ${PHOTO_METRES.plaster.toFixed(2)} : ${(PHOTO_METRES.cliff / 2).toFixed(2)}), isWall ? 4.0 : 3.0);
+      vec4 seen = texture(uSkins, spot), relief = texture(uBumps, spot);
+      photoRough = seen.a;
+      vec3 photo = seen.rgb / (isWall ? vec3(0.741, 0.673, 0.56) : vec3(0.395, 0.255, 0.175));
       photo = mix(vec3(dot(photo, vec3(0.33))), photo, isWall ? 1.0 : 0.4);
       diffuseColor.rgb *= photo;
-      photoLean = texture(uBumps, spot).xy * 2.0 - 1.0;
-      tone = mix(1.0, tone, stuff == ${layerOf("masonry")} ? 0.9 : 0.35);
+      photoLean = relief.xy * 2.0 - 1.0;
+      tone = mix(1.0, tone, stuff == ${layerOf("masonry")} ? 0.9 : 0.35) * (1.0 - 0.45 * smoothstep(0.42, 0.05, relief.a));
     } else if (stuff == ${layerOf("bark")}) {
       // The layers of a cliff, stood on end, are the furrows of an old trunk
       vec3 spot = vec3(vGrain.yx / vec2(5.2, 1.7), 3.0);
@@ -90,7 +94,7 @@ const COLOR = /* glsl */ `
       tone = mix(1.0, tone, 0.82);
     }
   }
-  float bakedRoughness = SURFACE_ROUGH[stuff];
+  float bakedRoughness = photoRough > 0.0 ? photoRough : SURFACE_ROUGH[stuff];
   bool alloy = stuff == ${layerOf("metal")};
   float bareMetal = alloy && uReal > 0.5 ? 0.56 : 0.0;
   if (uHasBake && (alloy || stuff == ${layerOf("wood")})) {

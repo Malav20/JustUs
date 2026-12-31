@@ -32,8 +32,12 @@ const picture = async (name: string): Promise<THREE.Texture> => {
   return texture;
 };
 
-/** A picture of squares below each other, as layers that each repeat on their own. */
-async function layers(name: string, isColor: boolean): Promise<THREE.DataArrayTexture> {
+/**
+ * A picture of squares below each other, as layers that each repeat on their own. What traits.webp knows
+ * goes into the channels that are free: how rough a photo is behind its colours, and behind its bumps
+ * what is hollow (0) or stands out (1).
+ */
+async function layers(name: string, isColor: boolean, traits: Promise<THREE.Texture>): Promise<THREE.DataArrayTexture> {
   const suffix = (isColor ? "-diff" : "-nor_gl") + (name.endsWith("-small") ? "-small" : "");
   const [base, paving, strand] = await Promise.all([picture(name), picture("paving" + suffix), picture("strand" + suffix)]);
   const image = base.image as HTMLImageElement;
@@ -45,7 +49,15 @@ async function layers(name: string, isColor: boolean): Promise<THREE.DataArrayTe
   paper.drawImage(paving.image as HTMLImageElement, 0, height, width, side);
   paper.drawImage(strand.image as HTMLImageElement, 0, height + side, width, side);
   for (const source of [base, paving, strand]) source.dispose();
-  const texture = new THREE.DataArrayTexture(new Uint8Array(paper.getImageData(0, 0, width, canvas.height).data.buffer), width, side, SKIN_COUNT + 2);
+  const pixels = new Uint8Array(paper.getImageData(0, 0, width, canvas.height).data.buffer);
+  paper.drawImage((await traits).image as HTMLImageElement, 0, 0, width, canvas.height);
+  const known = paper.getImageData(0, 0, width, canvas.height).data;
+  const ownHeights = width * height * 4; // paving and strand come without
+  for (let i = 0; i < pixels.length; i += 4) {
+    pixels[i + 3] = known[isColor ? i : i + 1];
+    if (!isColor && i >= ownHeights) pixels[i + 2] = known[i + 2];
+  }
+  const texture = new THREE.DataArrayTexture(pixels, width, side, SKIN_COUNT + 2);
   texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
   texture.magFilter = THREE.LinearFilter;
   texture.minFilter = THREE.LinearMipmapLinearFilter;
@@ -81,10 +93,11 @@ const shapesFrom = async (name: string) => {
 /** isLight is for phones and tablets: smaller pictures and simpler shapes. */
 export async function loadRealWorld(isLight: boolean): Promise<RealWorld> {
   const end = isLight ? "-small" : "";
+  const traits = picture(`traits${end}`);
   const [sky, meadow, plants, rocks, rockBumps, boat, plantShapes, boatShapes, uSkins, uBumps, spring, daylight, grain, wear] = await Promise.all([
     picture(`sky${end}`), picture(`meadow${end}`), picture(`plants${end}`), picture(`rocks${end}`), picture(`rock-bumps${end}`), picture("boat"),
     shapesFrom("plants"), shapesFrom("boat"),
-    layers(`skins${end}`, true), layers(`bumps${end}`, false),
+    layers(`skins${end}`, true, traits), layers(`bumps${end}`, false, traits),
     new GLTFLoader().loadAsync(FROM + "/spring.glb").then(({ scene }) => {
       const mesh = scene.children[0] as THREE.Mesh<THREE.BufferGeometry, THREE.Material>;
       mesh.material.dispose();
@@ -94,6 +107,7 @@ export async function loadRealWorld(isLight: boolean): Promise<RealWorld> {
     isLight ? null : relief("grain").catch(() => null),
     isLight ? null : relief("wear").catch(() => null),
   ]);
+  void traits.then((texture) => texture.dispose());
   if (daylight) daylight.wrapS = THREE.RepeatWrapping;
   sky.wrapS = THREE.RepeatWrapping;
   sky.minFilter = THREE.LinearMipmapLinearFilter;
