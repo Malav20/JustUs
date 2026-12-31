@@ -68,13 +68,17 @@ async function layers(name: string, isColor: boolean, traits: Promise<THREE.Text
   return texture;
 }
 
-/** Cycles bakes, linear RGBA. Each layer covers one square metre. */
+/** What finish.py baked in Cycles: oak, bronze, plaster and stone. Each layer covers one square metre. */
 async function relief(name: string): Promise<THREE.DataArrayTexture> {
-  const response = await fetch(`${FROM}/${name}.rgba`);
-  if (!response.ok) throw new Error("Missing bake " + name);
-  const bytes = new Uint8Array(await response.arrayBuffer());
-  if (bytes.length !== 512 * 512 * 8) throw new Error("Invalid bake dimensions " + name);
-  const tex = new THREE.DataArrayTexture(bytes, 512, 512, 2);
+  const source = await picture(name), image = source.image as HTMLImageElement;
+  const { width, height } = image;
+  if (height !== width * 4) throw new Error("Invalid bake dimensions " + name);
+  const canvas = Object.assign(document.createElement("canvas"), { width, height });
+  const paper = canvas.getContext("2d", { willReadFrequently: true })!;
+  paper.drawImage(image, 0, 0);
+  source.dispose();
+  const tex = new THREE.DataArrayTexture(new Uint8Array(paper.getImageData(0, 0, width, height).data.buffer), width, width, 4);
+  canvas.width = 0; // lets go of its memory
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   tex.generateMipmaps = true;
   tex.minFilter = THREE.LinearMipmapLinearFilter;

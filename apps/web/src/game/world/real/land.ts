@@ -4,6 +4,7 @@
 import { LAND_TOP } from "../textures/land";
 import { PHOTO_METRES, type Photo } from "../textures/sizes";
 import { layerOf } from "../textures/surfaces";
+import { WEAR } from "../textures/wear";
 
 /** The squares in skins.webp and bumps.webp, from the top. */
 export const SKIN = { gravel: 0, stones: 1, grass: 2, cliff: 3, plaster: 4, roof: 5 } as const;
@@ -30,6 +31,7 @@ export const MEADOW = /* glsl */ `
 export const REAL_LAND_TOP = /* glsl */ `
   ${LAND_TOP}
   ${MEADOW}
+  ${WEAR}
   uniform vec3 uFeet[4];
   uniform vec4 uBody;
   uniform highp sampler2DArray uSkins, uBumps;
@@ -39,6 +41,33 @@ export const REAL_LAND_TOP = /* glsl */ `
     color = textureGrad(uSkins, spot, dx / size, dy / size);
     bump = textureGrad(uBumps, spot, dx / size, dy / size);
     bump.xy = (bump.xy * 2.0 - 1.0) * vec2(1.0, -1.0);
+  }
+  /**
+   * How far the photo has to move so that you look into its joints: the way of your eye through the
+   * stones, whose tops lie level with the ground, so that nobody sinks in. slope: metres sideways
+   * for one metre down, deep: metres from the top to the bottom.
+   */
+  vec2 landDepth(int layer, vec2 metres, vec2 dx, vec2 dy, float size, vec2 slope, float deep, float share) {
+    vec2 moved = vec2(0.0);
+    #ifdef LAND_DEPTH
+      if (share > 0.01) {
+        const float STEPS = 10.0;
+        vec2 most = slope * deep * share;
+        moved = most;
+        float before = 0.0, over = 1.0 - textureGrad(uBumps, vec3(metres / size, float(layer)), dx / size, dy / size).b;
+        for (float i = 1.0; i <= STEPS; i++) {
+          float down = i / STEPS;
+          float under = 1.0 - textureGrad(uBumps, vec3((metres + most * down) / size, float(layer)), dx / size, dy / size).b - down;
+          if (under <= 0.0) {
+            moved = most * (before + (over / max(0.0001, over - under)) / STEPS);
+            break;
+          }
+          before = down;
+          over = under;
+        }
+      }
+    #endif
+    return moved;
   }`;
 
 const [SAND, LITTER, SNOW] = (["sand", "litter", "snow"] as const).map(layerOf);
@@ -50,6 +79,9 @@ export const REAL_LAND_COLOR = /* glsl */ `
   vec4 nature = landNature(at);
   float fine = landNoise(at * 3.1), wide = landNoise(at * 0.37 + 5.0);
   float away = length(vViewPosition);
+  vec3 ray = (vLand - cameraPosition) / max(0.001, away);
+  vec2 slope = ray.xz / max(0.22, -ray.y);
+  float deepShare = smoothstep(12.0, 7.5, away) * step(ray.y, -0.02);
   vec3 landLean = vec3(0.0);
   float landRough, landOut; // how rough, and whether it is hollow (0) or stands out (1)
   vec4 color, bump, color2, bump2;
@@ -116,8 +148,10 @@ export const REAL_LAND_COLOR = /* glsl */ `
   if (trodden > 0.12) {
     // Trampled smooth in the middle, loose stones along the edges, tufts that creep in from both sides
     skinAt(${SKIN.gravel}, at, atX, atY, ${photo("gravel")}, color, bump);
-    skinAt(${SKIN.stones}, at.yx + 0.7, atX.yx, atY.yx, ${photo("stones")}, color2, bump2);
     float middle = smoothstep(0.55, 1.0, nature.r + 0.5 * (landNoise(at * 0.8 + 21.0) - 0.5));
+    // Only the loose stones along the edges are worth it
+    vec2 toStone = landDepth(${SKIN.stones}, at.yx + 0.7, atX.yx, atY.yx, ${photo("stones")}, slope.yx, 0.022, deepShare * smoothstep(0.75, 0.35, middle));
+    skinAt(${SKIN.stones}, at.yx + 0.7 + toStone, atX.yx, atY.yx, ${photo("stones")}, color2, bump2);
     float loose = clamp(0.75 - 0.75 * middle + 1.1 * (bump2.b - bump.b), 0.0, 1.0);
     vec3 path = mix(color.rgb, color2.rgb * 1.25, loose);
     vec3 dust = vec3(0.36, 0.29, 0.205) * (0.72 + 0.5 * dot(color.rgb, vec3(1.3)));
@@ -135,14 +169,25 @@ export const REAL_LAND_COLOR = /* glsl */ `
   float square = distance(at, vec2(6.0, 82.0));
   if (square < 12.0) {
     float paved = 1.0 - smoothstep(9.75, 11.2, square + 0.8 * (wide - 0.5) + 0.26 * fine);
-    skinAt(${PAVING}, at, atX, atY, ${photo("paving")}, color, bump);
+    vec2 toJoint = landDepth(${PAVING}, at, atX, atY, ${photo("paving")}, slope, 0.034, deepShare);
+    skinAt(${PAVING}, at + toJoint, atX, atY, ${photo("paving")}, color, bump);
     vec3 paving = color.rgb * vec3(1.83, 1.95, 2.08) * (0.78 + 0.38 * wide);
     float damp = 1.0 - smoothstep(2.5, 3.15, square + 0.32 * fine);
-    land = mix(land, paving * (1.0 - 0.39 * damp), paved);
-    landLean.xz = mix(landLean.xz, bump.xy * 1.15, paved);
-    // Paws and shoes have polished what stands out, but not the joints
-    landRough = mix(landRough, mix(color.a, color.a - 0.24, smoothstep(0.4, 0.7, bump.a)) - 0.4 * damp, paved);
-    landOut = mix(landOut, bump.a, paved);
+    // Everyone walks round the fountain, and has polished what stands out, but not the joints
+    vec2 patches = wearPatches(vLand);
+    float track = smoothstep(1.5, 0.3, abs(square - 4.7 - 1.6 * (patches.x - 0.5))) * smoothstep(0.38, 0.62, bump.a + 0.3 * (patches.y - 0.3));
+    float paveRough = color.a - 0.2 * smoothstep(0.4, 0.7, bump.a) - 0.4 * damp;
+    weatherSurface(paving, paveRough, vLand, up, bump.a, max(damp, 0.85 * smoothstep(2.6, 0.6, abs(square - 4.7))), 1.0);
+    paving *= 1.0 + 0.1 * track;
+    paveRough -= 0.1 * track;
+    // Water that splashed out stands in the low places
+    vec2 from = at - vec2(6.0, 82.0);
+    float pool = max(1.0 - distance(from, vec2(-3.1, 2.4)) / 1.25, max(1.0 - distance(from, vec2(3.7, 1.7)) / 0.95, 1.0 - distance(from, vec2(-1.4, -3.9)) / 1.1));
+    float puddle = smoothstep(0.0, 0.1, pool + 0.35 * (fine - 0.5) + 0.3 * (wide - 0.5) - 0.55 * (bump.b - 0.45));
+    land = mix(land, paving * (1.0 - 0.39 * damp) * (1.0 - 0.45 * puddle), paved);
+    landLean.xz = mix(landLean.xz, bump.xy * 1.15 * (1.0 - 0.97 * puddle), paved);
+    landRough = mix(landRough, mix(paveRough, 0.05, puddle), paved);
+    landOut = mix(landOut, mix(bump.a, 0.5, puddle), paved);
   }
 
   float snow = uSnow * smoothstep(0.55, 1.5, vLand.y + 0.5 * (fine - 0.5)) * (1.0 - 0.7 * trodden) * (1.0 - 0.45 * sandy) * smoothstep(0.4, 0.22, steep);

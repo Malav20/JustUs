@@ -5,6 +5,7 @@ import { STEP, TILES, heightGrid } from "../rules/terrain";
 import type { LandMaps } from "./maps";
 import type { RealWorld } from "./real/assets";
 import { REAL_LAND_COLOR, REAL_LAND_TOP } from "./real/land";
+import { realLook } from "./real/mode";
 import type { Sky } from "./sky";
 import { LAND_COLOR, LAND_NORMAL, LAND_TOP } from "./textures/land";
 import { surfaceUniforms } from "./textures/surfaces";
@@ -30,6 +31,7 @@ export function makeGround(scene: THREE.Scene, maps: LandMaps, sky: Sky, real: R
   let previous: THREE.Group | null = null;
   let toes: (THREE.Object3D | undefined)[] = [];
   const material = new THREE.MeshStandardMaterial({ roughness: 1 });
+  if (real && !realLook.isLight) material.defines = { ...material.defines, LAND_DEPTH: "" }; // see landDepth
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uFeet = { value: paws };
     shader.uniforms.uBody = { value: animal };

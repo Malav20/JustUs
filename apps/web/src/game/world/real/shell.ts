@@ -6,7 +6,8 @@ import type { Sky } from "../sky";
 import { snowy } from "../snow";
 import { SURFACES } from "../textures/dress";
 import { PHOTO_METRES } from "../textures/sizes";
-import { surfaceUniforms } from "../textures/surfaces";
+import { WEAR, WEAR_PLACE } from "../textures/wear";
+import { photoUniforms, surfaceUniforms } from "../textures/surfaces";
 import type { RealWorld } from "./assets";
 import { SKIN } from "./land";
 import { realLook } from "./mode";
@@ -113,14 +114,17 @@ export class Shell {
 export function shellMaterial(sky: Sky, real: RealWorld): THREE.MeshStandardMaterial {
   const material = new THREE.MeshStandardMaterial({ roughness: 0.9 });
   material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, surfaceUniforms, real.skins, { uSnow: sky.uniforms.uSnow, uDark: sky.uniforms.uDark });
+    Object.assign(shader.uniforms, surfaceUniforms, photoUniforms, real.skins, { uSnow: sky.uniforms.uSnow, uDark: sky.uniforms.uDark });
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", "#include <common>\nattribute vec4 tint;\nattribute vec2 rim;\nvarying vec2 vOn, vRim;\nvarying vec4 vTint;\nvarying vec3 vSpot;")
       .replace("#include <begin_vertex>", "#include <begin_vertex>\nvOn = uv;\nvRim = rim;\nvTint = tint;\nvSpot = position;");
     shader.fragmentShader = snowy(shader.fragmentShader)
       .replace("#include <common>", /* glsl */ `#include <common>
         ${SURFACES}
+        ${WEAR}
         uniform highp sampler2DArray uSkins, uBumps;
+        uniform highp sampler2DArray uGrainBake, uWearBake;
+        uniform bool uHasBake;
         uniform float uDark;
         varying vec2 vOn, vRim;
         varying vec4 vTint;
@@ -128,7 +132,7 @@ export function shellMaterial(sky: Sky, real: RealWorld): THREE.MeshStandardMate
         const float SKIN_SIZE[8] = float[8](${SIZES.map((v) => v.toFixed(2)).join(", ")});`)
       .replace("#include <color_fragment>", /* glsl */ `#include <color_fragment>
         int stuff = int(vTint.a + 0.5);
-        vec2 on = vOn / SKIN_SIZE[stuff];
+        vec2 on = vOn / SKIN_SIZE[stuff], strokes = vec2(0.0);
         vec4 photo = vec4(1.0), bump = vec4(0.5); // with how rough it is, and what is hollow (0) or stands out (1)
         if (stuff < 6) {
           photo = texture(uSkins, vec3(on, float(stuff)));
@@ -142,6 +146,15 @@ export function shellMaterial(sky: Sky, real: RealWorld): THREE.MeshStandardMate
           float wear = texture(uSkins, vec3(vOn * 0.42, 0.0)).r;
           diffuseColor.rgb *= 0.63 + 0.45 * fibre + 0.52 * wear;
           diffuseColor.rgb += vec3(0.052, 0.037, 0.022) * smoothstep(0.38, 0.68, wear);
+          photo.a = 0.5 + 0.35 * wear + 0.2 * (1.0 - fibre);
+        }
+        // Rain has dried on the panes, and somebody has leaned a nose against them
+        if (isGlass) photo.a = 0.05 + 0.34 * smoothstep(0.52, 0.9, texture(uSkins, vec3(vOn * vec2(0.8, 0.3), ${STUFF.plaster}.0)).g);
+        if (uHasBake && (stuff == ${STUFF.plaster} || stuff == ${STUFF.cliff})) {
+          // The marks of trowel and chisel
+          vec3 at = vec3(vOn, stuff == ${STUFF.plaster} ? 2.0 : 3.0), relief = texture(uGrainBake, at).rgb;
+          strokes = (relief.rg * 2.0 - 1.0) * 1.6;
+          diffuseColor.rgb *= (0.7 + 0.55 * texture(uWearBake, at).r) * (1.0 - 2.0 * (1.0 - relief.b));
         }
         if (stuff == ${STUFF.plaster}) {
           // Rain runs down under the roof and splashes up from the ground, and both leave marks
@@ -150,12 +163,13 @@ export function shellMaterial(sky: Sky, real: RealWorld): THREE.MeshStandardMate
           diffuseColor.rgb *= mix(vec3(1.0), vec3(0.62, 0.57, 0.47), stain);
           diffuseColor.rgb *= 1.0 - 0.4 * smoothstep(0.85, 0.0, vRim.x);
         }`)
-      .replace("#include <roughnessmap_fragment>", "float roughnessFactor = isGlass ? 0.12 : stuff == 6 ? 0.62 : photo.a;")
+      .replace("#include <roughnessmap_fragment>", "float roughnessFactor = photo.a;")
       .replace("#include <normal_fragment_begin>", /* glsl */ `#include <normal_fragment_begin>
         if (stuff < 6) {
-          vec2 lean = bump.xy * 2.0 - 1.0;
+          vec2 lean = bump.xy * 2.0 - 1.0 + strokes;
           normal = normalize(normal + alongSurface(-vViewPosition, normal, vOn) * (lean * vec2(1.0, -1.0) * (stuff == ${STUFF.plaster} ? 0.6 : 1.1)));
-        }`)
+        }
+        if (!isGlass) weatherSurface(diffuseColor.rgb, roughnessFactor, ${WEAR_PLACE}, bump.a, 0.0, stuff == ${STUFF.plaster} ? 0.45 : stuff == 6 ? 0.3 : 0.8);`)
       .replace("#include <emissivemap_fragment>", /* glsl */ `#include <emissivemap_fragment>
         if (isGlass) {
           // Panes show the sky by day, and a lit room at night

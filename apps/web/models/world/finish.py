@@ -1,36 +1,64 @@
-"""Blender 5.3, run with -b --factory-startup -P models/world/finish.py -- <sky.exr>.
+"""Blender 5.3, run with -b --factory-startup -P models/world/finish.py.
 
-Use the local Poly Haven Kloofendal 48d partly cloudy EXR. Project a displaced
-surface to a single quad in Cycles. Pack the oak and bronze tiles into two
-layers of a normal array and an albedo/roughness/metalness/occlusion array.
+Project a displaced surface to a single quad in Cycles, once for each of oak,
+bronze, plaster and stone. grain.webp has how each leans (red, green) and how
+much light its hollows get (blue); wear.webp has its brightness, roughness and
+metalness. The four squares lie below each other.
 """
 from pathlib import Path
-import sys
+from random import Random
 import bpy
 import numpy as np
 
 OUT = Path(__file__).resolve().parents[2] / "public/models/world"
 SIZE = 512
+KINDS = ("oak", "bronze", "plaster", "stone")
 
 
-def sky(path):
-    photo = bpy.data.images.load(path)
-    photo.scale(512, 256)
-    pixels = np.empty((256, 512, 4), np.float32)
-    photo.pixels.foreach_get(pixels.ravel())
-    light = pixels[:, :, :3]
-    # Keep the directional sun separate from the cloudy hemispherical probe.
-    light *= .65 / max(.001, np.mean(light[150:235]))
-    centre = np.argmax(light.sum(2)) % 512
-    light[:] = np.minimum(12, np.roll(light, 256-centre, axis=1))
-    light[:128] = light[128:][::-1] * [.185, .16, .125]
-    photo.pixels.foreach_set(pixels.ravel())
-    photo.file_format = 'HDR'
-    photo.filepath_raw = str(OUT/"coastal.hdr")
-    photo.save()
+def relief(kind, x, y, rng):
+    """Periodic height field. Long split fibres on oak, shallow pits and tool
+    marks on cast metal, strokes of a trowel and chips on plaster, and the
+    furrows of a chisel on stone. The thin scratches become normals."""
+    wood = kind == "oak"
+    height = np.zeros_like(x)
+    if kind in ("oak", "bronze"):
+        for k in range(42):
+            a = rng.randrange(3, 92)
+            b = rng.randrange(1, 6 if wood else 83)
+            warp = .0025*np.sin(4*np.pi*y) + .003*np.cos(2*np.pi*(x+y))
+            height += .00055*np.sin(2*np.pi*((x+warp)*a+y*b+rng.random())) / np.sqrt(a+b)
+        for i in range(65):
+            u, v = rng.random(), rng.random()
+            along = (y-v+.5)%1-.5
+            across = (x-u+.5)%1-.5
+            groove = across+along*rng.gauss(0, .02 if wood else .47)
+            height -= .0014*np.exp(-(groove/.0028)**2-(along/(.16 if wood else .039))**2)
+        return height
+    for k in range(60):
+        a, b = rng.randrange(-40, 41), rng.randrange(-40, 41)
+        height += (.0005 if kind == "plaster" else .0007)*np.sin(2*np.pi*(x*a+y*b+rng.random())) / np.sqrt(1+abs(a)+abs(b))
+    for i in range(90 if kind == "plaster" else 210):
+        u, v = rng.random(), rng.random()
+        turn = rng.uniform(0, np.pi) if kind == "plaster" else rng.gauss(.8, .16)
+        dx, dy = (x-u+.5)%1-.5, (y-v+.5)%1-.5
+        along, across = dx*np.cos(turn)+dy*np.sin(turn), dy*np.cos(turn)-dx*np.sin(turn)
+        if kind == "plaster":
+            across += 1.6*along**2*rng.choice((-1, 1))
+            height += .0011*np.tanh(across/.004)*np.exp(-(across/.03)**2-(along/.13)**2)
+        else:
+            height -= .0024*np.exp(-(across/.0055)**2-(along/rng.uniform(.03, .07))**4)
+    for i in range(14 if kind == "plaster" else 70):
+        u, v = rng.random(), rng.random()
+        wide = rng.uniform(.008, .035) if kind == "plaster" else rng.uniform(.003, .011)
+        dx, dy = (x-u+.5)%1-.5, (y-v+.5)%1-.5
+        around = np.arctan2(dy, dx)
+        edge = wide*(1+.28*np.sin(3*around+u*9)+.18*np.sin(7*around+v*9))
+        height -= (.0028 if kind == "plaster" else .003)/(1+np.exp((np.hypot(dx, dy)-edge)/(.22*wide)))
+    return height
 
 
-def tile(wood):
+def tile(kind):
+    wood = kind == "oak"
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
     scene.render.engine = "CYCLES"
@@ -47,23 +75,10 @@ def tile(wood):
     low.data.materials.append(mat)
     tex = mat.node_tree.nodes.new("ShaderNodeTexImage")
     mat.node_tree.nodes.active = tex
-    n = 256
+    n = 256 if kind in ("oak", "bronze") else 384
     y, x = np.mgrid[:n+1, :n+1]/n
-    rng = np.random.default_rng(123 if wood else 456)
-    # Periodic height field. Long split fibres on oak, shallow pits and tool
-    # marks on cast metal. The thin scratches become normals on the low mesh.
-    height = np.zeros_like(x)
-    for k in range(42):
-        a = rng.integers(3, 92)
-        b = rng.integers(1, 6 if wood else 83)
-        warp = .0025*np.sin(4*np.pi*y) + .003*np.cos(2*np.pi*(x+y))
-        height += .00055*np.sin(2*np.pi*((x+warp)*a+y*b+rng.random())) / np.sqrt(a+b)
-    for i in range(65):
-        u, v = rng.random(2)
-        along = (y-v+.5)%1-.5
-        across = (x-u+.5)%1-.5
-        groove = across+along*rng.normal(0, .02 if wood else .47)
-        height -= .0014*np.exp(-(groove/.0028)**2-(along/(.16 if wood else .039))**2)
+    rng = Random(kind)
+    height = relief(kind, x, y, rng)
     pts = np.stack([x-.5, y-.5, height], axis=-1).reshape(-1, 3)
     start = np.arange((n+1)**2).reshape(n+1, n+1)[:-1, :-1].ravel()
     faces = start[:, None]+np.array([0, 1, n+2, n+1])
@@ -82,7 +97,7 @@ def tile(wood):
     nodes, links = source.node_tree.nodes, source.node_tree.links
     emit = nodes.new('ShaderNodeEmission')
     noise = nodes.new('ShaderNodeTexNoise')
-    noise.inputs["Scale"].default_value = 7 if wood else 13
+    noise.inputs["Scale"].default_value = {"oak": 7, "bronze": 13, "plaster": 4, "stone": 9}[kind]
     noise.inputs["Detail"].default_value = 6
     noise.inputs["Roughness"].default_value = .68
     geom = nodes.new("ShaderNodeNewGeometry")
@@ -110,15 +125,24 @@ def tile(wood):
     wear = np.clip((1-normal[:, :, 2])*4, 0, 1)
     albedo = .55+stain*.83-.26*wear
     rough = (.78 if wood else .43) + stain*.78 + wear*.17
-    metallic = np.zeros_like(ao) if wood else .69-stain*1.7+.21*wear
-    packed = np.stack((albedo, rough, metallic, ao), axis=-1)
-    return normal.copy(), packed
+    metallic = .69-stain*1.7+.21*wear if kind == "bronze" else np.zeros_like(ao)
+    if kind in ("plaster", "stone"):
+        albedo = .55+stain*.5-.2*wear
+        rough = .88+stain*.35+wear*.05
+    return np.stack((normal[:, :, 0], normal[:, :, 1], ao), -1), np.stack((albedo, rough, metallic), -1)
+
+
+def save(name, sheets):
+    """The first square on top, each with v = 0 in its top row, as the graphics card counts. Blender starts at the bottom."""
+    pixels = np.ones((SIZE*len(sheets), SIZE, 4), np.float32)
+    pixels[:, :, :3] = np.clip(np.concatenate(sheets), 0, 1)[::-1]
+    image = bpy.data.images.new(name, SIZE, SIZE*len(sheets), is_data=True)
+    image.pixels.foreach_set(pixels.ravel())
+    image.file_format = "WEBP"
+    image.save(filepath=str(OUT/(name+".webp")), quality=90)
 
 
 if __name__ == "__main__":
-    sky(sys.argv[-1])
-    wood, metal = tile(True), tile(False)
+    tiles = [tile(kind) for kind in KINDS]
     for i, name in enumerate(("grain", "wear")):
-        pixels = np.stack([wood[i], metal[i]])
-        np.rint(np.clip(pixels, 0, 1)*255).astype("u1").tofile(OUT/(name+".rgba"))
-
+        save(name, [each[i] for each in tiles])

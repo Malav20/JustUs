@@ -5,6 +5,7 @@
 import * as THREE from "three";
 import { PHOTO_METRES } from "./sizes";
 import { STUFFS, layerOf, photoUniforms, surfaceUniforms, type Stuff } from "./surfaces";
+import { WEAR, WEAR_PLACE } from "./wear";
 
 /** Metres that a picture covers, how strong its light and dark are, how much it leans, and how rough it is. */
 const LOOKS: Record<Stuff, [size: number, contrast: number, lean: number, rough: number]> = {
@@ -44,7 +45,8 @@ const FRAGMENT_TOP = /* glsl */ `
   uniform float uReal;
   uniform highp sampler2DArray uGrainBake, uWearBake;
   uniform bool uHasBake;
-  ${SURFACES}`;
+  ${SURFACES}
+  ${WEAR}`;
 
 const COLOR = /* glsl */ `
   int stuff = int(vGrain.z + 0.001);
@@ -69,13 +71,14 @@ const COLOR = /* glsl */ `
   tone *= 1.0 + 0.16 * max(onEdge.x, onEdge.y) * strong;
   // Walls and stones carry photos, and wood is bleached and dirty in patches
   vec2 photoLean = vec2(0.0);
-  float photoRough = 0.0;
+  float photoRough = 0.0, hollow = 0.5;
   if (uReal > 0.5) {
     bool isWall = stuff == ${layerOf("plaster")}, isStone = stuff == ${layerOf("stone")} || stuff == ${layerOf("masonry")} || stuff == ${layerOf("rock")};
     if (isWall || isStone) {
       vec3 spot = vec3(vGrain.xy / (isWall ? ${PHOTO_METRES.plaster.toFixed(2)} : ${(PHOTO_METRES.cliff / 2).toFixed(2)}), isWall ? 4.0 : 3.0);
       vec4 seen = texture(uSkins, spot), relief = texture(uBumps, spot);
       photoRough = seen.a;
+      hollow = relief.a;
       vec3 photo = seen.rgb / (isWall ? vec3(0.741, 0.673, 0.56) : vec3(0.395, 0.255, 0.175));
       photo = mix(vec3(dot(photo, vec3(0.33))), photo, isWall ? 1.0 : 0.4);
       diffuseColor.rgb *= photo;
@@ -97,12 +100,20 @@ const COLOR = /* glsl */ `
   float bakedRoughness = photoRough > 0.0 ? photoRough : SURFACE_ROUGH[stuff];
   bool alloy = stuff == ${layerOf("metal")};
   float bareMetal = alloy && uReal > 0.5 ? 0.56 : 0.0;
+  if (uHasBake && uReal > 0.5 && photoRough > 0.0) {
+    // The marks of trowel and chisel
+    vec3 at = vec3(vGrain.xy, stuff == ${layerOf("plaster")} ? 2.0 : 3.0);
+    vec3 weather = texture(uWearBake, at).rgb, relief = texture(uGrainBake, at).rgb;
+    tone *= (0.64 + 0.66 * weather.r) * (1.0 - 2.0 * (1.0 - relief.b));
+    photoLean += (relief.rg * 2.0 - 1.0) * 1.3;
+    bakedRoughness = clamp(mix(bakedRoughness, weather.g, 0.35), 0.3, 1.0);
+  }
   if (uHasBake && (alloy || stuff == ${layerOf("wood")})) {
     vec3 at = vec3(vGrain.xy, alloy ? 1.0 : 0.0);
-    vec4 weather = texture(uWearBake, at);
-    vec2 groove = texture(uGrainBake, at).rg * 2.0 - 1.0;
+    vec3 weather = texture(uWearBake, at).rgb, relief = texture(uGrainBake, at).rgb;
+    vec2 groove = relief.rg * 2.0 - 1.0;
     float polished = max(onEdge.x, onEdge.y);
-    float dirt = (1.0 - weather.a) * 0.78;
+    float dirt = (1.0 - relief.b) * 0.78;
     tone *= (0.50 + 0.91 * weather.r) * (1.0 - dirt);
     photoLean += groove * (alloy ? 1.45 : 1.12);
     bakedRoughness = weather.g + dirt * 0.3 - polished * 0.14;
@@ -117,6 +128,8 @@ const NORMAL = /* glsl */ `
     vec3 bent = normal + grainWay * (tilt + photoLean * vec2(1.0, -1.0) * 0.8);
     if (vFace.z > 0.0) bent += alongSurface(-vViewPosition, normal, vFace.xy) * (onEdge * sign(vFace.xy) * 0.75);
     normal = normalize(bent);
+    // Not the smallest things, nor cloth: somebody looks after those
+    if (uReal > 0.5 && vFace.z > 0.0 && stuff != ${layerOf("cloth")}) weatherSurface(diffuseColor.rgb, roughnessFactor, ${WEAR_PLACE}, hollow, max(onEdge.x, onEdge.y) * step(0.12, min(vFace.z, vFace.w)), strong * (alloy ? 0.35 : 0.6));
   }`;
 
 /** Lets a material show what its things are made of. Its geometry needs grain and face, as Builder makes them. */
