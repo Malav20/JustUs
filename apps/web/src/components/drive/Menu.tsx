@@ -3,6 +3,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import type { CarChoice } from "@/drive/engine";
+import { PLACES, type PlaceId } from "@/drive/rules/starts";
 import type { Help } from "@/drive/physics/car";
 import type { ViewId } from "@/drive/view/cameras";
 import { CarPicker } from "./CarPicker";
@@ -17,6 +18,7 @@ interface MenuProps {
   isTouch: boolean;
   callVolume: number | null;
   onCallVolume: (volume: number) => void;
+  onPlace: (place: PlaceId) => void;
   onReset: () => void;
   onClose: () => void;
 }
@@ -27,7 +29,7 @@ const HELPS: Record<Help, string> = {
   off: "No ABS, no stability control. All up to you.",
 };
 
-export function Menu({ settings, onSettings, choice, onChoice, isTouch, callVolume, onCallVolume, onReset, onClose }: MenuProps) {
+export function Menu({ settings, onSettings, choice, onChoice, isTouch, callVolume, onCallVolume, onPlace, onReset, onClose }: MenuProps) {
   const set = (changes: Partial<MySettings>) => onSettings({ ...settings, ...changes });
   return (
     <div className="absolute inset-0 grid place-items-center bg-black/35 p-3" onPointerDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
@@ -42,6 +44,13 @@ export function Menu({ settings, onSettings, choice, onChoice, isTouch, callVolu
         </header>
         <div data-scrolls className="grid min-h-0 gap-x-8 gap-y-5 overflow-y-auto overscroll-contain p-5 sm:grid-cols-2 phone:p-3">
           <div className="space-y-4">
+            <div role="group" aria-label="Go to">
+              <p className="mb-1.5 text-sm text-slate-300">Go to</p>
+              <div className="grid grid-cols-2 gap-2">
+                {PLACES.map(([id, text]) => <button key={id} type="button" onClick={() => onPlace(id)} className="min-h-[44px] flex-1 rounded-xl bg-white/10 px-2 text-[15px] font-semibold hover:bg-white/20">{text}</button>)}
+              </div>
+              <p className="mt-1.5 text-sm text-slate-400">Or drive there: roads join them all.</p>
+            </div>
             <Pick label="Help" value={settings.help} options={[["easy", "Easy"], ["sport", "Sport"], ["off", "Off"]]} onPick={(help) => set({ help })} note={HELPS[settings.help]} />
             <Pick label="Gears" value={settings.isManual ? "manual" : "auto"} options={[["auto", "Automatic"], ["manual", "Manual"]]} onPick={(gears) => set({ isManual: gears === "manual" })} />
             {isTouch && <Pick<Steering> label="Steering" value={settings.steering} options={[["thumb", "Wheel"], ["tilt", "Tilt"]]} onPick={(steering) => set({ steering })} note={settings.steering === "tilt" ? "Hold it the way you like before you drive on: that is straight ahead." : undefined} />}
@@ -80,7 +89,7 @@ const Volume = ({ label, value, onChange }: { label: string; value: number; onCh
   </label>
 );
 
-const KEYS = [["↑ ↓ ← → or W A S D", "Drive"], ["Space", "Handbrake"], ["Q / E", "Gear down / up"], ["C", "Next view"], ["B", "Look back"], ["R", "Back to the road"], ["T", "Races"], ["M", "Map"], ["H", "Horn"], ["F", "Full screen"]];
+const KEYS = [["↑ ↓ ← → or W A S D", "Drive"], ["Space", "Handbrake"], ["Q / E", "Gear down / up"], ["C", "Next view"], ["B", "Look back"], ["R", "Back to the road"], ["L", "Mouse pointer: hide / show"], ["T", "Races"], ["M", "Map"], ["H", "Horn"], ["F", "Full screen"]];
 
 export const Keys = () => (
   <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">

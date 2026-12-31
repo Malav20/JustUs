@@ -8,8 +8,9 @@ export type JoltKit = Awaited<ReturnType<typeof Jolt>>;
 
 export const STEP = 1 / 120;
 const MOST_STEPS = 14; // on a device that can't keep up, time goes slower instead of the page standing still
-const FIXED = 0, MOVING = 1, LAYERS = 2;
-export const LAYER = { FIXED, MOVING };
+// A ghost touches the ground and the walls, but nothing that moves
+const FIXED = 0, MOVING = 1, GHOST = 2, LAYERS = 3;
+export const LAYER = { FIXED, MOVING, GHOST };
 
 export interface Vec { x: number; y: number; z: number }
 export interface Turn extends Vec { w: number }
@@ -21,6 +22,9 @@ export interface Stepping {
 }
 
 /** Of the engine's numbers: a shape's corners and triangles. */
+/** Trunks, walls, lamps and pieces of ground that there may be at once. The world has about 13,000. */
+const MOST_THINGS = 24000;
+
 export interface MeshData { positions: ArrayLike<number>; index: ArrayLike<number> }
 
 export class PhysicsWorld {
@@ -42,13 +46,16 @@ export class PhysicsWorld {
     this.kit = kit;
     const settings = new kit.JoltSettings();
     settings.mMaxWorkerThreads = 1;
+    settings.mMaxBodies = MOST_THINGS;
     const pairs = new kit.ObjectLayerPairFilterTable(LAYERS);
     pairs.EnableCollision(FIXED, MOVING);
     pairs.EnableCollision(MOVING, MOVING);
+    pairs.EnableCollision(FIXED, GHOST);
     const fixed = new kit.BroadPhaseLayer(0), moving = new kit.BroadPhaseLayer(1);
     const phases = new kit.BroadPhaseLayerInterfaceTable(LAYERS, 2);
     phases.MapObjectToBroadPhaseLayer(FIXED, fixed);
     phases.MapObjectToBroadPhaseLayer(MOVING, moving);
+    phases.MapObjectToBroadPhaseLayer(GHOST, moving);
     settings.mObjectLayerPairFilter = pairs;
     settings.mBroadPhaseLayerInterface = phases;
     settings.mObjectVsBroadPhaseLayerFilter = new kit.ObjectVsBroadPhaseLayerFilterTable(phases, 2, pairs, LAYERS);
@@ -83,12 +90,12 @@ export class PhysicsWorld {
     this.share = Math.min(1, this.left / STEP);
   }
 
-  /** A box. Without a mass it stays where it is. */
-  addBox(size: Vec, at: Vec, turn: Turn = { x: 0, y: 0, z: 0, w: 1 }, mass = 0, friction = 0.6): Jolt.BodyID {
+  /** A box. Without a mass it stays where it is. One that sleeps takes no work until something hits it. */
+  addBox(size: Vec, at: Vec, turn: Turn = { x: 0, y: 0, z: 0, w: 1 }, mass = 0, friction = 0.6, isAsleep = false): Jolt.BodyID {
     const { kit } = this;
     const half = new kit.Vec3(size.x / 2, size.y / 2, size.z / 2);
     const shape = new kit.BoxShape(half, Math.min(0.05, size.x / 4, size.y / 4, size.z / 4));
-    const id = this.add(shape, at, turn, mass, friction);
+    const id = this.add(shape, at, turn, mass, friction, isAsleep);
     kit.destroy(half);
     return id;
   }
@@ -118,7 +125,7 @@ export class PhysicsWorld {
     return id;
   }
 
-  private add(shape: Jolt.Shape, at: Vec, turn: Turn, mass: number, friction: number): Jolt.BodyID {
+  private add(shape: Jolt.Shape, at: Vec, turn: Turn, mass: number, friction: number, isAsleep = false): Jolt.BodyID {
     const { kit } = this;
     const place = new kit.RVec3(at.x, at.y, at.z), rotation = new kit.Quat(turn.x, turn.y, turn.z, turn.w);
     const settings = new kit.BodyCreationSettings(shape, place, rotation, mass ? kit.EMotionType_Dynamic : kit.EMotionType_Static, mass ? MOVING : FIXED);
@@ -127,7 +134,8 @@ export class PhysicsWorld {
       settings.mOverrideMassProperties = kit.EOverrideMassProperties_CalculateInertia;
       settings.mMassPropertiesOverride.mMass = mass;
     }
-    const id = this.bodies.CreateAndAddBody(settings, mass ? kit.EActivation_Activate : kit.EActivation_DontActivate);
+    const id = this.bodies.CreateAndAddBody(settings, mass && !isAsleep ? kit.EActivation_Activate : kit.EActivation_DontActivate);
+    if (id.GetIndexAndSequenceNumber() >>> 0 === 0xffffffff) throw new Error("There are too many solid things in the world");
     // The ID belongs to a place that the next call uses again
     const own = new kit.BodyID(id.GetIndexAndSequenceNumber());
     [place, rotation, settings].forEach((thing) => kit.destroy(thing));

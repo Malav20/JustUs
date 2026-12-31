@@ -168,6 +168,15 @@ export class Forest {
       look.onBeforeCompile = (shader) => {
         bend(shader, level, true);
         leafLight(shader);
+        // Smaller copies of the picture close the gaps between needles, and a branch of spruce (the upper half of the
+        // sheet) would look like one huge leaf. So it takes sharper ones, and thins out what lies between
+        shader.fragmentShader = shader.fragmentShader.replace("#include <map_fragment>", /* glsl */ `
+          bool isSpruce = vMapUv.y < 0.5;
+          vec2 texels = fwidth(vMapUv) * 2048.0;
+          float small = clamp(log2(max(texels.x, texels.y)), 0.0, 4.0);
+          vec4 seen = texture2D(map, vMapUv, isSpruce ? -1.6 : 0.0);
+          if (isSpruce) seen.a -= 0.07 * small;
+          diffuseColor *= seen;`);
         // The back of a card is lit like its front, as the light is that of the whole crown
         shader.fragmentShader = shader.fragmentShader.replace("#include <normal_fragment_begin>", THREE.ShaderChunk.normal_fragment_begin.replace("gl_FrontFacing ? 1.0 : - 1.0", "1.0"));
       };

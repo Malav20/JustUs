@@ -2,16 +2,16 @@
 // other side of the field when you leave it behind. The graphics card does all of that by itself.
 
 import * as THREE from "three";
-import type { Ground } from "../rules/ground.ts";
+import type { HeightMap, Land } from "../rules/ground.ts";
 import { dice } from "../rules/forest.ts";
 import { LAND_LIGHT, addLandLight, type LandLight } from "./land-light";
+import { HEIGHT_STEP as STEP } from "../rules/height-map.ts";
 import { FIELD, NOISE } from "./ground-look";
 
 /** One field of tufts around the eye. reach: metres. per: how many on a square metre. */
 interface Field { reach: number; from: number; per: number; cards: number; wide: number }
 export type GrassQuality = Field[];
 
-const STEP = 4; // metres between the heights of the land, as in shapes.ts
 const HIGHEST = 0.5; // metres, what white means in the picture
 
 export class Grass {
@@ -19,11 +19,8 @@ export class Grass {
   private readonly things: { dispose(): void }[] = [];
   private readonly time = { value: 0 };
 
-  constructor(ground: Ground, light: LandLight, fields: GrassQuality) {
-    const { fine } = ground.place, nx = Math.round((fine.x[1] - fine.x[0]) / STEP) + 1, nz = Math.round((fine.z[1] - fine.z[0]) / STEP) + 1;
-    const heights = new Float32Array(nx * nz);
-    for (let i = 0; i < nz; i++) for (let j = 0; j < nx; j++) heights[i * nx + j] = ground.landAt(fine.x[0] + j * STEP, fine.z[0] + i * STEP);
-    const high = new THREE.DataTexture(heights, nx, nz, THREE.RedFormat, THREE.FloatType);
+  constructor(fine: Land["fine"], { heights, wide: nx, deep: nz }: HeightMap, light: LandLight, fields: GrassQuality, isCoast = false) {
+    const high = new THREE.DataTexture(heights, nx, nz, THREE.RGFormat, THREE.FloatType);
     high.needsUpdate = true;
     this.things.push(high);
     const { grass, tufts, woods } = light.pictures;
@@ -59,8 +56,8 @@ export class Grass {
             vec2 field = vec2(cell.x * ${STEP.toFixed(1)} / ${(fine.x[1] - fine.x[0]).toFixed(1)}, 1.0 - cell.y * ${STEP.toFixed(1)} / ${(fine.z[1] - fine.z[0]).toFixed(1)});
             float isInside = step(0.0, min(min(field.x, field.y), min(1.0 - field.x, 1.0 - field.y)));
             vec2 spot = vec2(stand.x, -stand.y);
-            vec2 more = textureLod(uMore, spot / ${(light.reach * 2).toFixed(1)} + 0.5, 0.0).rg;
-            float mown = textureLod(uGrass, field, 0.0).r * isInside;
+            vec2 more = textureLod(uMore, (spot - vec2(${light.x.toFixed(1)}, ${(-light.z).toFixed(1)})) / ${(light.reach * 2).toFixed(1)} + 0.5, 0.0).rg;
+            float mown = textureLod(uGrass, field, 0.0).r * isInside * (1.0 - texelFetch(uHigh, c, 0).g);
             float away = distance(cameraPosition, vec3(stand.x, land, stand.y));
             float grow = (1.0 - smoothstep(${(reach * 0.7).toFixed(1)}, ${reach.toFixed(1)}, away)) * ${from > 0 ? `smoothstep(${(from * 0.6).toFixed(1)}, ${from.toFixed(1)}, away)` : "1.0"};
             float tall = mown * ${HIGHEST.toFixed(2)} * (0.55 + 0.9 * softNoise(spot * 0.23)) * (0.75 + 0.5 * own.w);
@@ -76,7 +73,7 @@ export class Grass {
             float kind = floor(own.w * 2.0) + (tall > 0.22 && fract(own.z * 7.0) > 0.62 ? 2.0 : 0.0);
             vAt = vec2((min(kind, 3.0) + 0.02 + side * 0.96) / 4.0, position.y);
             vSpot = transformed;
-            vGround = field0(spot, vec3(0.0771, 0.1108, 0.0318)) * mix(0.95, 1.22, position.y) * (0.9 + 0.2 * fract(own.w * 13.0));`)
+            vGround = ${isCoast ? "coast0(spot, " : "("}field0(spot, vec3(0.0771, 0.1108, 0.0318))) * mix(0.95, 1.22, position.y) * (0.9 + 0.2 * fract(own.w * 13.0));`)
           .replace("#include <project_vertex>", "vec4 mvPosition = viewMatrix * vec4(transformed, 1.0);\ngl_Position = projectionMatrix * mvPosition;")
           .replace("#include <worldpos_vertex>", "vec4 worldPosition = vec4(transformed, 1.0);");
         shader.fragmentShader = `uniform sampler2D uTufts;\nvarying vec3 vSpot, vGround;\nvarying vec2 vAt;\n${LAND_LIGHT}\n${shader.fragmentShader}`
@@ -89,7 +86,7 @@ export class Grass {
           .replace("#include <normal_fragment_begin>", THREE.ShaderChunk.normal_fragment_begin.replace("gl_FrontFacing ? 1.0 : - 1.0", "1.0"));
         addLandLight(shader, light, THREE.ShaderChunk.lights_fragment_begin, 0.12);
       };
-      look.customProgramCacheKey = () => `grass ${reach} ${from} ${wide}`;
+      look.customProgramCacheKey = () => `grass ${reach} ${from} ${wide} ${light.x} ${light.z}`;
       const mesh = new THREE.Mesh(shape, look);
       mesh.frustumCulled = false;
       mesh.receiveShadow = true;

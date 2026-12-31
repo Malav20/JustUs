@@ -8,8 +8,8 @@ import * as THREE from "three";
 import { addMirror, type Live } from "../render/mirror";
 import type { CarModel } from "./models";
 
-export interface CarColors { uFlakes: { value: number }; uLamps: { value: number }; uBrake: { value: number }; uInside: { value: number } }
-export const makeColors = (): CarColors => ({ uFlakes: { value: 0 }, uLamps: { value: 1 }, uBrake: { value: 0 }, uInside: { value: 0 } });
+export interface CarColors { uFlakes: { value: number }; uLamps: { value: number }; uBrake: { value: number }; uInside: { value: number }; /** 1 deep in a tunnel, 0 under the sky. */ uShelter: { value: number } }
+export const makeColors = (): CarColors => ({ uFlakes: { value: 0 }, uLamps: { value: 1 }, uBrake: { value: 0 }, uInside: { value: 0 }, uShelter: { value: 0 } });
 
 type Shader = THREE.WebGLProgramParametersWithUniforms;
 
@@ -31,6 +31,24 @@ export const patched = <T extends THREE.Material>(material: T, key: string, chan
   material.customProgramCacheKey = () => key;
   return material;
 };
+
+/** In a tunnel, no sky lights the car but the lamps under the roof. hasMirror: what it mirrors is seen from there. */
+function sheltered<T extends THREE.Material>(material: T, colors: CarColors, hasMirror: boolean): T {
+  const before = material.onBeforeCompile, key = material.customProgramCacheKey();
+  material.onBeforeCompile = (shader, renderer) => {
+    before.call(material, shader, renderer);
+    shader.uniforms.uShelter = colors.uShelter;
+    const { fragmentShader } = shader;
+    shader.fragmentShader = `uniform float uShelter;\n${fragmentShader}`.replace("reflectedLight.indirectDiffuse *= vColor.a;", /* glsl */ `
+      reflectedLight.indirectDiffuse *= 1.0 - 0.96 * uShelter;
+      reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(0.5, 0.43, 0.31) * uShelter * (0.45 + 0.55 * dot(normal, viewMatrix[1].xyz));
+      ${hasMirror ? "" : "reflectedLight.indirectSpecular *= 1.0 - 0.85 * uShelter;"}
+      reflectedLight.indirectDiffuse *= vColor.a;`);
+    if (shader.fragmentShader.length < fragmentShader.length + 60) console.warn("Shelter: nothing to change in", key);
+  };
+  material.customProgramCacheKey = () => `${key} sheltered ${hasMirror}`;
+  return material;
+}
 
 /** Across, it gets rougher, and upwards more metallic. */
 export function mixPicture(): THREE.DataTexture {
@@ -85,6 +103,7 @@ export function makeLooks(id: "porsche" | "bmw", { pictures }: CarModel, colors:
       float flake = fract(sin(dot(grain, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
       diffuseColor.rgb *= 1.0 + uFlakes * (flake - 0.5) * 0.45 * (1.0 - smoothstep(0.0004, 0.0012, fwidth(vSpot.x) + fwidth(vSpot.y) + fwidth(vSpot.z)));`);
   });
+  sheltered(paint, colors, !!live);
 
   /** From the driver's seat the eyes get used to the dark in there. */
   const cabin = (material: THREE.Material, key: string, isCabin: boolean, mirrors: Live | null = null) => patched(material, `${key} ${isCabin} ${!!mirrors}`, (shader) => {
@@ -135,7 +154,7 @@ export function makeLooks(id: "porsche" | "bmw", { pictures }: CarModel, colors:
     of(kind, place) {
       if (kind === "paint") return paint;
       const isCabin = place === "cabin" || place === "steering", key = `${kind} ${isCabin}`;
-      if (!made.has(key)) made.set(key, make(kind, isCabin));
+      if (!made.has(key)) made.set(key, sheltered(make(kind, isCabin), colors, !!live && !isCabin));
       return made.get(key)!;
     },
     dispose() {

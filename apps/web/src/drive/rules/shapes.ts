@@ -1,7 +1,8 @@
 // The land, roads, kerbs and rails as triangles. The picture draws them and the wheels roll on them.
 
-import type { Ground } from "./ground.ts";
-import { VERGE, type Road } from "./roads.ts";
+import type { Ground, Land } from "./ground.ts";
+import { VERGE, runOff, type Road } from "./roads.ts";
+import { isInTube } from "./tunnel.ts";
 
 export interface Shape {
   positions: Float32Array;
@@ -16,22 +17,23 @@ const FINE = 4, COARSE = 16; // metres, near the roads and far from them
 const TILE = 32; // squares
 
 /** From one end of the land to the other, with small steps where the roads are. */
-function lines(reach: number, from: number, to: number): number[] {
+function lines(start: number, end: number, from: number, to: number): number[] {
   const list: number[] = [];
   const add = (a: number, b: number, step: number) => {
     const n = Math.max(1, Math.round((b - a) / step));
     for (let i = 0; i < n; i++) list.push(a + ((b - a) * i) / n);
   };
-  add(-reach, from, COARSE);
+  add(start, from, COARSE);
   add(from, to, FINE);
-  add(to, reach, COARSE);
-  return [...list, reach];
+  add(to, end, COARSE);
+  return [...list, end];
 }
 
 /** The land as tiles, so that only what is in view has to be drawn. */
-export function landShapes(ground: Ground): Shape[] {
-  const { reach, fine } = ground.place;
-  const xs = lines(reach, fine.x[0], fine.x[1]), zs = lines(reach, fine.z[0], fine.z[1]);
+export function landShapes(ground: Ground, { x, z, reach, fine }: Land): Shape[] {
+  const xs = lines(x - reach, x + reach, fine.x[0], fine.x[1]), zs = lines(z - reach, z + reach, fine.z[0], fine.z[1]);
+  // Nothing of it is seen under the city, and none may hang into a tunnel
+  const { city, tunnels } = ground, isHidden = (px: number, pz: number) => !!city && city.outside(px, pz) < -2;
   const heights = zs.map((z) => xs.map((x) => ground.landAt(x, z)));
   const tiles: Shape[] = [];
   for (let i0 = 0; i0 < zs.length - 1; i0 += TILE) for (let j0 = 0; j0 < xs.length - 1; j0 += TILE) {
@@ -46,8 +48,26 @@ export function landShapes(ground: Ground): Shape[] {
     }
     for (let i = 0; i < i1 - i0; i++) for (let j = 0; j < wide - 1; j++) {
       const a = i * wide + j, b = a + 1, c = a + wide, d = c + 1;
-      index.push(...((i + j) % 2 ? [a, c, b, b, c, d] : [a, c, d, a, d, b]));
+      const x0 = xs[j0 + j], x1 = xs[j0 + j + 1], z0 = zs[i0 + i], z1 = zs[i0 + i + 1];
+      if (isHidden(x0, z0) && isHidden(x1, z0) && isHidden(x0, z1) && isHidden(x1, z1)) continue;
+      for (const three of (i + j) % 2 ? [[a, c, b], [b, c, d]] : [[a, c, d], [a, d, b]]) {
+        if (tunnels.length && tunnels.some((tunnel) => isInTube(tunnel, three.map((k) => ({ x: positions[k * 3], y: positions[k * 3 + 1], z: positions[k * 3 + 2] }))))) continue;
+        index.push(...three);
+      }
     }
+    if (!index.length) continue;
+    // Its outer edges go down, as the next piece of land may have other corners there
+    const skirt = (list: number[]) => {
+      const first = positions.length / 3;
+      for (const k of list) {
+        positions.push(positions[k * 3], positions[k * 3 + 1] - 4, positions[k * 3 + 2]);
+        normals.push(normals[k * 3], normals[k * 3 + 1], normals[k * 3 + 2]);
+      }
+      for (let k = 0; k < list.length - 1; k++) index.push(list[k], first + k, list[k + 1], list[k + 1], first + k, first + k + 1);
+    };
+    const high = i1 - i0 + 1, all = (n: number) => Array.from({ length: n }, (_, k) => k);
+    if (j1 === xs.length - 1) skirt(all(high).map((i) => i * wide + wide - 1).reverse());
+    if (j0 === 0) skirt(all(high).map((i) => i * wide));
     tiles.push({ positions: new Float32Array(positions), normals: new Float32Array(normals), index: new Uint32Array(index) });
   }
   return tiles;
@@ -55,31 +75,34 @@ export function landShapes(ground: Ground): Shape[] {
 
 interface Strip {
   /** Across the road at each sample: metres from its middle and how far above the land. */
-  profile(i: number): [across: number, lift: number][];
+  profile(i: number, along: number): [across: number, lift: number][];
   /** Whether there is a strip at this sample. */
   isOn?(i: number): boolean;
   /** "road" follows the road's own surface, "land" the hills. */
   on: "road" | "land";
 }
 
+/** Whether one road goes on where the other ends. */
+const isJoined = (a: Road, b: Road): boolean => [0, a.count - 1].some((i) => [0, b.count - 1].some((j) => Math.hypot(a.x[i] - b.x[j], a.z[i] - b.z[j]) < 1));
+
 /** A band along a road. */
 export function stripShape(ground: Ground, road: Road, { profile, isOn, on }: Strip): Shape {
   const positions: number[] = [], place: number[] = [], index: number[] = [];
   const rows = road.isClosed ? road.count + 1 : road.count;
-  // Where a road joins a race track, it goes underneath: the track has no edges across it
-  const [main] = ground.roads;
-  const under = (x: number, z: number) => {
-    const spot = road.kind === "track" ? null : main.find(x, z);
-    return spot && main.kind === "track" && Math.abs(spot.across) < spot.half + VERGE ? spot.height - 0.03 : Infinity;
-  };
+  // Where a road joins another one from the side, it goes underneath: the other has no edges across it
+  const mains = road.kind === "track" ? [] : ground.roads.slice(0, ground.roads.indexOf(road)).filter((other) => (other.kind === "track" || road.id === "pass" || road.id.startsWith("yard")) && !isJoined(other, road));
+  const under = (x: number, z: number) => Math.min(Infinity, ...mains.map((main) => {
+    const spot = main.find(x, z);
+    return spot && Math.abs(spot.across) < spot.half + (main.kind === "track" ? VERGE : 0) ? spot.height - 0.03 : Infinity;
+  }));
   let before = -1;
   for (let k = 0; k < rows; k++) {
     const i = road.step(k, 0), along = k * road.spacing;
-    if (isOn && !isOn(i)) {
+    if ((isOn && !isOn(i)) || (on === "land" && [road.tunnel, road.bridge].some((part) => part && along > part[0] && along < part[1]))) {
       before = -1;
       continue;
     }
-    const points = profile(i), first = positions.length / 3;
+    const points = profile(i, i * road.spacing), first = positions.length / 3;
     for (const [across, lift] of points) {
       const { x, y, z } = road.at(i * road.spacing, across);
       positions.push(x, (on === "road" ? Math.min(y, under(x, z)) : ground.heightAt(x, z)) + lift, z);
@@ -108,13 +131,49 @@ export const roadShape = (ground: Ground, road: Road): Shape =>
     },
   });
 
+/** The bridge itself: what the road lies on, its two edges and its underside. */
+export const deckShape = (ground: Ground, road: Road): Shape => {
+  const [from, to] = road.bridge!;
+  return stripShape(ground, road, {
+    on: "road", isOn: (i) => i * road.spacing > from - 16 && i * road.spacing < to + 16,
+    profile: (i) => { const wide = road.half[i] + 1.05; return [[-6, -2.9], [-wide, -1.3], [-wide, 0], [-wide + 1.2, 0], [wide - 1.2, 0], [wide, 0], [wide, -1.3], [6, -2.9], [-6, -2.9]]; },
+  });
+};
+
+/** The level ground beside a road. It goes on from the asphalt at the same height and with the same lean, out to
+ * behind the barriers, as at a real circuit: whoever runs wide rolls out, without a step. */
+export const runOffShape = (ground: Ground, road: Road, side: 0 | 1): Shape => {
+  const sign = side ? 1 : -1, edge = road.kind === "track" ? VERGE : 0;
+  // Where another road or a paved area lies, it goes down under it
+  const isTaken = (along: number, across: number) => {
+    const { x, z } = road.at(along, across);
+    if (ground.outsidePads(x, z) < 1) return true;
+    return ground.roads.some((other) => {
+      const spot = other === road ? null : other.find(x, z);
+      return spot && Math.abs(spot.across) < spot.half + (other.kind === "track" ? VERGE : 0) - 0.1;
+    });
+  };
+  return stripShape(ground, road, {
+    on: "land",
+    profile: (i, along) => {
+      const from = road.half[i] + edge, to = road.half[i] + runOff(road, i, side), points: [number, number][] = [];
+      for (const share of [0, 0.06, 0.2, 0.4, 0.6, 0.8, 1]) {
+        const across = sign * (from - 0.1 + (to - from) * share);
+        points.push([across, isTaken(along, across) ? -0.3 : 0.012]);
+      }
+      points.push([sign * (to + 1.2), -0.25]);
+      return side ? points : points.reverse();
+    },
+  });
+};
+
 export const kerbShape = (ground: Ground, road: Road, side: 0 | 1): Shape => {
   const sign = side ? 1 : -1;
   return stripShape(ground, road, {
     on: "road", isOn: (i) => road.kerb[side][i] > 0.1,
     profile: (i) => {
       const high = Math.min(1, road.kerb[side][i] * 1.5);
-      const points = [[-0.02, 0.02], [0.25, 0.035], [0.6, 0.045], [0.95, 0.035], [1.12, 0.01]].map(([out, lift]): [number, number] => [sign * (road.half[i] + out), ROAD_LIFT + (lift - 0.02) * high]);
+      const points = [[-0.02, 0.02], [0.25, 0.028], [0.6, 0.034], [0.95, 0.03], [1.12, 0.012]].map(([out, lift]): [number, number] => [sign * (road.half[i] + out), ROAD_LIFT + (lift - 0.02) * high]);
       return side ? points : points.reverse();
     },
   });

@@ -4,7 +4,7 @@
 
 import * as THREE from "three";
 import type { CarBody } from "../physics/car";
-import type { Driver } from "../net/drivers";
+import type { SeenCar } from "../net/seen-car";
 import type { Surface } from "../rules/surfaces.ts";
 import { Skids } from "./skids";
 import { Smoke } from "./smoke";
@@ -38,7 +38,7 @@ export class TyreMarks {
     this.skids.rub(key, x, y, z, wide, isHard ? clamp((sliding - 1.05) / 1.6) : 0);
   }
 
-  update(dt: number, body: CarBody, others: Iterable<Driver>, camera: THREE.Camera) {
+  update(dt: number, body: CarBody, others: Iterable<SeenCar>, camera: THREE.Camera) {
     const { spec, velocity } = body, { spot, way } = this;
     body.wheels.forEach((wheel, i) => {
       const wide = (i < 2 ? spec.front : spec.rear).tyreWidth * 0.92, sliding = wheel.hasContact ? wheel.sliding : 0;
