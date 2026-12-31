@@ -156,10 +156,11 @@ export class Builder {
     this.glowing.length = glowing;
   }
 
-  /** Something that was sculpted and baked, if there is one. "work" builds the plain one, and says what can be bumped into. */
+  /** Something that was sculpted and baked, if there is one. "work" builds the plain one from there, and says what can be bumped into. */
   prop(name: PropName, x: number, y: number, z: number, scale: [number, number, number], color: string, work: () => void) {
-    if (!this.masons?.hasProps) return work();
-    this.unseen(work);
+    const build = () => this.at(x, y, z, 0, work);
+    if (!this.masons?.hasProps) return build();
+    this.unseen(build);
     const tint = weathered(new THREE.Color(color)).multiplyScalar((0.94 + this.random() * 0.12) * (name === "cap" ? CAP_LIGHT : 1));
     this.masons.prop(name, this.spot.multiply(new THREE.Matrix4().makeScale(...scale).setPosition(x, y, z)), tint);
   }

@@ -4,7 +4,7 @@
 import * as THREE from "three";
 import { AIR } from "./air";
 import { DEPTH_SHADER, Pass, setLens } from "./pass";
-import { TONE_CURVE } from "./tone";
+import { TONE_CURVE, withCurve } from "./tone";
 import type { Job } from "./translate";
 
 const FINISH = /* glsl */ `
@@ -19,9 +19,7 @@ const FINISH = /* glsl */ `
   uniform float toneMappingExposure0;
   #define toneMappingExposure toneMappingExposure0
   ${DEPTH_SHADER}
-  ${THREE.ShaderChunk.tonemapping_pars_fragment
-    .replace("uniform float toneMappingExposure;", "")
-    .replace("vec3 CustomToneMapping( vec3 color ) { return color; }", TONE_CURVE)}
+  ${withCurve(TONE_CURVE).replace("uniform float toneMappingExposure;", "")}
   /** The four nearest pixels of the smaller picture, but only those of the same thing. */
   float smallerAt(sampler2D small, float metres) {
     vec2 spot = vUv * uContactSize - 0.5, base = floor(spot), f = spot - base;

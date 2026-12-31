@@ -2,6 +2,17 @@
 // look of medium-high contrast. AgX alone is meant to be graded, and is flat and grey without a look.
 // Phones draw with it directly, computers in the last step of the picture (finish.ts).
 
+import * as THREE from "three";
+
+/** What three.js itself has, with an empty place for a curve. */
+const PLAIN = THREE.ShaderChunk.tonemapping_pars_fragment;
+export const withCurve = (curve: string) => PLAIN.replace("vec3 CustomToneMapping( vec3 color ) { return color; }", curve);
+
+/** For what is drawn straight onto the screen. The island and the car game can follow each other without a reload, so each says it when it starts. */
+export function drawWith(curve: string) {
+  THREE.ShaderChunk.tonemapping_pars_fragment = withCurve(curve);
+}
+
 /** Contrast round middle grey, how much colour is kept, and how bright the whole picture is. */
 export const LOOK = { contrast: 1.24, saturation: 1.16, exposure: 0.92 };
 

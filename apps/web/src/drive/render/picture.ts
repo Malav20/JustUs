@@ -4,9 +4,10 @@
 import * as THREE from "three";
 import { Contact } from "@/game/render/contact";
 import { Glow } from "@/game/render/glow";
-import { TONE_CURVE } from "@/game/render/tone";
+import { drawWith } from "@/game/render/tone";
 import { translate } from "@/game/render/translate";
 import { Finish, type Motion } from "./finish";
+import { TONE_CURVE } from "./tone";
 
 export interface Picture {
   /** In points of the screen; ratio is the pixels for each. */
@@ -21,10 +22,7 @@ export interface Picture {
 
 /** Three's own place for a tone curve, for what is drawn straight onto the screen. */
 export function useToneCurve(renderer: THREE.WebGLRenderer) {
-  const { ShaderChunk } = THREE;
-  if (!ShaderChunk.tonemapping_pars_fragment.includes("filmCurve")) {
-    ShaderChunk.tonemapping_pars_fragment = ShaderChunk.tonemapping_pars_fragment.replace("vec3 CustomToneMapping( vec3 color ) { return color; }", TONE_CURVE);
-  }
+  drawWith(TONE_CURVE);
   renderer.toneMapping = THREE.CustomToneMapping;
 }
 

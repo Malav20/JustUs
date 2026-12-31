@@ -3,8 +3,8 @@
 
 import * as THREE from "three";
 import { DEPTH_SHADER, Pass, setLens } from "@/game/render/pass";
-import { TONE_CURVE } from "@/game/render/tone";
 import type { Job } from "@/game/render/translate";
+import { TONE_CURVE } from "./tone";
 
 const OPEN_S = 1 / 75; // how long the shutter of the camera is open
 const CARS = 2;

@@ -5,7 +5,7 @@
 import * as THREE from "three";
 import { cloudMap } from "./cloud-map";
 import { THROUGH_AFTER, THROUGH_BEFORE, THROUGH_TOP, throughShadow } from "./through";
-import { TONE_CURVE } from "./tone";
+import { drawWith, TONE_CURVE } from "./tone";
 
 /** The same for every material. sky.ts keeps them up to date. */
 export const AIR = {
@@ -133,6 +133,7 @@ let isInstalled = false;
 /** Changes the shared shader pieces. Has to run before anything is drawn, and does its work once. */
 export function installAir() {
   AIR.uAirCloudMap.value ??= cloudMap();
+  drawWith(TONE_CURVE);
   if (isInstalled) return;
   isInstalled = true;
   const chunks = THREE.ShaderChunk as Record<string, string>;
@@ -154,7 +155,6 @@ export function installAir() {
   chunks.tonemapping_fragment = `#define AIR_TONED\n${unlit}${chunks.tonemapping_fragment}`;
   chunks.colorspace_fragment = `#ifndef AIR_TONED\n${unlit}#ifdef TONE_MAPPING\n  gl_FragColor.rgb = toneMapping(gl_FragColor.rgb);\n#endif\n#endif\n${chunks.colorspace_fragment}`;
   chunks.common = `${chunks.common}\n#ifndef AIR_DONE\n#define AIR_DONE\n${AIR_SHADER}\n${THROUGH_TOP}\n#endif`;
-  change("tonemapping_pars_fragment", "vec3 CustomToneMapping( vec3 color ) { return color; }", TONE_CURVE);
 
   // The first directional light is the sun with crisp shadows near you, the second only lends its
   // wide shadow map for everything farther away
