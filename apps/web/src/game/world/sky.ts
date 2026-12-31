@@ -1,7 +1,7 @@
 // The sky through the day: colours, sun, moon, stars and clouds, and the light they give.
 
 import * as THREE from "three";
-import { AIR, SHADOW_DEPTH, installAir } from "../render/air";
+import { AIR, SHADOW_DEPTH, SUN_SHADOW, installAir } from "../render/air";
 import { makeDome } from "./dome";
 import { gatherSky, lightAt, makeLight } from "./hours";
 import { gild, goldAt, photoAt } from "./real/light";
@@ -155,6 +155,8 @@ export function makeSky(scene: THREE.Scene, shadowSize = 2048, isRich = true, ph
         aim(farSun, focus, FAR_REACH);
         farSun.shadow.needsUpdate = true;
       }
+      SUN_SHADOW.map = farSun.shadow.map?.depthTexture ?? null;
+      SUN_SHADOW.matrix.copy(farSun.shadow.matrix);
       dome.position.copy(camera.position);
     },
     dispose() {
@@ -162,6 +164,7 @@ export function makeSky(scene: THREE.Scene, shadowSize = 2048, isRich = true, ph
       AIR.uDayShare.value = 0;
       AIR.uAirGold.value = 0;
       AIR.uAirOwn.value = 0;
+      SUN_SHADOW.map = null;
       dome.removeFromParent();
       dome.geometry.dispose();
       dome.material.dispose();

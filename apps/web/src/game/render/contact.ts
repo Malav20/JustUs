@@ -41,7 +41,8 @@ const FIND = /* glsl */ `
     gl_FragColor = vec4(mix(open, 1.0, smoothstep(60.0, 95.0, metres)), metres, 0.0, 1.0);
   }`;
 
-const SOFTEN = /* glsl */ `
+/** Blurs a picture whose green is how many metres away it is, but not across edges. */
+export const SOFTEN = /* glsl */ `
   varying vec2 vUv;
   uniform sampler2D uFound;
   uniform vec2 uStep;

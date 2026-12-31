@@ -122,6 +122,9 @@ const FOG = /* glsl */ `
   }
 #endif`;
 
+/** The wide shadow map of the sun, for mist.ts: where it is drawn, and how to get there from the world. */
+export const SUN_SHADOW = { map: null as THREE.Texture | null, matrix: new THREE.Matrix4() };
+
 /** From the nearest to the farthest that the shadow cameras of sky.ts see, in metres. */
 export const SHADOW_DEPTH = 299;
 

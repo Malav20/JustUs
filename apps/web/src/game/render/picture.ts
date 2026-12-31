@@ -1,12 +1,13 @@
 // Draws the picture: the world, and whatever is done to the picture afterwards. On computers the
 // world is first drawn with all its light, much of it brighter than a screen can show, and then
-// gets contact shadows, glow and sunbeams. Tablets draw it straight onto the screen.
+// gets contact shadows, sunlit mist, glow and sunbeams. Tablets draw it straight onto the screen.
 
 import * as THREE from "three";
 import { AIR } from "./air";
 import { Contact } from "./contact";
 import { Finish } from "./finish";
 import { Glow } from "./glow";
+import { Mist } from "./mist";
 import { makeReflections } from "./reflections";
 import { makeSkyMap } from "./sky-map";
 import { translate } from "./translate";
@@ -51,7 +52,7 @@ export function makePicture(renderer: THREE.WebGLRenderer, scene: THREE.Scene, c
 
   const world = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
   world.depthTexture = new THREE.DepthTexture(1, 1, THREE.UnsignedIntType);
-  const contact = new Contact(), glow = new Glow(), finish = new Finish();
+  const contact = new Contact(), mist = new Mist(), glow = new Glow(), finish = new Finish();
   let hasContact = true, contactShare = 1;
   const size = new THREE.Vector2();
   renderer.info.autoReset = false; // counts all steps of a frame together
@@ -62,10 +63,11 @@ export function makePicture(renderer: THREE.WebGLRenderer, scene: THREE.Scene, c
       if (size.x === world.width && size.y === world.height) return;
       world.setSize(size.x, size.y);
       contact.setSize(size.x, size.y);
+      mist.setSize(size.x, size.y);
       glow.setSize(size.x, size.y);
     },
     setExtras(hasExtras) { hasContact = hasExtras; },
-    prepare: () => translate(renderer, [{ what: scene, camera, target: world }, skyMap.job(), ...contact.jobs(), ...glow.jobs(), ...finish.jobs()]),
+    prepare: () => translate(renderer, [{ what: scene, camera, target: world }, skyMap.job(), ...contact.jobs(), ...mist.jobs(), ...glow.jobs(), ...finish.jobs()]),
     render() {
       renderer.info.reset();
       skyMap.update(renderer);
@@ -76,15 +78,17 @@ export function makePicture(renderer: THREE.WebGLRenderer, scene: THREE.Scene, c
       // Comes and goes softly
       contactShare += ((hasContact ? 1 : 0) - contactShare) * 0.06;
       if (contactShare > 0.02) contact.draw(renderer, depth, camera);
+      const mistShare = isReal && contactShare > 0.02 ? contactShare * mist.shareAt(camera) : 0;
+      if (mistShare > 0) mist.draw(renderer, depth, camera);
       glow.draw(renderer, world.texture, 1.15 - 0.35 * AIR.uAirMood.value.z);
-      finish.draw(renderer, camera, { picture: world.texture, depth, glow: glow.texture, contact: contact.texture, contactShare: contactShare > 0.02 ? contactShare : 0 });
+      finish.draw(renderer, camera, { picture: world.texture, depth, glow: glow.texture, contact: contact.texture, contactShare: contactShare > 0.02 ? contactShare : 0, mist: mist.texture, mistShare });
       renderer.setRenderTarget(null);
     },
     dispose() {
       reflections?.dispose();
       skyMap.dispose();
       world.depthTexture?.dispose();
-      [world, contact, glow, finish].forEach((thing) => thing.dispose());
+      [world, contact, mist, glow, finish].forEach((thing) => thing.dispose());
     },
   };
 }

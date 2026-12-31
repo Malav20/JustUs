@@ -9,7 +9,9 @@ import type { Job } from "./translate";
 
 const FINISH = /* glsl */ `
   varying vec2 vUv;
-  uniform sampler2D uPicture, uGlow, uContact;
+  uniform sampler2D uPicture, uGlow, uContact, uMist;
+  uniform vec4 uMistLight; // its colour, and how strong it is
+  uniform vec3 uMistSun; // where the sun is, as the camera sees it
   uniform vec2 uContactSize;
   uniform vec4 uShares; // contact shadows, glow, sunbeams, how dark it is
   uniform vec3 uSunAt; // on the screen, and how much of its light comes through
@@ -21,12 +23,12 @@ const FINISH = /* glsl */ `
     .replace("uniform float toneMappingExposure;", "")
     .replace("vec3 CustomToneMapping( vec3 color ) { return color; }", TONE_CURVE)}
   /** The four nearest pixels of the smaller picture, but only those of the same thing. */
-  float contactAt(float metres) {
+  float smallerAt(sampler2D small, float metres) {
     vec2 spot = vUv * uContactSize - 0.5, base = floor(spot), f = spot - base;
     float sum = 0.0, all = 0.0001;
     for (int i = 0; i < 4; i++) {
       vec2 step1 = vec2(float(i & 1), float(i >> 1));
-      vec2 there = texture2D(uContact, (base + step1 + 0.5) / uContactSize).rg;
+      vec2 there = texture2D(small, (base + step1 + 0.5) / uContactSize).rg;
       vec2 w = mix(1.0 - f, f, step1);
       float share = (w.x * w.y + 0.02) / (0.03 + abs(there.g - metres) / metres * 8.0);
       sum += there.r * share;
@@ -55,7 +57,7 @@ const FINISH = /* glsl */ `
     if (uShares.x > 0.0) {
       vec3 p = spotAt(vUv, metres);
       vec3 n = normalize(cross(dFdx(p), dFdy(p)));
-      float open = mix(1.0, contactAt(metres), uShares.x);
+      float open = mix(1.0, smallerAt(uContact, metres), uShares.x);
       // Things in the sun or lit by a lamp lose less than those in the shade, and light that
       // bounces about in a corner takes on its colour
       float light = dot(color, vec3(0.2126, 0.7152, 0.0722));
@@ -63,6 +65,13 @@ const FINISH = /* glsl */ `
       vec3 tint = clamp(color / (light + 0.055), 0.0, 1.6);
       color *= open;
       if (metres < 25.0) color += bounce(p, n, metres) * tint * uShares.x;
+    }
+    if (uMistLight.a > 0.0) {
+      // Mist throws most of the light on, and little of it back
+      float ahead = dot(normalize(spotAt(vUv, 1.0)), uMistSun);
+      float phase = 0.35 + 1.15 * pow(max(0.0, 0.5 + 0.5 * ahead), 6.0) + 1.3 * pow(max(0.0, ahead), 24.0);
+      float lit = 1.0 - exp(-smallerAt(uMist, metres) * 0.0125 * uMistLight.a);
+      color = color * (1.0 - 0.35 * lit) + uMistLight.rgb * lit * phase;
     }
     if (uSunAt.z > 0.0) {
       // Beams: how much bright sky lies between here and the sun
@@ -94,6 +103,7 @@ export class Finish {
   private readonly pass = new Pass({
     uPicture: { value: null as THREE.Texture | null }, uGlow: { value: null as THREE.Texture | null }, uContact: { value: null as THREE.Texture | null }, uDepth: { value: null as THREE.Texture | null },
     uContactSize: { value: new THREE.Vector2(1, 1) }, uShares: { value: new THREE.Vector4() }, uSunAt: { value: new THREE.Vector3() }, uBeam: { value: new THREE.Color() },
+    uMist: { value: null as THREE.Texture | null }, uMistLight: { value: new THREE.Vector4() }, uMistSun: { value: new THREE.Vector3() },
     uLens: { value: new THREE.Vector4() }, uShift: { value: new THREE.Vector2() }, toneMappingExposure0: { value: 1 },
   }, FINISH);
   private readonly sun = new THREE.Vector3();
@@ -102,7 +112,7 @@ export class Finish {
     return [this.pass.job(null)];
   }
 
-  draw(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera, from: { picture: THREE.Texture; depth: THREE.Texture; glow: THREE.Texture; contact: THREE.Texture; contactShare: number }) {
+  draw(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera, from: { picture: THREE.Texture; depth: THREE.Texture; glow: THREE.Texture; contact: THREE.Texture; contactShare: number; mist: THREE.Texture; mistShare: number }) {
     const { uniforms } = this.pass;
     const mood = AIR.uAirMood.value;
     uniforms.uPicture.value = from.picture;
@@ -121,7 +131,12 @@ export class Finish {
     const out = Math.max(Math.abs(sun.x), Math.abs(sun.y));
     const strength = isUnderSky && ahead > 0 ? Math.max(0, Math.min(1, (1.7 - out) / 0.7)) * (0.1 + 0.9 * mood.x) * (1 - mood.z) : 0;
     uniforms.uSunAt.value.set(sun.x * 0.5 + 0.5, sun.y * 0.5 + 0.5, strength);
-    uniforms.uBeam.value.copy(AIR.uAirGlow.value).multiplyScalar(0.16);
+    // With mist in the air, the beams between the trees are real ones
+    uniforms.uBeam.value.copy(AIR.uAirGlow.value).multiplyScalar(0.16 - 0.07 * Math.min(1, from.mistShare));
+    const glow = AIR.uAirGlow.value;
+    uniforms.uMist.value = from.mist;
+    uniforms.uMistLight.value.set(glow.r * 0.17, glow.g * 0.17, glow.b * 0.17, from.mistShare);
+    uniforms.uMistSun.value.copy(AIR.uAirSun.value).transformDirection(camera.matrixWorldInverse);
     uniforms.toneMappingExposure0.value = renderer.toneMappingExposure;
     this.pass.draw(renderer, null);
   }
