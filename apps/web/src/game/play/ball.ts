@@ -15,6 +15,7 @@ const RADIUS = 0.46;
 const HOME = { x: -7, z: 21 };
 const GRAVITY = 13;
 const TELL_EVERY_MS = 80;
+const WOOL_M = 30;
 const RALLY_PAUSE_S = 9;
 const GOAL_RALLY = 6;
 
@@ -33,24 +34,30 @@ export class Ball implements Part {
   private sinceTouch = 99;
   private toldAt = 0;
   private lostFor = 0;
+  private readonly plain = new THREE.Group();
+  private wool: THREE.Object3D | null = null;
 
   /** With the physics engine it bounces off everything; without, it rolls by the rules below. */
   private readonly loose: Loose | null;
 
   constructor(private readonly stage: Stage, private readonly physics: Physics | null) {
     const b = new Builder(new Solids());
-    b.shape(new THREE.SphereGeometry(RADIUS, 22, 16), 0, 0, 0, "#ef6f7a");
-    for (let i = 0; i < 9; i++) b.shape(new THREE.TorusGeometry(RADIUS * 0.985, 0.032, 6, 34).rotateX(i * 0.7).rotateY(i * 1.15), 0, 0, 0, i % 3 ? "#f58a93" : "#e05563");
+    // As pale as the wool, or you would see one take over from the other
+    const [ball, dark, light] = physics ? ["#d3d3d3", "#dcdcdc", "#e7e7e7"] : ["#ef6f7a", "#e05563", "#f58a93"];
+    b.shape(new THREE.SphereGeometry(RADIUS, 22, 16), 0, 0, 0, ball);
+    for (let i = 0; i < 9; i++) b.shape(new THREE.TorusGeometry(RADIUS * 0.985, 0.032, 6, 34).rotateX(i * 0.7).rotateY(i * 1.15), 0, 0, 0, i % 3 ? light : dark);
     this.object = b.finish(this.materials);
     stage.scene.add(this.object);
-    // Keep the procedural ball until the wool is ready, or if the download fails.
+    // The ball built in code is there until the wool is ready, if the download fails, and far away:
+    // the wool has many thousand triangles.
     if (physics) new GLTFLoader().load("/models/yarn.glb", ({ scene }) => {
       if (!this.object.parent) return freeItem(scene, this.materials);
       scene.traverse((part) => {
         if (part instanceof THREE.Mesh) part.castShadow = part.receiveShadow = true;
       });
-      for (const child of this.object.children.slice()) freeItem(child, this.materials);
-      this.object.add(scene);
+      this.plain.add(...this.object.children);
+      this.object.add(this.plain, scene);
+      this.wool = scene;
     }, undefined, () => {});
     this.position.y = groundHeight(HOME.x, HOME.z) + RADIUS;
     this.shown.copy(this.position);
@@ -149,7 +156,12 @@ export class Ball implements Part {
     if (this.shown.distanceTo(this.position) > 8) this.shown.copy(this.position);
     else this.shown.lerp(this.position, 1 - Math.exp(-(this.isMine ? 40 : 14) * dt));
     this.object.position.copy(this.shown);
-    this.object.visible = camera.distanceTo(this.shown) < 110;
+    const away = camera.distanceTo(this.shown);
+    this.object.visible = away < 110;
+    if (this.wool) {
+      this.wool.visible = away < WOOL_M;
+      this.plain.visible = !this.wool.visible;
+    }
   }
 
   /** Tells the engine where the ball is now, and how fast. */
