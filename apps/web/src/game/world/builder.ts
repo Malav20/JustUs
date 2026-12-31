@@ -180,11 +180,13 @@ export class Builder {
     }
     const tint = own.multiplyScalar(turn.glows ? 1 : 0.94 + this.random() * 0.12);
     const count = part.getAttribute("position").count;
+    const patina = part.getAttribute("patina");
+    part.deleteAttribute("patina");
     const colors = new Float32Array(count * 3);
     for (let v = 0; v < count; v++) {
       const up = max.y - min.y < 0.3 ? 1 : (part.getAttribute("position").getY(v) - min.y) / (max.y - min.y);
       const shade = turn.glows ? 1 : 0.86 + 0.14 * up;
-      colors.set([tint.r * shade, tint.g * shade, tint.b * shade], v * 3);
+      colors.set([tint.r * shade * (patina?.getX(v) ?? 1), tint.g * shade * (patina?.getY(v) ?? 1), tint.b * shade * (patina?.getZ(v) ?? 1)], v * 3);
     }
     part.setAttribute("color", new THREE.BufferAttribute(colors, 3));
     (turn.glows ? this.glowing : this.parts).push(part);

@@ -13,7 +13,9 @@ export const layerOf = (stuff: Stuff) => STUFFS.indexOf(stuff);
 /** Shared by every material that shows a surface; filled in by drawSurfaces. */
 export const surfaceUniforms = { uSurfaces: { value: null as THREE.Texture | null } };
 /** The photos of plaster and cliffs (see real/assets.ts), and whether they are there. */
-export const photoUniforms = { uSkins: { value: null as THREE.Texture | null }, uBumps: { value: null as THREE.Texture | null }, uReal: { value: 0 } };
+export const photoUniforms = {
+  uGrainBake: { value: null as THREE.Texture | null }, uWearBake: { value: null as THREE.Texture | null }, uHasBake: { value: false },
+  uSkins: { value: null as THREE.Texture | null }, uBumps: { value: null as THREE.Texture | null }, uReal: { value: 0 } };
 
 const DRAW = /* glsl */ `
   precision highp float;

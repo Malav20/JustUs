@@ -3,6 +3,7 @@
 import * as THREE from "three";
 import { groundHeight } from "../rules/terrain";
 import type { Solids } from "../rules/solids";
+import { realLook } from "../world/real/mode";
 import type { Villager } from "../rules/villagers";
 import { STAY, Walker, type Steering } from "../walker";
 
@@ -56,7 +57,7 @@ export class Folk {
 
   constructor(private readonly scene: THREE.Scene, solids: Solids, readonly villager: Villager) {
     const { at, coat, collar, hat, pose } = villager;
-    this.walker = new Walker(scene, solids, { coat, eyes: null, collar, outfits: [hat] }, at.x, at.z);
+    this.walker = new Walker(scene, solids, { coat, eyes: null, collar, outfits: realLook.isOn ? [] : [hat] }, at.x, at.z);
     // On top of whatever is there, such as the pier, and not on the sand below it
     this.walker.placeAt(at.x, at.z, Math.max(groundHeight(at.x, at.z), solids.floorAt(at.x, at.z, 500)));
     this.walker.heading = at.heading;

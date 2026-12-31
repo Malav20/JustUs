@@ -46,6 +46,30 @@ export function bench(b: Builder, x: number, y: number, z: number, yaw: number, 
 }
 
 export function lampPost(b: Builder, x: number, y: number, z: number, height = 2.9) {
+  if (realLook.isOn) {
+    const top = y + height, iron = "#414541", bronze = "#806648";
+    const metal = { of: "metal" } as const;
+    b.tube(x, y, z, 0.15, 0.125, 0.11, iron, metal);
+    b.tube(x, y + 0.11, z, 0.115, 0.074, 0.37, iron, metal);
+    b.tube(x, y + 0.48, z, 0.064, 0.043, height - 0.48, iron, metal);
+    for (const at of [y + 0.47, top - 0.19]) b.tube(x, at, z, 0.079, 0.072, 0.04, bronze, metal);
+    b.tube(x, top - 0.14, z, 0.056, 0.195, 0.14, iron, metal);
+    b.tube(x, top, z, 0.19, 0.19, 0.032, bronze, metal);
+    // A frosted lantern protected by a cage of six narrow stiles.
+    b.tube(x, top + 0.032, z, 0.145, 0.145, 0.36, "#ecd7ae", { glows: true, of: "plain" });
+    for (let i = 0; i < 6; i++) {
+      const a = i * Math.PI / 3;
+      b.tube(x + 0.155 * Math.sin(a), top + 0.03, z + 0.155 * Math.cos(a), 0.014, 0.014, 0.37, iron, metal, 6);
+    }
+    b.tube(x, top + 0.28, z, 0.16, 0.16, 0.016, bronze, metal);
+    b.tube(x, top + 0.39, z, 0.23, 0.23, 0.025, iron, metal);
+    b.tube(x, top + 0.415, z, 0.23, 0.062, 0.125, "#435348", metal);
+    b.ball(x, top + 0.56, z, 0.046, bronze, [1, 1.3, 1], metal);
+    b.post(x, z, 0.115, y, top - 0.13);
+    b.post(x, z, 0.2, top - 0.13, top + 0.6);
+    b.lamp(x, top + 0.2, z, 8);
+    return;
+  }
   b.tube(x, y, z, 0.17, 0.12, 0.3, "#3d4450", {}, 8);
   b.tube(x, y, z, 0.06, 0.05, height, "#3d4450", {}, 6);
   b.box(x, y + height, z, 0.3, 0.42, 0.3, "#fff1c9", { glows: true });
@@ -97,13 +121,37 @@ export function signpost(b: Builder, x: number, y: number, z: number, boards: { 
 }
 
 export function parasol(b: Builder, x: number, y: number, z: number, colors: [string, string]) {
-  b.tube(x, y, z, 0.05, 0.05, 2.5, "#f0e8d8", { roll: 0.08 }, 6);
-  const sides = 12;
-  for (let i = 0; i < sides; i++) {
-    const at = (k: number) => new THREE.Vector3(Math.cos((k / sides) * Math.PI * 2) * 1.7, -0.55, Math.sin((k / sides) * Math.PI * 2) * 1.7);
-    b.shape(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), at(i + 1), at(i)]), x - 0.1, y + 2.62, z, colors[i % 2]);
+  const count = 10, cloth = { of: "cloth" } as const, brass = { of: "metal" } as const;
+  b.tube(x, y - 0.15, z, 0.044, 0.034, 2.82, WOOD, { of: "wood" });
+  b.tube(x, y + 2.21, z, 0.068, 0.058, 0.12, "#947143", brass);
+  b.ball(x, y + 2.64, z, 0.075, "#997846", [1, 1.36, 1], brass);
+  const rib = (a: THREE.Vector3, end: THREE.Vector3) => {
+    const mid = a.clone().lerp(end, 0.5);
+    const rod = new THREE.CylinderGeometry(0.009, 0.013, a.distanceTo(end), 6);
+    rod.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(THREE.Object3D.DEFAULT_UP, end.clone().sub(a).normalize()));
+    b.round(rod, x + mid.x, y + mid.y, z + mid.z, DARK_WOOD, { of: "wood" });
+  };
+  for (let i = 0; i < count; i++) {
+    const panel = new THREE.PlaneGeometry(1, 1, 10, 9);
+    const points = panel.getAttribute("position");
+    const seam = (r: number, t: number, hem = 0) => {
+      const a = (i + t) * Math.PI * 2 / count, wave = Math.sin(t * Math.PI);
+      const width = (1.71 - 0.068 * wave) * r + hem * 0.009 * Math.sin(a * 30);
+      const drop = r * (0.24 + 0.34 * r + 0.047 * wave) + hem * (0.085 + 0.058 * wave);
+      return new THREE.Vector3(Math.cos(a) * width, 2.62 - drop, Math.sin(a) * width);
+    };
+    for (let j = 0; j < points.count; j++) {
+      const row = Math.floor(j / 11);
+      const p = seam(Math.max(0.012, Math.min(1, row / 8)), 1 - j % 11 / 10, row === 9 ? 1 : 0);
+      points.setXYZ(j, p.x, p.y, p.z);
+    }
+    panel.computeVertexNormals();
+    b.round(panel, x, y, z, colors[i % 2], cloth);
+    const under = (r: number) => seam(r, 0).addScaledVector(THREE.Object3D.DEFAULT_UP, -0.016);
+    for (let j = 0; j < 4; j++) rib(under(j / 4), under((j + 1) / 4));
+    rib(new THREE.Vector3(0, 2.27, 0), under(0.5));
   }
-  b.post(x, z, 0.1, y, y + 2);
+  b.post(x, z, 0.065, y, y + 2.62);
 }
 
 export function boatHull(b: Builder, color: string, trim: string) {

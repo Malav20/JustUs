@@ -122,7 +122,7 @@ export function cratesToRoof(b: Builder, house: HouseStyle, side: number): numbe
   return wall;
 }
 
-export function buildVillage(b: Builder, maps: LandMaps) {
+export function buildVillage(b: Builder, maps: LandMaps, carved = false) {
   const { x: cx, z: cz } = PLACES.village;
   const y = VILLAGE_HEIGHT;
   HOUSES.forEach((house, i) => {
@@ -140,13 +140,20 @@ export function buildVillage(b: Builder, maps: LandMaps) {
     });
   });
 
-  fountain(b, cx, y, cz);
+  if (carved) {
+    b.at(cx, y, cz, 0, () => {
+      for (let i = 0; i < 32; i++) b.at(0, 0, 0, i * Math.PI / 16, () => b.solid(0, 2.35, 0.50, 0.43, 0, 0.62));
+      b.post(0, 0, 0.43, 0, 1.29);
+      b.post(0, 0, 1.045, 1.29, 1.61);
+      b.post(0, 0, 0.21, 1.61, 2.34);
+    });
+  } else fountain(b, cx, y, cz);
   for (let i = 0; i < 8; i++) {
     const a = ((i + 0.5) / 8) * Math.PI * 2;
     const at = (turn: number, height: number): [number, number, number] => [cx + Math.cos(turn) * 10.6, y + height, cz + Math.sin(turn) * 10.6];
     const [x, , z] = at(a, 0);
     lampPost(b, x, y, z, 3.9);
-    b.bunting(at(a, 4.1), at(a + Math.PI / 4, 4.1), i % 2 ? ["#ef6f7a", "#fff4ea", "#5fa3a8"] : ["#ffd25a", "#fff4ea", "#8fb56a"]);
+    if (!carved) b.bunting(at(a, 4.1), at(a + Math.PI / 4, 4.1), i % 2 ? ["#ef6f7a", "#fff4ea", "#5fa3a8"] : ["#ffd25a", "#fff4ea", "#8fb56a"]);
   }
   for (const turn of [0.6, 2.3, 3.9, 5.5]) bench(b, cx + Math.cos(turn) * 5.6, y, cz + Math.sin(turn) * 5.6, Math.atan2(-Math.cos(turn), -Math.sin(turn)));
   stall(b, cx - 8.2, y, cz - 4.6, 1.05, ["#e4574c", "#fff4ea"], "fruit");
@@ -167,9 +174,11 @@ function fountain(b: Builder, x: number, y: number, z: number) {
     b.tube(0, 1.52, 0, 0.92, 0.92, 0.09, "#7ccbd4", {}, 16);
     b.post(0, 0, 1.05, 1.3, 1.6);
     b.post(0, 0, 0.45, 0, 1.3);
+    b.tube(0, 1.59, 0, 0.22, 0.16, 0.21, STONE, {}, 12);
+    b.post(0, 0, 0.21, 1.6, 2.4);
     // A stone fish, for every cat's dreams
     b.ball(0, 2.02, 0, 0.34, "#cdbf9f", [0.55, 0.8, 1.25], { pitch: -0.9 });
-    b.shape(new THREE.ConeGeometry(0.24, 0.42, 4).scale(0.35, 1, 1), 0, 2.42, -0.42, "#cdbf9f", { pitch: 2.3 });
+    b.shape(new THREE.ConeGeometry(0.24, 0.42, 4).scale(0.35, 1, 1), 0, 2.32, 0.28, "#cdbf9f", { pitch: -2.47 });
   });
 }
 
@@ -200,7 +209,11 @@ function harbour(b: Builder) {
   b.box(x, deck - 0.1, to + 1.4, 7.4, 0.1, 3.4, "#b9925f");
   b.solid(x, to + 1.4, 7.4, 3.4, deck - 0.3, deck);
   for (let at = from + 1.5; at < to + 3; at += 4) {
-    for (const s of [-1, 1]) b.tube(x + s * 1.6, -5, at, 0.17, 0.17, deck + 5.45, DARK_WOOD, {}, 8);
+    for (const s of [-1, 1]) {
+      const px = x + s * 1.6;
+      b.tube(px, -5, at, 0.17, 0.17, deck + 5.45, DARK_WOOD, { solid: true }, 8);
+      b.tube(px, deck + 0.34, at, 0.175, 0.175, 0.055, "#57504a", { of: "metal" });
+    }
   }
   lampPost(b, x - 1.45, deck, from + 0.6, 2.6);
   lampPost(b, x + 1.45, deck, from + 12, 2.6);

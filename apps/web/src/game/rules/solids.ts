@@ -101,14 +101,36 @@ export class Solids {
   }
 
   /** The lowest underside above height y, for bumping your head. */
-  ceilingAt(x: number, z: number, y: number): number {
+  ceilingAt(x: number, z: number, y: number, radius = 0): number {
     let ceiling = Infinity;
     for (const solid of this.near(x, z)) {
       const [lx, lz] = toLocal(solid, x, z);
-      const isUnder = solid.radius ? Math.hypot(lx, lz) <= solid.radius : Math.abs(lx) <= solid.halfWidth && Math.abs(lz) <= solid.halfDepth;
+      const isUnder = solid.radius ? Math.hypot(lx, lz) <= solid.radius + radius
+        : Math.hypot(lx - clamp(lx, solid.halfWidth), lz - clamp(lz, solid.halfDepth)) <= radius;
       if (isUnder && solid.bottom >= y && solid.bottom < ceiling) ceiling = solid.bottom;
     }
     return ceiling;
+  }
+
+  /** Keep each advance shorter than the body's radius, retaining motion along a wall. */
+  travel(x: number, z: number, dx: number, dz: number, y: number, radius: number, height: number, heading?: number): [number, number] {
+    const steps = Math.max(1, Math.ceil(Math.hypot(dx, dz) / Math.max(0.01, radius * 0.75)));
+    // Shoulder and haunch disks overlap the middle disk. A long body can pass
+    // a narrow doorway head-on without letting the chest through a wall.
+    const forward = heading === undefined ? 0 : radius * 0.9;
+    const fx = forward * Math.sin(heading ?? 0), fz = forward * Math.cos(heading ?? 0);
+    for (let i = 0; i < steps; i++) {
+      [x, z] = this.pushOut(x + dx / steps, z + dz / steps, y, radius, height);
+      if (forward) {
+        for (let direction = 1; direction >= -1; direction -= 2) {
+          const px = x + direction * fx, pz = z + direction * fz;
+          const [sx, sz] = this.pushOut(px, pz, y, radius * 0.8, direction > 0 ? height : height * 0.78);
+          x += sx - px;
+          z += sz - pz;
+        }
+      }
+    }
+    return [x, z];
   }
 
   /** Moves an upright body out of everything it overlaps. Returns the new x and z. */
@@ -122,10 +144,10 @@ export class Solids {
 
         let dx: number, dz: number;
         if (solid.radius) {
-          const distance = Math.hypot(lx, lz) || 1e-6;
+          const distance = Math.hypot(lx, lz);
           const push = solid.radius + radius - distance;
           if (push <= 0) continue;
-          [dx, dz] = [(lx / distance) * push, (lz / distance) * push];
+          [dx, dz] = distance === 0 ? [push, 0] : [(lx / distance) * push, (lz / distance) * push];
         } else if (cx === lx && cz === lz) {
           // Inside: out through the nearest side
           const outX = solid.halfWidth - Math.abs(lx) + radius, outZ = solid.halfDepth - Math.abs(lz) + radius;

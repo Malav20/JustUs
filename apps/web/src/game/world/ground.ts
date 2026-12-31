@@ -18,14 +18,21 @@ const SEEN_DEPTH = -5;
 const SKIRT = 1.2;
 
 export interface Ground {
+  contact(body: THREE.Group): void;
   /** Fewer triangles where it is far away. */
   update(eye: THREE.Vector3): void;
   dispose(): void;
 }
 
 export function makeGround(scene: THREE.Scene, maps: LandMaps, sky: Sky, real: RealWorld | null = null): Ground {
+  const paws = Array.from({ length: 4 }, () => new THREE.Vector3(0, -100, 0));
+  const animal = new THREE.Vector4(0, -100, 0, 1);
+  let previous: THREE.Group | null = null;
+  let toes: (THREE.Object3D | undefined)[] = [];
   const material = new THREE.MeshStandardMaterial({ roughness: 1 });
   material.onBeforeCompile = (shader) => {
+    shader.uniforms.uFeet = { value: paws };
+    shader.uniforms.uBody = { value: animal };
     Object.assign(shader.uniforms, maps.uniforms, surfaceUniforms, { uSnow: sky.uniforms.uSnow, uAutumn: sky.uniforms.uAutumn }, real && real.skins);
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", "#include <common>\nvarying vec3 vLand;\nvarying vec3 vLandNormal;")
@@ -102,6 +109,18 @@ export function makeGround(scene: THREE.Scene, maps: LandMaps, sky: Sky, real: R
     }
   }
   return {
+    contact(body) {
+      if (!real) return;
+      if (previous !== body) {
+        previous = body;
+        toes = ["frontLToe", "frontRToe", "hindLToe", "hindRToe"].map(name => body.getObjectByName(name));
+      }
+      animal.set(body.position.x, body.position.y, body.position.z, body.scale.x);
+      toes.forEach((toe, i) => {
+        if (toe) toe.getWorldPosition(paws[i]);
+        else paws[i].set(0, -100, 0);
+      });
+    },
     update(eye) {
       for (const square of squares) {
         const away = square.box.distanceToPoint(eye);

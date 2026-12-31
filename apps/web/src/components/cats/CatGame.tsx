@@ -47,6 +47,7 @@ interface Running {
  * Starts the island on a canvas, and shows its screens once it runs.
  *
  * With ?old it is the island as it was before it was made from photos: lighter, and drawn by code.
+ * For a local visual check, ?local&fresh&tour starts at the beach. F8 cycles through the other views.
  * In development, the address takes more options: ?pair=1 shows two players side by side,
  * ?time=0.9 fixes the time of day, ?day=2027-02-14 the date, ?fresh=1 forgets what was done.
  */
@@ -92,6 +93,7 @@ export default function CatGame() {
       const { marks, records } = isFresh ? { marks: new Set<string>(), records: new Map() } : loadProgress(partyId);
       if (!isFresh) rememberParty(settings);
       const look: MyLook = { ...lookFor(name, marks), ...(options.has("coat") && { coat: findCoat(options.get("coat")!).id }) };
+      if (isFresh && options.has("tour") && (look.coat === "lion" || look.coat === "cheetah")) look.collar = null;
       const friend = options.get("bot");
       const day = options.get("day");
       const today = () => {
@@ -221,6 +223,7 @@ function Screens({ running, isTouch, options }: { running: Running; isTouch: boo
     isIn.current = true;
     setHasEntered(true);
     if (options.has("local")) {
+      if (process.env.NODE_ENV === "development" && options.has("tour") && options.has("fresh")) return game.enter(null);
       const wire = new TabWire("paw-island", id);
       game.enter(wire);
       wire.start();
@@ -270,7 +273,7 @@ function Screens({ running, isTouch, options }: { running: Running; isTouch: boo
   const toggleMouse = useCallback(() => saveMouseLook(game.mouse.toggle()), [game]);
   useEffect(() => {
     if (!hasEntered) return;
-    const timer = setTimeout(() => setHasHelp(false), 25000);
+    const timer = setTimeout(() => setHasHelp(false), 12000);
     return () => clearTimeout(timer);
   }, [hasEntered]);
   const flip = (what: Menu) => setMenu(menu === what ? null : what);
@@ -279,14 +282,14 @@ function Screens({ running, isTouch, options }: { running: Running; isTouch: boo
     setMenu("journal");
   };
   const tools: Tool[] = [
-    ...(mouse.canLook ? [{ name: "Mouse", icon: "🖱️", key: "M", isOn: mouse.isLooking, use: toggleMouse }] : []),
-    { name: "Animal", icon: "🐾", key: "C", isOn: menu === "animal", use: () => flip("animal") },
-    { name: "Wardrobe", icon: "🧣", key: "T", isOn: isDressing, use: () => (isDressing ? close() : openJournal("wardrobe")) },
-    { name: "Journal", icon: "📖", key: "J", isOn: menu === "journal" && !isDressing, use: () => (menu === "journal" ? close() : openJournal(page === "wardrobe" ? "today" : page)) },
-    { name: "Moves", icon: "🐈", key: "Q", isOn: menu === "moves", use: () => flip("moves") },
-    { name: "Note", icon: "💌", key: "N", isOn: menu === "note", use: () => flip("note") },
-    { name: "Photo", icon: "📸", key: "P", isOn: false, use: () => game.takePhoto() },
-    { name: "Keys", icon: "⌨️", key: "H", isOn: hasHelp, use: () => setHasHelp(!hasHelp) },
+    ...(mouse.canLook ? [{ name: "Mouse", key: "M", isOn: mouse.isLooking, use: toggleMouse }] : []),
+    { name: "Animal", key: "C", isOn: menu === "animal", use: () => flip("animal") },
+    { name: "Wardrobe", key: "T", isOn: isDressing, use: () => (isDressing ? close() : openJournal("wardrobe")) },
+    { name: "Journal", key: "J", isOn: menu === "journal" && !isDressing, use: () => (menu === "journal" ? close() : openJournal(page === "wardrobe" ? "today" : page)) },
+    { name: "Moves", key: "Q", isOn: menu === "moves", use: () => flip("moves") },
+    { name: "Note", key: "N", isOn: menu === "note", use: () => flip("note") },
+    { name: "Photo", key: "P", isOn: false, use: () => game.takePhoto() },
+    { name: "Keys", key: "H", isOn: hasHelp, use: () => setHasHelp(!hasHelp) },
   ];
   const latestTools = useRef(tools);
   latestTools.current = tools;
@@ -329,7 +332,7 @@ function Screens({ running, isTouch, options }: { running: Running; isTouch: boo
 
   const changeLook = (next: MyLook) => {
     setLook(next);
-    saveLook(next);
+    if (!(process.env.NODE_ENV === "development" && options.has("local") && options.has("fresh") && options.has("tour"))) saveLook(next);
     game.setLook(next);
   };
   const round = "grid h-12 min-w-[48px] place-items-center rounded-full bg-slate-900/60 text-xl text-white shadow-lg backdrop-blur-md hover:bg-slate-900/75";
@@ -385,9 +388,9 @@ function Screens({ running, isTouch, options }: { running: Running; isTouch: boo
           WASD to walk · Shift to run · Space to jump · E to use · F to speak · 1 to 6 for poses · mouse wheel to zoom{(!mouse.isWanted || mouse.isRefused) && " · drag to look"}
         </p>
       )}
-      {mouse.canLook && mouse.isWanted && !mouse.isLooking && !mouse.isRefused && !needsPointer && !screen.fireside && !screen.dance && screen.dream === null && !screen.cover && !screen.invite && !screen.asked && (
-        <p className="pointer-events-none absolute bottom-[27%] left-1/2 -translate-x-1/2 whitespace-nowrap rounded-2xl bg-slate-900/60 px-5 py-2.5 text-base font-semibold text-white shadow-lg backdrop-blur-md">
-          🖱️ Click the island to look around with the mouse
+      {hasHelp && mouse.canLook && mouse.isWanted && !mouse.isLooking && !mouse.isRefused && !needsPointer && !screen.fireside && !screen.dance && screen.dream === null && !screen.cover && !screen.invite && !screen.asked && (
+        <p className="pointer-events-none absolute bottom-[7.2rem] left-1/2 -translate-x-1/2 whitespace-nowrap rounded-lg bg-black/45 px-3 py-1 text-sm font-medium text-white shadow-lg backdrop-blur-md">
+          Click to look around
         </p>
       )}
       {menu === "moves" && (

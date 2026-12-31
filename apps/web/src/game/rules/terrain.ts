@@ -30,17 +30,29 @@ export const tileAt = (z: number): Tile => (z <= HALF ? HOME_TILE : z < SHORE_TI
 export const landAt = (z: number): LandId => (z < REEF.z ? "home" : "shore");
 
 /** Moves a swimmer back who strays from the islands and the reef between them. */
-export function keepNear(x: number, z: number): [x: number, z: number] {
-  const lane = { left: -76, right: 76, top: 120, bottom: 390 };
+export function keepNear(x: number, z: number, radius = 0): [x: number, z: number] {
+  const lane = { left: -76 + radius, right: 76 - radius, top: 120 + radius, bottom: 390 - radius };
   if (x > lane.left && x < lane.right && z > lane.top && z < lane.bottom) return [x, z];
   let best: [number, number] = [Math.max(lane.left, Math.min(lane.right, x)), Math.max(lane.top, Math.min(lane.bottom, z))];
-  for (const [middle, reach] of [[HOME_TILE.z, 158], [SHORE_TILE.z, 134]]) {
+  for (const [middle, reach] of [[HOME_TILE.z, 158 - radius], [SHORE_TILE.z, 134 - radius]]) {
     const out = Math.hypot(x, z - middle);
     if (out <= reach) return [x, z];
     const back: [number, number] = [(x * reach) / out, middle + ((z - middle) * reach) / out];
     if (Math.hypot(back[0] - x, back[1] - z) < Math.hypot(best[0] - x, best[1] - z)) best = back;
   }
   return best;
+}
+
+/** Reject uphill motion on a cliff but preserve the component along its contour. */
+export function alongSlope(x: number, z: number, dx: number, dz: number, height = groundHeight): [number, number] {
+  const base = height(x, z);
+  const steep = (u: number, v: number) => height(x + u, z + v) - base > 1.45 * Math.hypot(u, v) + 1e-6;
+  if (!steep(dx, dz)) return [dx, dz];
+  const gx = height(x + 0.12, z) - height(x - 0.12, z);
+  const gz = height(x, z + 0.12) - height(x, z - 0.12);
+  const up = (gx * dx + gz * dz) / (gx * gx + gz * gz || 1);
+  const u = dx - up * gx, v = dz - up * gz;
+  return steep(u, v) ? [0, 0] : [u, v];
 }
 
 export const PLACES = {

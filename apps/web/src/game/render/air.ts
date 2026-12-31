@@ -23,6 +23,8 @@ export const AIR = {
   /** The light of the whole sky and the ground from every side, as spherical harmonics (see hours.ts). */
   uAirAround: { value: Array.from({ length: 9 }, () => new THREE.Vector3()) },
   /** A photo of an evening sky with the sun in its middle (models/world/sky.py), and how much of it is seen. */
+  uDayPhoto: { value: null as THREE.Texture | null },
+  uDayShare: { value: 0 },
   uAirPhoto: { value: null as THREE.Texture | null },
   uAirGold: { value: 0 },
 };
@@ -32,7 +34,8 @@ export const AIR_SHADER = /* glsl */ `
 uniform vec3 uAirTop, uAirHorizon, uAirGlow, uAirSun;
 uniform vec4 uAirMood, uAirClouds;
 uniform sampler2D uAirCloudMap, uAirPhoto;
-uniform float uAirGold;
+uniform sampler2D uDayPhoto;
+uniform float uAirGold, uDayShare;
 uniform vec3 uAirAround[9];
 /** What the sky and the ground shine onto a surface that faces this way. */
 vec3 airAround(vec3 n) {
@@ -46,7 +49,7 @@ vec3 airPhoto(vec3 d, float blur) {
   float across = atan(dot(d.xz, vec2(-sunward.y, sunward.x)), dot(d.xz, sunward) + 0.00001);
   vec3 kept = textureLod(uAirPhoto, vec2(across / 6.2831853 + 0.5, clamp((asin(clamp(d.y, -1.0, 1.0)) * 57.29578 + 5.0) / 95.0, 0.001, 0.999)), blur).rgb;
   kept *= kept;
-  kept /= 1.0 - kept;
+  kept /= max(vec3(0.001), 1.0 - kept);
   // Darker clouds, brighter gaps, and less violet than the photo has
   float light = dot(kept, vec3(0.2126, 0.7152, 0.0722));
   return mix(vec3(light), kept, 0.86) * pow(light * 2.6 + 0.02, 0.2) * 0.96;
@@ -69,9 +72,20 @@ vec3 airSkyDrawn(vec3 d) {
   return sky;
 }
 vec3 airSkySoft(vec3 d, float blur) {
-  if (uAirGold < 0.001) return airSkyDrawn(d);
-  vec3 seen = airPhoto(d, blur);
-  return uAirGold > 0.999 ? seen : mix(airSkyDrawn(d), seen, uAirGold);
+  vec3 result = airSkyDrawn(d);
+  if (uDayShare > 0.001 && d.y > 0.0) {
+    // Match the photographic sun (24 degrees above the horizon) to the island's sun.
+    float angle = atan(dot(d.xz, vec2(-uAirSun.z, uAirSun.x)), dot(d.xz, uAirSun.xz) + 0.00001);
+    float elevation = degrees(asin(clamp(d.y, 0.0, 1.0)));
+    float sunHeight = clamp(degrees(asin(clamp(uAirSun.y, 0.0, 1.0))), 10.0, 78.0);
+    float aligned = elevation < sunHeight ? 24.0 * elevation / sunHeight : 24.0 + 66.0 * (elevation - sunHeight) / (90.0 - sunHeight);
+    float h = mix(elevation, aligned, pow(max(0.0, cos(angle)), 4.0));
+    vec3 rgb = textureLod(uDayPhoto, vec2(angle / 6.2831853 + 0.6375, (h + 6.0) / 96.0), blur).rgb;
+    vec3 day = (exp2(rgb * 9.002815) - 1.0) / 32.0;
+    result = mix(result, day, uDayShare * smoothstep(0.0, 0.12, d.y));
+  }
+  if (uAirGold > 0.001) result = mix(result, airPhoto(d, blur), uAirGold);
+  return result;
 }
 vec3 airSky(vec3 d) { return airSkySoft(d, 0.0); }
 /** The colour that far away things fade into. */
@@ -157,7 +171,7 @@ export function installAir() {
       directLight.color *= airCloudShade( - vViewPosition * mat3( viewMatrix ) + cameraPosition );
       RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
     #endif`);
-  change("lights_fragment_begin", "vec3 irradiance = getAmbientLightIrradiance( ambientLightColor );", "vec3 irradiance = getAmbientLightIrradiance( ambientLightColor ) + airAround( geometryNormal * mat3( viewMatrix ) );");
+  change("lights_fragment_begin", "vec3 irradiance = getAmbientLightIrradiance( ambientLightColor );", "vec3 irradiance = getAmbientLightIrradiance( ambientLightColor ) + airAround( geometryNormal * mat3( viewMatrix ) ) * (1.0 - 0.14 * uDayShare);");
   shareAir();
 }
 

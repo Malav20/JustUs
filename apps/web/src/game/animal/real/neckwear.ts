@@ -14,7 +14,7 @@ const outlineOf = ({ neckRadius, neckDepth = neckRadius, neckOutline }: Fit) =>
 /** A collar with a bell for cats and a tag for dogs, seen from the neck bone like an outfit. */
 export function makeCollar(fit: Fit, from: Vec, color: string, isDog: boolean) {
   const { neck, neckTilt = 0.55 } = fit;
-  const leather = new THREE.MeshStandardMaterial({ color, roughness: 0.6 });
+  const leather = new THREE.MeshStandardMaterial({ color: new THREE.Color(color).multiplyScalar(0.57), roughness: 0.68 });
   const metal = new THREE.MeshStandardMaterial({ color: "#d9b25a", metalness: 0.7, roughness: 0.3 });
   const object = new THREE.Group();
   // On top of the fur and not in it
@@ -23,7 +23,10 @@ export function makeCollar(fit: Fit, from: Vec, color: string, isDog: boolean) {
   const charm = new THREE.Mesh(isDog ? new THREE.CylinderGeometry(0.02, 0.02, 0.004, 24).rotateX(Math.PI / 2) : new THREE.SphereGeometry(0.012, 16, 12), metal);
   charm.position.set(0, isDog ? -0.03 : -0.018, outline[0].z + (isDog ? 0.006 : 0.007));
   charm.rotation.x = -neckTilt;
-  object.add(band, charm);
+  const loop = new THREE.Mesh(new THREE.TorusGeometry(isDog ? 0.011 : 0.007, 0.0017, 6, 14), metal);
+  loop.position.set(0, -0.009, outline[0].z + 0.004);
+  loop.rotation.y = Math.PI / 2;
+  object.add(band, loop, charm);
   object.position.set(neck[0] - from[0], neck[1] - from[1], neck[2] - from[2]);
   object.rotation.x = neckTilt;
   return { object, materials: [leather, metal] };

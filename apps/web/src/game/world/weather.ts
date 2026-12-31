@@ -2,17 +2,18 @@
 
 import * as THREE from "three";
 import type { Season } from "../rules/seasons";
+import { LAND_SHADER, type LandMaps } from "./maps";
 import type { Sky } from "./sky";
 
 const LOOKS: Partial<Record<Season, { colors: string[]; size: number; fall: number; drift: number; share: number }>> = {
   winter: { colors: ["#ffffff"], size: 0.085, fall: 1.25, drift: 0.7, share: 1 },
-  spring: { colors: ["#ffc4d6", "#ffe0ea", "#ffb0c8"], size: 0.12, fall: 0.62, drift: 1.5, share: 0.3 },
-  autumn: { colors: ["#e8842e", "#d9552b", "#f0b53a"], size: 0.17, fall: 0.85, drift: 1.4, share: 0.26 },
+  spring: { colors: ["#ffc4d6", "#ffe0ea", "#ffb0c8"], size: 0.055, fall: 0.62, drift: 1.5, share: 0.19 },
+  autumn: { colors: ["#e8842e", "#d9552b", "#f0b53a"], size: 0.105, fall: 0.85, drift: 1.4, share: 0.26 },
 };
 const SPAN = 46; // metres around the camera
 const TALL = 20;
 
-export function makeWeather(scene: THREE.Scene, sky: Sky, season: Season, most: number): { update(camera: THREE.Camera, isOutside: boolean): void; dispose(): void } {
+export function makeWeather(scene: THREE.Scene, sky: Sky, season: Season, most: number, maps: LandMaps): { update(camera: THREE.Camera, isOutside: boolean): void; dispose(): void } {
   const look = LOOKS[season];
   if (!look) return { update() {}, dispose() {} };
   const count = Math.round(most * look.share);
@@ -27,10 +28,11 @@ export function makeWeather(scene: THREE.Scene, sky: Sky, season: Season, most: 
   geometry.setAttribute("seed", new THREE.BufferAttribute(seeds, 4));
   geometry.setAttribute("tint", new THREE.BufferAttribute(colors, 3));
   const material = new THREE.ShaderMaterial({
-    uniforms: { uTime: sky.uniforms.uTime, uDark: sky.uniforms.uDark, uCenter: { value: new THREE.Vector3() }, uHigh: { value: 600 } },
+    uniforms: { ...maps.uniforms, uTime: sky.uniforms.uTime, uDark: sky.uniforms.uDark, uCenter: { value: new THREE.Vector3() }, uHigh: { value: 600 } },
     transparent: true,
     depthWrite: false,
     vertexShader: /* glsl */ `
+      ${season === "winter" ? "" : LAND_SHADER}
       attribute vec4 seed;
       attribute vec3 tint;
       uniform float uTime, uHigh;
@@ -48,6 +50,7 @@ export function makeWeather(scene: THREE.Scene, sky: Sky, season: Season, most: 
         vec4 view = viewMatrix * vec4(p, 1.0);
         gl_Position = projectionMatrix * view;
         gl_PointSize = clamp(${look.size.toFixed(3)} * uHigh / -view.z, 1.5, 26.0) * smoothstep(0.4, 1.4, -view.z);
+        ${season === "winter" ? "" : "if (landHeight(p.xz) < 0.45) gl_Position.w = -1.0;"}
         vTint = tint;
         vTurn = sway + uTime * (1.0 + seed.w * 2.0);
       }`,

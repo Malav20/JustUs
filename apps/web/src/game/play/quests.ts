@@ -2,6 +2,7 @@
 // screens in components/cats what to show.
 
 import * as THREE from "three";
+import { realLook } from "../world/real/mode";
 import { dayOf, treatOf, wishMark, wishesOf } from "../rules/daily";
 import { LEVEL_OUTFITS, findOutfit, ownedOutfits } from "../rules/outfits";
 import { FISH_COUNT, YARN_COUNT, countHearts, countMarks, friendshipOf, joinMarks, type Marks } from "../rules/progress";
@@ -30,6 +31,7 @@ interface Item extends Omit<Lying, "spot"> {
   reach: number;
   object: THREE.Object3D | null;
   beacon: THREE.Mesh | null;
+  rest?: number;
 }
 
 export interface QuestHooks {
@@ -281,7 +283,12 @@ export class Quests {
     const object = look && makeItem(look, this.materials, color);
     if (object) {
       object.position.copy(look === "bee" && this.beeFrom.distanceTo(at) < 60 ? this.beeFrom : at);
-      object.rotation.y = number * 1.3;
+      object.rotation.y = Number.isFinite(number) ? number * 1.3 : 0;
+      if (realLook.isOn && at.y > 0 && look !== "bee" && look !== "chick") {
+        // Place each find on its own lowest point, including slanted tools.
+        if (look === "fish") object.rotation.z = Math.PI / 2;
+        item.rest = -new THREE.Box3().setFromObject(object, true).min.y;
+      }
       this.scene.add(object);
     }
     return { ...item, object, beacon: item.isStory ? this.beacons.put(at) : null };
@@ -307,6 +314,10 @@ export class Quests {
       if (!object.visible) continue;
       if (look === "bee") {
         this.buzz(object, at, dt, seconds);
+        continue;
+      }
+      if (item.rest !== undefined) {
+        object.position.y = at.y + item.rest;
         continue;
       }
       const lift = look === "cross" ? 0.05 : look === "chick" ? 0.23 + 0.16 * Math.abs(Math.sin(seconds * 5 + at.x)) : isStill ? 0.24 : 0.46 + 0.09 * Math.sin(seconds * 2 + at.x);

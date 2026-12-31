@@ -51,6 +51,7 @@ import { BELLS, FISH, YARN } from "./rules/treasures";
 import { VILLAGERS } from "./rules/villagers";
 import { Sound } from "./sound";
 import { Store } from "@/call/store";
+import { pawSpray } from "./world/paw-spray";
 import { Walker, type Steering } from "./walker";
 import { makeIsland } from "./world/island";
 import { freeRealWorld, loadRealWorld } from "./world/real/assets";
@@ -161,6 +162,7 @@ export async function startGame(canvas: HTMLCanvasElement, options: GameOptions)
   const me = new Walker(scene, island.solids, look, START.x + beside * 0.9, START.z);
   me.heading = Math.PI;
   me.key = "me";
+  const spray = real && pawSpray(scene, isTouch ? 64 : 128);
   view.reset(Math.PI);
   const friend = options.friend && new Walker(scene, island.solids, options.friend, START.x + 1.6, START.z + 0.6);
   if (friend) friend.key = "friend";
@@ -242,6 +244,26 @@ export async function startGame(canvas: HTMLCanvasElement, options: GameOptions)
   });
   listPhotos().then((photos) => { if (photos[0]) home.setPicture(photos[0].data); });
 
+  // Development-only inspection route, isolated from saved progress and live games.
+  const tour = new AbortController();
+  if (process.env.NODE_ENV === "development") {
+    const query = new URLSearchParams(location.search);
+    if (query.has("local") && query.has("fresh") && query.has("tour")) {
+      const views = [[-99, 78, -1.8], [6, 122, 0], [20, 21, 1.5], [-58, -34, 2], [6, 87, Math.PI], [-73, 81, -0.79], [-58, 72, Math.PI], [-69, 79, 0], [-86, 83, 0]];
+      let index = 0;
+      const visit = () => {
+        const [x, z, heading] = views[index++ % views.length];
+        me.placeAt(x, z);
+        me.heading = heading;
+        view.reset(heading);
+      };
+      visit();
+      window.addEventListener("keydown", event => {
+        if (event.code === "F8" && !event.repeat && !me.seat) visit();
+      }, { signal: tour.signal });
+    }
+  }
+
   // ── photos ────────────────────────────────────────────────────────────────
   let photoIn: number | null = null;
   const snap = () => {
@@ -321,7 +343,7 @@ export async function startGame(canvas: HTMLCanvasElement, options: GameOptions)
       partners.send({ type: "speak" });
     }
     const wasSwimming = me.isSwimming;
-    if (wishes.isJumping && !me.motion.isInAir && !me.seat) sound.play("jump");
+    const wasInAir = me.motion.isInAir;
     let steering: Steering = { x: sin * move.y - cos * move.x, z: cos * move.y + sin * move.x, isRunning: input.isRunning, isJumping: wishes.isJumping };
     if (physics) {
       physics.snow = island.sky.uniforms.uSnow.value;
@@ -339,6 +361,9 @@ export async function startGame(canvas: HTMLCanvasElement, options: GameOptions)
       steering = part.update(frame) ?? steering;
     }
     me.update(dt, steering);
+    island.contact(me.animal.group);
+    if (!wasInAir && me.motion.verticalSpeed > 0) sound.play("jump");
+    spray?.update(dt, me, island.sky.uniforms.uSnow.value);
     partners.update(dt, me, view.camera.position, furDetail);
     startApart();
     if (friend && follow) {
@@ -368,7 +393,7 @@ export async function startGame(canvas: HTMLCanvasElement, options: GameOptions)
     moodShare += ((clock.mood === null ? 0 : 1) - moodShare) * (1 - Math.exp(-0.9 * dt));
     // The short way round, over noon or over midnight
     const toMood = ((mood - realTime + 1.5) % 1) - 0.5;
-    island.update((realTime + (moodShare < 0.004 ? 0 : toMood * moodShare) + 1) % 1, seconds, me.position, view.camera);
+    island.update((realTime + (moodShare < 0.004 ? 0 : toMood * moodShare) + 1) % 1, seconds, me.position, view.camera, me.isSwimming ? me.motion.speed : -1);
     if (photoIn !== null) {
       const before = Math.ceil(photoIn);
       photoIn -= dt;
@@ -406,6 +431,7 @@ export async function startGame(canvas: HTMLCanvasElement, options: GameOptions)
     },
     dispose() {
       renderer.setAnimationLoop(null);
+      tour.abort();
       timer.dispose();
       resizer.disconnect();
       mouse.dispose();
@@ -416,6 +442,7 @@ export async function startGame(canvas: HTMLCanvasElement, options: GameOptions)
       physics?.dispose();
       quests.dispose();
       sound.dispose();
+      spray?.dispose();
       me.dispose();
       friend?.dispose();
       island.dispose();

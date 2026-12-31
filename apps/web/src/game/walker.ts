@@ -7,7 +7,7 @@ import { STROLL } from "./animal/real/gaits";
 import { RUN_SPEED, WALK_SPEED, type PoseName } from "./animal/poses";
 import { STEP_UP, type Solids } from "./rules/solids";
 import { underPaws, type Material } from "./rules/materials";
-import { groundHeight, keepNear } from "./rules/terrain";
+import { alongSlope, groundHeight, keepNear } from "./rules/terrain";
 
 const GRAVITY = 17;
 const JUMP = 6.5;
@@ -59,6 +59,9 @@ export class Walker {
   private readonly drift = new THREE.Vector3();
   /** Set it anew every frame if it moves. Null lets go. */
   seat: Seat | null = null;
+  impact = 0;
+  private queuedJump = 0;
+  private windup = 0;
   private verticalSpeed = 0;
   private poseLeft = Infinity;
   private wetFor = 0;
@@ -89,6 +92,9 @@ export class Walker {
   placeAt(x: number, z: number, y = groundHeight(x, z)) {
     this.position.set(x, Math.max(y, this.floor(x, z, y)), z);
     this.shownHeight = this.position.y;
+    this.course = this.heading;
+    this.motion.speed = this.motion.verticalSpeed = 0;
+    this.queuedJump = this.windup = this.motion.preload = 0;
     this.verticalSpeed = 0;
     this.motion.isInAir = false;
     this.stand(1);
@@ -115,6 +121,12 @@ export class Walker {
 
   update(dt: number, steering: Steering) {
     const { motion, position } = this;
+    this.impact = 0;
+    motion.preload = 0;
+    motion.groundSpeed = undefined;
+    if (this.seat || this.isDiving) this.queuedJump = this.windup = 0;
+    else if (steering.isJumping && !this.windup) this.queuedJump = 0.12;
+    else this.queuedJump = Math.max(0, this.queuedJump - dt);
     if (this.seat) return this.sit(dt, this.seat);
     if (this.isDiving) return this.swim(dt, steering);
     const wish = Math.min(1, Math.hypot(steering.x, steering.z));
@@ -144,8 +156,16 @@ export class Walker {
     motion.speed += Math.max(-change, Math.min(change, wanted - motion.speed));
     motion.turning = dt > 0 ? Math.atan2(Math.sin(this.heading - before), Math.cos(this.heading - before)) / dt : 0;
 
+    const fromX = position.x, fromZ = position.z;
     this.move(dt, under);
-    this.rise(dt, steering.isJumping);
+    if (dt > 0) motion.groundSpeed = Math.min(motion.speed, Math.hypot(position.x - fromX, position.z - fromZ) / dt);
+    // A stationary leap loads both hind legs. A running bound needs only a brief push.
+    if (!motion.isInAir && this.queuedJump > 0 && !this.windup) {
+      this.windup = this.isSwimming ? 0 : Math.max(0.035, 0.095 - motion.speed * 0.014);
+    }
+    this.windup = motion.isInAir ? 0 : Math.max(0, this.windup - dt);
+    if (this.windup > 0) motion.preload = Math.sin(Math.PI * 0.5 * (1 - this.windup / 0.1));
+    this.rise(dt, this.queuedJump > 0 && !this.windup);
     this.dryOff(dt, wish);
     this.stand(dt);
     motion.isSwimming = this.isSwimming || this.isDiving;
@@ -200,11 +220,11 @@ export class Walker {
     motion.turning = dt > 0 ? Math.atan2(Math.sin(this.heading - before), Math.cos(this.heading - before)) / dt : 0;
 
     const height = 0.8 * this.size;
-    let [x, z] = this.solids.pushOut(position.x + drift.x * dt, position.z + drift.z * dt, position.y, 0.32 * this.size, height);
-    [x, z] = keepNear(x, z);
+    let [x, z] = this.solids.travel(position.x, position.z, drift.x * dt, drift.z * dt, position.y, 0.32 * this.size, height);
+    [x, z] = keepNear(x, z, 0.32 * this.size);
     let y = position.y + drift.y * dt;
     const floor = Math.max(groundHeight(x, z), this.solids.floorAt(x, z, position.y)) + 0.16;
-    const ceiling = this.solids.ceilingAt(x, z, position.y + 0.3) - height;
+    const ceiling = this.solids.ceilingAt(x, z, position.y + 0.3, 0.32 * this.size) - height;
     if (y < floor || y > ceiling) {
       y = Math.max(floor, Math.min(ceiling, y));
       drift.y *= Math.exp(-10 * dt);
@@ -244,22 +264,27 @@ export class Walker {
     const { motion, position } = this;
     // On sand and grass paws go where they point; on wet stone and snow they slide on for a moment
     const grip = under?.grip ?? 1;
-    if (grip > 0.8 && !motion.isInAir) this.course = this.heading;
+    if (motion.speed < 0.3 && !motion.isInAir) this.course = this.heading;
     else {
       const off = Math.atan2(Math.sin(this.heading - this.course), Math.cos(this.heading - this.course));
-      this.course += off * (motion.speed < 0.3 ? 1 : 1 - Math.exp(-(motion.isInAir ? 30 : 9 * grip) * dt));
+      this.course += off * (1 - Math.exp(-(motion.isInAir ? 1.8 : this.isSwimming ? 4 : 15 * grip ** 2) * dt));
     }
     const met = this.solids.loose?.meet(this.key, this.heading);
     if (met && met.ease < 1) motion.speed = Math.min(motion.speed, motion.speed * (1 - 8 * dt * (1 - met.ease)) );
     const radius = 0.24 * this.size;
-    const wantedX = position.x + Math.sin(this.course) * motion.speed * dt + (met?.x ?? 0);
-    const wantedZ = position.z + Math.cos(this.course) * motion.speed * dt + (met?.z ?? 0);
-    let [x, z] = this.solids.pushOut(wantedX, wantedZ, position.y, radius, 0.85 * this.size);
-    // Too steep to run up; sliding along the slope is fine
-    if (!motion.isInAir && !this.isSwimming && groundHeight(x, z) - position.y > Math.max(0.06, motion.speed * dt * 1.6) && position.y - groundHeight(position.x, position.z) < 0.1) {
-      motion.speed *= Math.exp(-6 * dt);
+    let dx = Math.sin(this.course) * motion.speed * dt + (met?.x ?? 0);
+    let dz = Math.cos(this.course) * motion.speed * dt + (met?.z ?? 0);
+    if (!motion.isInAir && !this.isSwimming && position.y - groundHeight(position.x, position.z) < 0.1) {
+      [dx, dz] = alongSlope(position.x, position.z, dx, dz);
     }
-    [x, z] = keepNear(x, z);
+    let [x, z] = this.solids.travel(position.x, position.z, dx, dz, position.y, radius, 0.85 * this.size, this.heading);
+    [x, z] = keepNear(x, z, radius * 1.7);
+    // Do not step up into an overhang that leaves no space for the animal.
+    const top = this.solids.floorAt(x, z, position.y);
+    if (top > position.y && this.solids.ceilingAt(x, z, top + 0.001, radius) < top + 0.85 * this.size) {
+      x = position.x;
+      z = position.z;
+    }
     // Running into a wall stops you, brushing past it hardly does. In a jump you keep your speed,
     // so that you land on a ledge once you are high enough.
     const got = Math.hypot(x - position.x, z - position.z);
@@ -271,13 +296,15 @@ export class Walker {
   private rise(dt: number, isJumping: boolean) {
     const { motion, position } = this;
     if (isJumping && !motion.isInAir) {
+      this.queuedJump = 0;
       this.verticalSpeed = JUMP * this.jumpFactor * (this.isSwimming ? 0.86 : 1);
       motion.isInAir = true;
     }
     if (motion.isInAir) {
+      const lift = (this.verticalSpeed - 0.5 * GRAVITY * dt) * dt;
       this.verticalSpeed -= GRAVITY * dt;
-      const ceiling = this.solids.ceilingAt(position.x, position.z, position.y + 0.3) - 0.8 * this.size;
-      position.y += this.verticalSpeed * dt;
+      const ceiling = this.solids.ceilingAt(position.x, position.z, position.y + 0.3, 0.24 * this.size) - 0.85 * this.size;
+      position.y += lift;
       if (position.y > ceiling && this.verticalSpeed > 0) {
         position.y = ceiling;
         this.verticalSpeed = 0;
@@ -285,6 +312,7 @@ export class Walker {
     }
     const floor = this.floor(position.x, position.z, position.y);
     if (motion.isInAir ? position.y <= floor && this.verticalSpeed <= 0 : position.y - floor <= STEP_UP + 0.1) {
+      if (motion.isInAir) this.impact = Math.max(0, -this.verticalSpeed);
       motion.isInAir = false;
       position.y = floor;
       this.verticalSpeed = 0;

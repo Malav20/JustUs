@@ -42,7 +42,7 @@ export function makeDome(uniforms: Record<string, THREE.IUniform>): THREE.Mesh<T
           float toSun = dot(d, uSun);
           float isUp = smoothstep(-0.02, 0.01, d.y);
           // The sun's disc is much brighter than white, so that it glows
-          sky += uAirGlow * smoothstep(0.99946, 0.99972, toSun) * 7.0 * isUp * (1.0 - uDark) * smoothstep(-0.06, 0.0, uSun.y);
+          sky += uAirGlow * smoothstep(0.99993, 0.999985, toSun) * 24.0 * isUp * (1.0 - uDark) * smoothstep(-0.06, 0.0, uSun.y);
           if (uDark > 0.01) {
             // A faint band of far away stars across the north
             float band = exp(-pow(dot(d, normalize(vec3(0.32, 0.55, 0.77))) * 3.6, 2.0));
@@ -60,7 +60,7 @@ export function makeDome(uniforms: Record<string, THREE.IUniform>): THREE.Mesh<T
             night *= 1.0 - disc;
             sky += (night * smoothstep(0.02, 0.24, d.y) + moon * disc + vec3(0.3, 0.38, 0.62) * (pow(max(0.0, toMoon), 220.0) * 0.55 + pow(max(0.0, toMoon), 24.0) * 0.12)) * uDark * isUp;
           }
-          vec4 clouds = cloudsAt(d, 0.0) * (1.0 - uAirGold); // the photo has its own
+          vec4 clouds = cloudsAt(d, 0.0) * (1.0 - uAirGold) * (1.0 - uDayShare); // the photo has its own
           sky = sky * (1.0 - clouds.a) + clouds.rgb;
           gl_FragColor = vec4(sky, 1.0);
           #include <tonemapping_fragment>

@@ -103,12 +103,14 @@ export function leafMaterial(sky: Sky, picture: THREE.Texture, { isBloom = false
           seen.rgb = mix(seen.rgb, mix(vec3(0.95, 0.52, 0.6), vec3(1.0, 0.86, 0.87), clamp(light * 5.0, 0.0, 1.0)) * (0.35 + 3.2 * light), uBloom * smoothstep(0.02, 0.07, light));
           // How deep it lies in the shade of other leaves; blossoms begin at 3 (see leafwork.ts)
           float shade = fract(vOn.z + 0.0001);
-          if (vOn.z > 2.5) seen.rgb = mix(vec3(0.3, 0.012, 0.09), vec3(0.72, 0.07, 0.3), clamp(light * 6.0, 0.0, 1.0)) * (0.5 + 5.0 * light);
+          if (vOn.z > 2.5) seen.rgb = mix(vec3(0.16, 0.022, 0.055), vec3(0.48, 0.082, 0.14), clamp(light * 6.0, 0.0, 1.0)) * (0.5 + 5.0 * light);
           else if (uLeaf.w > 0.5) seen.rgb = uLeaf.rgb * mix(vec3(0.8, 0.95, 1.0), vec3(1.2, 1.25, 1.0), vKind) * (0.12 + light * 12.5);
           seen.rgb *= 1.0 - 0.8 * shade;
           seen.rgb *= mix(vec3(1.0), vKind < 0.5 ? vec3(2.0, 1.15, 0.6) : vec3(1.4, 1.1, 0.7), uAutumn * (1.0 - uBloom) * (1.0 - uLeaf.w) * step(vOn.z, 2.5) * step(0.1, seen.g));
           // Leaves let light through: they glow when the sun is behind them
-          seen.rgb *= 1.0 + vec3(1.1, 1.0, 0.4) * pow(max(0.0, dot(-look, uAirSun)), 3.0);
+          float thin = smoothstep(0.012, 0.19, seen.g) * (1.0 - shade) * (1.0 - uAirMood.z);
+          float transmitted = pow(max(0.0, dot(-look, uAirSun)), 3.0);
+          seen.rgb *= 1.0 + vec3(1.25, 1.16, 0.50) * transmitted * (0.2 + 1.6 * thin);
         } else if (vOn.z > 0.2) seen.rgb = vec3(0.6, 0.57, 0.51) * smoothstep(0.045, 0.1, seen.g + 0.02); // birch
         diffuseColor.rgb *= seen.rgb * 1.12;`)
       .replace("#include <normal_fragment_begin>", /* glsl */ `#include <normal_fragment_begin>

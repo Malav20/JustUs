@@ -57,7 +57,7 @@ const FLOWERS = /* glsl */ `
   bool isSage = luck.x < 0.3;
   float cell = isSage ? 12.0 + step(0.5, luck.y) : 8.0 + floor(luck.y * 3.99);
   float size = (isSage ? 0.72 : 0.7) + 0.26 * luck.z;
-  size *= isSage ? step(0.66 - 0.18 * luck.w, sage) : step(0.6 - 0.22 * luck.w, drift);
+  size *= isSage ? step(0.71 - 0.18 * luck.w, sage) : step(0.68 - 0.22 * luck.w, drift);
   size *= (1.0 - nature.b) * step(uSnow, 0.5) * (1.0 - 0.75 * uAutumn * step(0.3, luck.w));`;
 
 export function growMeadow(scene: THREE.Scene, maps: LandMaps, sky: Sky, real: RealWorld, density = 1): Grass {
@@ -113,12 +113,14 @@ export function growMeadow(scene: THREE.Scene, maps: LandMaps, sky: Sky, real: R
           float up = position.y, curve = up * up;
           // Gusts run over the meadow in waves, and every clump trembles on its own
           float wave = sin(at.x * 0.23 + at.y * 0.31 - uTime * 1.25) * 0.6 + sin(at.x * 0.71 - at.y * 0.4 - uTime * 2.3) * 0.4;
+          float gust = landNoise(at * 0.08 - vec2(0.31, 0.18) * uTime);
+          wave *= 0.25 + 1.45 * gust;
           vec2 wind = vec2(0.82, 0.5) * (0.1 + 0.13 * wave) + vec2(sin(uTime * 3.7 + seed.z * 40.0), cos(uTime * 3.1 + seed.w * 40.0)) * 0.018;
           vec2 bend = (out1.xz * (0.13 + 0.16 * luck.z) + wind) * metres.y;
           vec2 away = at - uPaws.xz;
-          float pressed = smoothstep(0.75, 0.2, length(away)) * smoothstep(0.9, 0.3, abs(uPaws.y - spot.y));
+          float pressed = smoothstep(0.95, 0.24, length(away)) * smoothstep(0.9, 0.3, abs(uPaws.y - spot.y));
           bend += normalize(away + 0.001) * pressed * 0.3;
-          metres.y *= 1.0 - 0.5 * pressed;
+          metres.y *= 1.0 - 0.68 * pressed;
           vec3 transformed = spot + across * position.x * metres.x + vec3(0.0, up * metres.y - 0.02, 0.0);
           transformed.xz += bend * curve + out1.xz * 0.12 * metres.x * (1.0 - up);
           vec2 inCell = vec2(luck.z < 0.5 ? position.x + 0.5 : 0.5 - position.x, up);
@@ -142,6 +144,9 @@ export function growMeadow(scene: THREE.Scene, maps: LandMaps, sky: Sky, real: R
           // Small copies lose thin blades: far away they count for more
           vec2 dx = dFdx(vOn * 2048.0), dy = dFdy(vOn * 2048.0);
           float cover = seen.a * (1.0 + 0.24 * max(0.0, 0.5 * log2(max(dot(dx, dx), dot(dy, dy)))));
+          // Feather the rectangular base and sides where a clump meets the soil.
+          vec2 border = fract(vOn * 4.0);
+          cover *= mix(smoothstep(0.0, 0.14, min(border.x, 1.0 - border.x)) * smoothstep(0.0, 0.12, vLook.z), 1.0, smoothstep(4.0, 12.0, vLook.w));
           diffuseColor.a = clamp((cover - 0.42) / max(fwidth(cover), 0.0001) + 0.5, 0.0, 1.0);
           if (diffuseColor.a < 0.12) discard;
           bool isBloom = vLook.x > 7.5 && vLook.x < 13.5;
@@ -149,14 +154,16 @@ export function growMeadow(scene: THREE.Scene, maps: LandMaps, sky: Sky, real: R
           float isPetal = isBloom ? smoothstep(0.02, 0.1, max(plant.r, plant.b) - plant.g) : 0.0;
           vec3 tint = mix(vec3(0.62, 0.8, 0.62), vec3(0.88, 0.89, 0.72), vLook.y);
           tint = mix(tint, vec3(1.5, 0.95, 0.6), uAutumn * 0.7);
-          plant = mix(vec3(dot(plant, vec3(0.3, 0.6, 0.1))), plant, mix(0.78, 1.0, isPetal)); // fields are paler than single plants
+          plant = mix(vec3(dot(plant, vec3(0.3, 0.6, 0.1))), plant, mix(0.78, 0.86, isPetal)); // fields are paler than single plants
+          plant *= mix(1.0, 0.76, isPetal);
           plant *= mix(tint, vec3(1.15), isPetal);
           // The sun shines through blades and petals when you look towards it
           vec3 look = normalize(vViewPosition) * mat3(viewMatrix);
           float through = pow(max(0.0, dot(-look, uAirSun)), 3.0) * vLook.z;
           plant *= 1.0 + mix(vec3(0.95, 0.95, 0.5), vec3(0.9, 0.12, 0.08), isPetal) * through;
           plant = mix(plant, vec3(0.86, 0.91, 0.98), uSnow * smoothstep(0.15, 0.9, vLook.z) * 0.62);
-          diffuseColor.rgb = plant;`)
+          // Dense roots receive less skylight than the sunlit tips.
+          diffuseColor.rgb = plant * mix(0.57, 1.04, smoothstep(0.0, 0.78, vLook.z));`)
         .replace("#include <normal_fragment_begin>", /* glsl */ `
           // Blades stand in all directions: low light catches them where it would only graze the ground
           vec3 normal = normalize((viewMatrix * vec4(normalize(vec3(0.0, 0.75, 0.0) + uAirSun * 0.75), 0.0)).xyz);

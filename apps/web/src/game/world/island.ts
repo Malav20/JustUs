@@ -21,6 +21,8 @@ import { buildShore } from "./shore";
 import type { RealWorld } from "./real/assets";
 import { Masons } from "./real/houses";
 import { realLook } from "./real/mode";
+import { fountainWater } from "./real/fountain";
+import { shingle } from "./real/shingle";
 import { makeBay } from "./real/bay";
 import { sailBoats } from "./real/boats";
 import { growMeadow } from "./real/meadow";
@@ -43,11 +45,12 @@ export interface Quality {
 }
 
 export interface Island {
+  contact(body: THREE.Group): void;
   solids: Solids;
   sky: Sky;
   /** What the story has woken up so far. */
   awake: Awake;
-  update(time: number, seconds: number, focus: THREE.Vector3, camera: THREE.Camera): void;
+  update(time: number, seconds: number, focus: THREE.Vector3, camera: THREE.Camera, swimSpeed?: number): void;
   dispose(): void;
 }
 
@@ -99,9 +102,14 @@ export function makeIsland(scene: THREE.Scene, quality: Quality, season: Season,
   photoUniforms.uReal.value = real ? 1 : 0;
   photoUniforms.uSkins.value = real?.skins.uSkins.value ?? null;
   photoUniforms.uBumps.value = real?.skins.uBumps.value ?? null;
+  photoUniforms.uGrainBake.value = real?.grain ?? null;
+  photoUniforms.uWearBake.value = real?.wear ?? null;
+  photoUniforms.uHasBake.value = Boolean(real?.grain && real?.wear);
+  // Three prefilters the high dynamic range panorama for roughness-dependent reflections.
+  scene.environment = real?.probe ?? null;
   const solids = new Solids();
   const maps = drawMaps();
-  const sky = makeSky(scene, quality.shadowSize, quality.isRich, real?.sky);
+  const sky = makeSky(scene, quality.shadowSize, quality.isRich, real?.sky, real?.daylight);
   const materials = makeBuildingMaterials(); // after the sky, which changes how materials are lit
   sky.uniforms.uSnow.value = season === "winter" ? 1 : 0;
   sky.uniforms.uAutumn.value = season === "autumn" ? 1 : 0;
@@ -126,7 +134,7 @@ export function makeIsland(scene: THREE.Scene, quality: Quality, season: Season,
 
   /** Small things on your island, which nobody sees from across the sea. */
   const details: THREE.Object3D[] = [];
-  build((b) => buildVillage(b, maps));
+  build((b) => buildVillage(b, maps, !!real?.spring));
   // Trodden ground round the camp fire, so that no grass grows through it
   const camp = findFire("home")!;
   for (let k = 0; k < 6; k++) maps.clear(camp.x, camp.z, 7.4, 3.6, (k * Math.PI) / 6);
@@ -144,6 +152,7 @@ export function makeIsland(scene: THREE.Scene, quality: Quality, season: Season,
   sails.rotation.y = facing;
 
   const { x, z } = PLACES.pier;
+  if (real) maps.clear(x, z + 2.3, 3.3, 9.4, 0);
   const boats = [
     { at: [x - 3.2, z + 17], yaw: 0.06, colors: ["#d9483b", "#fbf5ea"], hasSail: true },
     { at: [x + 3.3, z + 21], yaw: -0.08, colors: ["#4f8fb0", "#ffe08a"], hasSail: false },
@@ -173,8 +182,10 @@ export function makeIsland(scene: THREE.Scene, quality: Quality, season: Season,
   const villa = real && trees && buildVilla(scene, solids, sky, real, trees);
   masons?.finish(trees);
   const grass = real ? growMeadow(scene, maps, sky, real, quality.grass) : growGrass(scene, maps, sky, quality.grass);
-  const weather = makeWeather(scene, sky, season, quality.flakes);
+  const weather = makeWeather(scene, sky, season, quality.flakes, maps);
   const sea = fillSea(scene, maps, sky, quality.isRich);
+  const fountain = real && fountainWater(scene, quality.isRich, real);
+  const stones = real && shingle(scene, quality.isRich);
   const bay = real && makeBay(scene, sky, quality.isRich);
   const sailing = real && sailBoats(scene, real);
   const beam = makeBeam(scene);
@@ -203,10 +214,11 @@ export function makeIsland(scene: THREE.Scene, quality: Quality, season: Season,
   });
 
   const island: Island = {
+    contact: ground.contact,
     solids,
     sky,
     awake: awakeOf(new Set()),
-    update(time, seconds, focus, camera) {
+    update(time, seconds, focus, camera, swimSpeed = -1) {
       const { awake } = island;
       const dt = Math.max(0, Math.min(0.1, seconds - last));
       last = seconds;
@@ -215,9 +227,16 @@ export function makeIsland(scene: THREE.Scene, quality: Quality, season: Season,
       // Neither in the cottage nor under water
       const isUnderSky = focus.y < 200 && camera.position.y > 0;
       weather.update(camera, isUnderSky);
-      sea.update(focus, camera);
+      fountain?.update(seconds, camera.position);
+      stones?.update(focus);
+      sea.update(focus, camera, dt, swimSpeed);
       sailing?.update(seconds);
       const dark = sky.uniforms.uDark.value;
+      if (scene.environment) {
+        const sun = sky.uniforms.uSun.value;
+        scene.environmentRotation.y = Math.atan2(sun.z, sun.x);
+        scene.environmentIntensity = isUnderSky ? 0.26 * (1 - dark) ** 2 : 0.018;
+      }
       const flicker = 1 + 0.03 * Math.sin(seconds * 11) * Math.sin(seconds * 3.7);
       materials.glow.emissiveIntensity = dark * 1.15 * flicker;
       const lit = lamps.filter((lamp) => !lamp.wakes || lamp.wakes(awake));
@@ -276,9 +295,14 @@ export function makeIsland(scene: THREE.Scene, quality: Quality, season: Season,
       }
       halos.material.map?.dispose();
       lights.forEach((light) => { light.removeFromParent(); light.dispose(); });
+      scene.environment = null;
+      photoUniforms.uGrainBake.value = photoUniforms.uWearBake.value = null;
+      photoUniforms.uHasBake.value = false;
       materials.plain.dispose();
       materials.glow.dispose();
       worlds.forEach((part) => part.dispose());
+      fountain?.dispose();
+      stones?.dispose();
       bay?.dispose();
       sailing?.dispose();
       villa?.dispose();

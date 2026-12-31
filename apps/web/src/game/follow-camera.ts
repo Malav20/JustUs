@@ -30,6 +30,7 @@ export class FollowCamera {
   yaw = 0;
   pitch = 0.24;
   distance = 4.8;
+  private clearancePitch = 0;
   private shownDistance = 4.8;
   private restedFor = 0;
   private readonly target = new THREE.Vector3();
@@ -62,6 +63,7 @@ export class FollowCamera {
   /** Jump to the animal instead of gliding there. */
   reset(yaw: number) {
     this.yaw = yaw;
+    this.clearancePitch = 0;
     this.hasTarget = false;
   }
 
@@ -119,12 +121,38 @@ export class FollowCamera {
 
     const share = this.makeRoom(dt, walker);
     const yaw = this.yaw + this.faceTurn * share, pitch = this.pitch + (0.1 - this.pitch) * share;
-    const flat = Math.cos(pitch);
-    this.back.set(-Math.sin(yaw) * flat, Math.sin(pitch), -Math.cos(yaw) * flat);
+    const aim = (angle: number) => this.back.set(-Math.sin(yaw) * Math.cos(angle), Math.sin(angle), -Math.cos(yaw) * Math.cos(angle));
     const wanted = this.distance + (this.rideMetres * Math.max(0.6, this.distance / 4.8) - this.distance) * this.rideShare;
-    const free = this.freeDistance(wanted + (this.faceMetres - wanted) * share);
+    const reach = wanted + (this.faceMetres - wanted) * share;
+    // When backing into a wall, lift the camera above the spine before zooming
+    // into the head. Keep the compass heading and the player's pitch preference.
+    const safe = Math.min(reach, 2.18 * walker.size);
+    this.clearancePitch *= Math.exp(-4 * dt);
+    // Probe from the requested angle each time. Starting from the slowly
+    // receding correction makes a stationary view bob against the same wall.
+    aim(pitch);
+    let free = this.freeDistance(reach);
+    if (!walker.isDiving && !ride && !this.focus && free < safe) {
+      let best = pitch;
+      for (let trial = pitch; trial < 1.49 && free < safe;) {
+        trial = Math.min(1.49, trial + 0.095);
+        aim(trial);
+        const available = this.freeDistance(reach);
+        if (available > free) {
+          free = available;
+          best = trial;
+        }
+      }
+      this.clearancePitch = Math.max(0, best - pitch);
+      aim(best);
+    } else if (this.clearancePitch > 0.001) {
+      aim(Math.min(1.49, pitch + this.clearancePitch));
+      free = this.freeDistance(reach);
+    } else this.clearancePitch = 0;
+
     // Closer at once, so that no wall is ever in between; further away gently
     this.shownDistance = !this.hasTarget || free < this.shownDistance ? free : this.shownDistance + (free - this.shownDistance) * (1 - Math.exp(-4 * dt));
+    if (this.clearancePitch > 0) this.shownDistance = Math.max(this.shownDistance, Math.min(free, safe));
     this.hasTarget = true;
 
     const { position } = this.camera;
@@ -174,8 +202,8 @@ export class FollowCamera {
 
   /** How far back the view is clear. */
   private freeDistance(wanted: number): number {
-    const step = 0.2;
-    for (let d = 0.5; d < wanted; d += step) {
+    const step = 0.14;
+    for (let d = 0.26; d < wanted; d += step) {
       const x = this.target.x + this.back.x * d, y = this.target.y + this.back.y * d, z = this.target.z + this.back.z * d;
       // Over a bump it rises by itself, but a cliff stops it
       if (this.solids.contains(x, y, z, 0.16) || groundHeight(x, z) > y + 1.3) return Math.max(0.6, d - step);

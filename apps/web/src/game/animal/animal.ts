@@ -28,6 +28,9 @@ export interface Motion {
   turning: number;
   isInAir: boolean;
   verticalSpeed: number;
+  /** Compression before takeoff, and actual travel after collision response. */
+  preload?: number;
+  groundSpeed?: number;
   pose: PoseName;
   /** Where to look, from straight ahead. */
   lookYaw: number;

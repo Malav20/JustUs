@@ -2,7 +2,6 @@
 // recorded movements; where it looks, how it leans and what its tail does is put on top here.
 
 import * as THREE from "three";
-import { TAIL_BONES } from "../skeleton";
 import type { Move, RealModel } from "./model";
 import { reachFor } from "./reach";
 
@@ -48,6 +47,12 @@ export class Mover {
 
   private readonly legs: { upper: number; lower: number; paw: number; toe: number; /** How far the ground is above where the body thinks it is. */ rise: number; /** The spot in the world that the paw stands on, while it stands. */ spot: THREE.Vector3; isHeld: boolean; /** How far that is from where its step would have it. */ off: THREE.Vector3 }[];
   private sunk = 0;
+  pitch = 0;
+  earBias = 0;
+  counterTurn = 0;
+  tailHold = 0;
+  readonly front = new Vector3();
+  readonly hind = new Vector3();
 
   // Scratch, so that no frame allocates anything
   private readonly q = new Quaternion();
@@ -69,8 +74,9 @@ export class Mover {
     this.tail = this.at.tail0;
     this.legs = LEGS.map((leg) => ({ upper: this.at[`${leg}Upper`], lower: this.at[`${leg}Lower`], paw: this.at[`${leg}Paw`], toe: this.at[`${leg}Toe`], rise: 0, spot: new Vector3(), isHeld: false, off: new Vector3() }));
     this.clearance = model.species === "dog" ? 0.06 : 0.032;
-    for (let i = 0; i < TAIL_BONES; i++) {
-      const here = Math.min(i, TAIL_BONES - 2); // the last one goes on like the one before
+    const count = joints.length - this.tail;
+    for (let i = 0; i < count; i++) {
+      const here = Math.min(i, count - 2); // the last one goes on like the one before
       const way = point(this.tail + here + 1).sub(point(this.tail + here));
       this.tailStep.push(way.length());
       this.tailRest.push(new Quaternion().setFromUnitVectors(way.normalize(), BACK));
@@ -144,7 +150,14 @@ export class Mover {
         const toe = this.place[leg.toe];
         this.v.set(toe.x * size, 0, toe.z * size).applyQuaternion(body.quaternion).add(body.position);
         rise = (floor(this.v.x, this.v.z) - this.v.y) / size;
-        if (!(Math.abs(rise) < REACH)) rise = 0;
+        // During swing, clear the next stair before the toe crosses its edge.
+        if (!leg.isHeld && share > 0.8 && toe.y > this.clearance) {
+          this.w.set(0, 0, Math.min(0.13, toe.y) * size).applyQuaternion(body.quaternion);
+          const ahead = (floor(this.v.x + this.w.x, this.v.z + this.w.z) - this.v.y - this.w.y) / size;
+          if (ahead > rise + 0.055 && ahead <= 0.37) rise = ahead;
+        }
+        if (rise > REACH && rise <= 0.37) rise = REACH;
+        else if (Math.abs(rise) > REACH) rise = 0;
       }
       leg.rise += (rise * share - leg.rise) * (1 - Math.exp(-18 * dt));
       lowest = Math.min(lowest, leg.rise);
@@ -187,10 +200,12 @@ export class Mover {
   /** The paws go to the ground, however the body above them moves. */
   private plant(lift: number) {
     const { place, world, bones, model: { joints } } = this;
-    for (const { upper, lower, paw, toe, rise, off: aside } of this.legs) {
+    for (let i = 0; i < this.legs.length; i++) {
+      const { upper, lower, paw, toe, rise, off: aside } = this.legs[i];
+      const flight = i < 2 ? this.front : this.hind;
       const off = rise - this.sunk;
-      if (Math.abs(off) < 5e-4 && Math.abs(lift) < 5e-4 && aside.lengthSq() < 1e-7) continue;
-      const goal = this.v.copy(place[paw]).addScaledVector(this.up, off).add(aside);
+      if (Math.abs(off) < 5e-4 && Math.abs(lift) < 5e-4 && aside.lengthSq() + flight.lengthSq() < 1e-7) continue;
+      const goal = this.v.copy(place[paw]).addScaledVector(this.up, off).add(aside).add(flight);
       goal.y -= lift;
       reachFor(goal, place[upper], place[lower], place[paw], world[upper], world[lower]);
       // The paw itself keeps the way it points
@@ -216,7 +231,7 @@ export class Mover {
         world[i].copy(world[parent]).multiply(bone);
       }
       // Turned on top of that, as seen from the front of the animal
-      if (i === at.hips) this.turn(i, 0, 0, p.roll);
+      if (i === at.hips) this.turn(i, this.pitch, 0, p.roll);
       else if (i === at.spine1 || i === at.spine2 || i === at.chest) this.turn(i, i === at.chest ? p.breath : 0, p.side / 3, p.twist / 3);
       else if (i === at.neck) this.turn(i, p.neckPitch, p.neckYaw, p.headRoll * 0.4);
       else if (i === at.head) this.turn(i, p.headPitch - p.neckPitch, p.headYaw - p.neckYaw, p.headRoll * 0.6);
@@ -225,7 +240,11 @@ export class Mover {
     }
     stand?.();
     this.plant(p.lift);
-    this.placeTail(p, time, wag);
+    // Cub tails are part of the Blender action. Add steering at the base,
+    // preserving the travelling bend and timing of the rest of the chain.
+    if (moved > this.tail && this.tailHold < 0.01) {
+      this.turn(this.tail, 0, this.counterTurn, 0);
+    } else this.placeTail(p, time, wag);
   }
 
   private turn(i: number, pitch: number, yaw: number, roll: number) {
@@ -242,6 +261,7 @@ export class Mover {
   }
 
   private ear(i: number, back: number, side: number) {
+    back += this.earBias * side;
     if (this.model.species === "dog") this.euler.set(0, back * 0.25 * side, back * 0.6 * side);
     else this.euler.set(-back * 0.7, back * 0.45 * side, -back * 0.35 * side);
     this.bones[i].quaternion.multiply(this.q.setFromEuler(this.euler));
@@ -252,7 +272,7 @@ export class Mover {
     // Behind the hips, whichever way they point
     this.v.set(0, 0, 1).applyQuaternion(world[0]);
     const heading = Math.hypot(this.v.x, this.v.z) > 0.2 ? Math.atan2(this.v.x, this.v.z) : 0;
-    for (let i = 0; i < TAIL_BONES; i++) {
+    for (let i = 0; i < this.tailStep.length; i++) {
       const bone = this.tail + i;
       const { parent } = joints[bone];
       place[bone].copy(this.offset[bone]).applyQuaternion(world[parent]).add(place[parent]);

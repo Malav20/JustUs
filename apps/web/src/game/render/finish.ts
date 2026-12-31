@@ -17,7 +17,9 @@ const FINISH = /* glsl */ `
   uniform float toneMappingExposure0;
   #define toneMappingExposure toneMappingExposure0
   ${DEPTH_SHADER}
-  ${TONE_CURVE}
+  ${THREE.ShaderChunk.tonemapping_pars_fragment
+    .replace("uniform float toneMappingExposure;", "")
+    .replace("vec3 CustomToneMapping( vec3 color ) { return color; }", TONE_CURVE)}
   /** The four nearest pixels of the smaller picture, but only those of the same thing. */
   float contactAt(float metres) {
     vec2 spot = vUv * uContactSize - 0.5, base = floor(spot), f = spot - base;
@@ -32,32 +34,54 @@ const FINISH = /* glsl */ `
     }
     return sum / all;
   }
+  // Estimate one short diffuse bounce from nearby visible surfaces in view space.
+  vec3 bounce(vec3 p, vec3 n, float metres) {
+    vec3 sum = vec3(0.0);
+    vec2 ray = vec2(1.0, 0.0);
+    for (int i = 0; i < 7; ++i) {
+      vec2 at = vUv + ray * ((0.045 + float(i) * 0.039) / metres) / uLens.zw;
+      ray = mat2(-0.73737, 0.67549, -0.67549, -0.73737) * ray;
+      if (any(lessThan(at, vec2(0.0))) || any(greaterThan(at, vec2(1.0)))) continue;
+      vec3 delta = spotAt(at, metresAt(at)) - p;
+      float d = max(0.001, length(delta));
+      float weight = max(0.0, dot(n, delta) / d - 0.06) * (1.0 - smoothstep(0.18, 0.88, d));
+      sum += min(texture2D(uPicture, at).rgb, vec3(1.8)) * weight;
+    }
+    return sum * (0.065 * (1.0 - smoothstep(15.0, 25.0, metres)));
+  }
   void main() {
     vec3 color = max(texture2D(uPicture, vUv).rgb, vec3(0.0));
     float metres = metresAt(vUv);
     if (uShares.x > 0.0) {
+      vec3 p = spotAt(vUv, metres);
+      vec3 n = normalize(cross(dFdx(p), dFdy(p)));
       float open = mix(1.0, contactAt(metres), uShares.x);
       // Things in the sun or lit by a lamp lose less than those in the shade, and light that
       // bounces about in a corner takes on its colour
       float light = dot(color, vec3(0.2126, 0.7152, 0.0722));
       open = mix(open, 1.0, clamp(light * 0.32, 0.0, 0.6));
-      vec3 tint = clamp(color / max(light, 0.001), 0.0, 1.6);
-      color *= mix(vec3(open), vec3(1.0), 0.0) + (1.0 - open) * open * 0.35 * tint;
+      vec3 tint = clamp(color / (light + 0.055), 0.0, 1.6);
+      color *= open;
+      if (metres < 25.0) color += bounce(p, n, metres) * tint * uShares.x;
     }
     if (uSunAt.z > 0.0) {
       // Beams: how much bright sky lies between here and the sun
       vec2 way = (uSunAt.xy - vUv) / 14.0;
       float start = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
       float sum = 0.0;
-      for (int i = 0; i < 14; i++) sum += step(uLens.y * 0.97, metresAt(vUv + way * (float(i) + start)));
+      for (int i = 0; i < 14; i++) {
+        vec2 at = vUv + way * (float(i) + start);
+        if (any(greaterThan(abs(at - 0.5), vec2(0.5)))) break;
+        sum += step(uLens.y * 0.97, metresAt(at)) * exp(-float(i) * 0.055);
+      }
       vec2 off = (uSunAt.xy - vUv) * vec2(uLens.z / uLens.w, 1.0);
-      color += uBeam * sum / 14.0 * exp(-dot(off, off) * 2.6) * uSunAt.z * uShares.z;
+      color += uBeam * sum / 10.0 * (1.0 - exp(-metres * 0.16)) * exp(-dot(off, off) * 2.6) * uSunAt.z * uShares.z;
     }
     color += texture2D(uGlow, vUv).rgb * uShares.y;
     color = CustomToneMapping(color);
     // Nights a little cooler and softer, days a little warmer in the light
     float light = dot(color, vec3(0.2126, 0.7152, 0.0722));
-    color = mix(color, mix(vec3(light), color, 1.06) * mix(vec3(0.985, 0.995, 1.02), vec3(1.02, 1.0, 0.975), light), 1.0 - uShares.w * 0.6);
+    color = mix(color, mix(vec3(light), color, 0.90) * mix(vec3(0.985, 0.995, 1.02), vec3(1.02, 1.0, 0.975), light), 1.0 - uShares.w * 0.6);
     vec2 corner = vUv - 0.5;
     color *= 1.0 - 0.3 * pow(dot(corner, corner) * 1.75, 2.0);
     gl_FragColor = vec4(color, 1.0);
@@ -89,7 +113,7 @@ export class Finish {
     uniforms.uContactSize.value.set(image.width, image.height);
     setLens(uniforms.uLens.value, uniforms.uShift.value, camera);
     const isUnderSky = mood.w < 0.5 && camera.position.y < 190;
-    uniforms.uShares.value.set(from.contactShare, 0.32 + 0.3 * mood.z, 1, mood.z);
+    uniforms.uShares.value.set(from.contactShare, 0.21 + 0.3 * mood.z, 1, mood.z);
     // Where the sun is on the screen. Beams come with a low sun, and fade before it leaves the picture
     const { sun } = this;
     sun.copy(AIR.uAirSun.value).multiplyScalar(400).add(camera.position).project(camera);

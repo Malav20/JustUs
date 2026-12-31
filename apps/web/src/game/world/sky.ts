@@ -19,9 +19,10 @@ export interface Sky {
 }
 
 /** photo is the sky of real/assets.ts, or nothing for the one that is drawn. */
-export function makeSky(scene: THREE.Scene, shadowSize = 2048, isRich = true, photo: THREE.Texture | null = null): Sky {
+export function makeSky(scene: THREE.Scene, shadowSize = 2048, isRich = true, photo: THREE.Texture | null = null, daylight: THREE.Texture | null = null): Sky {
   installAir();
   AIR.uAirPhoto.value = photo;
+  AIR.uDayPhoto.value = daylight;
   AIR.uAirGold.value = 0;
   smoothShadows();
   const uniforms = {
@@ -50,8 +51,8 @@ export function makeSky(scene: THREE.Scene, shadowSize = 2048, isRich = true, ph
     return sun;
   };
   const sun = makeSun(shadowSize, NEAR_REACH);
-  sun.shadow.bias = -0.0004;
-  sun.shadow.normalBias = 0.03;
+  sun.shadow.bias = -0.00016;
+  sun.shadow.normalBias = 0.016;
   sun.shadow.radius = 1.4; // the distance between samples, in pixels of the shadow
   // Drawn only now and then, because everything that far away hardly moves
   const farSun = makeSun(2048, FAR_REACH);
@@ -88,6 +89,7 @@ export function makeSky(scene: THREE.Scene, shadowSize = 2048, isRich = true, ph
       const gold = photo ? goldAt(time) : 0;
       gild(light, gold);
       AIR.uAirGold.value = gold;
+      AIR.uDayShare.value = daylight ? 0.83 * THREE.MathUtils.smoothstep(uniforms.uSun.value.y, 0.08, 0.32) : 0;
       const angle = (time - 0.25) * Math.PI * 2;
       uniforms.uSun.value.set(Math.cos(angle), Math.sin(angle) * 0.92, 0.42).normalize();
       // Light comes from the sun by day and the moon by night, and never quite level
@@ -141,7 +143,8 @@ export function makeSky(scene: THREE.Scene, shadowSize = 2048, isRich = true, ph
       dome.position.copy(camera.position);
     },
     dispose() {
-      AIR.uAirPhoto.value = null;
+      AIR.uAirPhoto.value = AIR.uDayPhoto.value = null;
+      AIR.uDayShare.value = 0;
       AIR.uAirGold.value = 0;
       dome.removeFromParent();
       dome.geometry.dispose();

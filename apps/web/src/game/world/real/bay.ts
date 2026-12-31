@@ -10,7 +10,7 @@ const FROM = -4, TO = 176;
 const SHORE_AT = 590, WIDE = 265;
 /** Where the peaks are, how high and how broad. In the evening the sun goes down right of the highest. */
 const PEAKS = [[141, 205, 9], [127, 118, 9], [152, 104, 7], [112, 60, 10], [165, 42, 9], [90, 62, 12], [50, 185, 9], [36, 120, 9], [64, 112, 10], [18, 74, 10]] as const;
-const TOWNS = [{ at: 128, wide: 17, houses: 270 }, { at: 58, wide: 17, houses: 190 }];
+const TOWNS = [{ at: 128, wide: 17, houses: 165 }, { at: 58, wide: 17, houses: 125 }];
 
 const shoreAt = (deg: number) => SHORE_AT + 46 * (noise(deg / 7 + 3, 1.5) - 0.5) + 14 * (noise(deg / 1.6, 8.5) - 0.5);
 const crag = (x: number, z: number) => 1 - Math.abs(2 * noise(x, z) - 1);
@@ -73,7 +73,7 @@ export function makeBay(scene: THREE.Scene, sky: Sky, isRich: boolean): Bay {
         float green = smoothstep(0.5, 0.78, flatness + 0.35 * (grainy.g - 0.5)) * smoothstep(150.0, 60.0, vSpot.y + 40.0 * finer.b);
         diffuseColor.rgb = mix(rock, scrub, green);
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.9, 1.0), uSnow * smoothstep(0.45, 0.7, flatness + 0.2 * finer.g));`)
-      .replace("#include <fog_fragment>", haze(0.9, 0.66));
+      .replace("#include <fog_fragment>", haze(0.64, 0.51));
   };
   const mountains = new THREE.Mesh(shape, stone);
 
@@ -109,7 +109,7 @@ export function makeBay(scene: THREE.Scene, sky: Sky, isRich: boolean): Bay {
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.88, 0.91, 1.0), tiled * uSnow * 0.9);
         float isLit = step(0.45, fract(sin(dot(floor(cell), vec2(12.9, 78.2)) + vLuck * 91.0) * 43758.5));`)
       .replace("#include <emissivemap_fragment>", "totalEmissiveRadiance += vec3(1.5, 0.8, 0.3) * window * isLit * smoothstep(0.3, 0.9, uDark);")
-      .replace("#include <fog_fragment>", haze(0.5, 0.42));
+      .replace("#include <fog_fragment>", haze(0.61, 0.49));
   };
   const random = randomFrom(77);
   const paints = ["#e9d3ae", "#e2b088", "#d9a583", "#f0e2c8", "#dcb573", "#cf9c88", "#e8c9a0", "#d3b596", "#efe6d6", "#e6d8bf"].map((color) => new THREE.Color(color).multiplyScalar(1.5));
@@ -136,18 +136,18 @@ export function makeBay(scene: THREE.Scene, sky: Sky, isRich: boolean): Bay {
       const [w, h, d] = [7 + random() * 8, 5.5 + Math.floor(random() ** 1.3 * 4) * 2.7 - (row > 4 ? 2 : 0), 7.5 + random() * 3.5];
       const [turn, isSide, kind, color] = [(random() - 0.5) * 0.24, random() < 0.32, random(), paints[Math.floor(random() * paints.length)].clone().multiplyScalar(0.82 + random() * 0.3)];
       const [x, z] = [Math.cos(a) * r, Math.sin(a) * r];
-      if (built.some(([bx, bz]) => Math.hypot(bx - x, bz - z) < 7.6)) continue;
+      if (built.some(([bx, bz]) => Math.hypot(bx - x, bz - z) < 10.3)) continue;
       built.push([x, z]);
       found[kind < 0.42 ? 0 : kind < 0.76 ? 1 : 2].push({ matrix: stand(deg, r, [w, h + 3, d], turn + (isSide ? Math.PI / 2 : 0), 3), color });
     }
-    for (let k = 0; k < count * (isRich ? 1.1 : 0.16); k++) {
+    for (let k = 0; k < count * (isRich ? 2.1 : 0.38); k++) {
       const deg = at + (random() + random() - 1) * wide * 1.25, r = shoreAt(deg) + 8 + random() ** 0.8 * 80, isSlim = random() < 0.35;
       const size = isSlim ? [0.9 + random() * 0.5, 3.6 + random() * 2.6, 0.9 + random() * 0.5] : [1.7 + random() * 1.7, 1.7 + random() * 1.4, 1.7 + random() * 1.7];
-      greens[isSlim ? 1 : 0].push({ matrix: stand(deg, r, size, random() * 6, 0.5), color: new THREE.Color("#4a5a30").lerp(new THREE.Color("#7c7f48"), random()).multiplyScalar(0.7) });
+      greens[isSlim ? 1 : 0].push({ matrix: stand(deg, r, size, random() * 6, 1.15), color: new THREE.Color("#4a5a30").lerp(new THREE.Color("#7c7f48"), random()).multiplyScalar(0.7) });
     }
   }
   const leafy = new THREE.MeshStandardMaterial({ roughness: 1 });
-  leafy.onBeforeCompile = (shader) => { shader.fragmentShader = shader.fragmentShader.replace("#include <fog_fragment>", haze(0.55, 0.42)); };
+  leafy.onBeforeCompile = (shader) => { shader.fragmentShader = shader.fragmentShader.replace("#include <fog_fragment>", haze(0.63, 0.50)); };
   leafy.customProgramCacheKey = () => "greens across the bay";
   const towns = [...houses.map((shape, i) => ({ shape, list: found[i], material: walls })), ...greens.map((list, i) => ({ shape: greenShape(i > 0, isRich), list, material: leafy }))].map(({ shape, list, material }) => {
     const mesh = new THREE.InstancedMesh(shape, material, list.length);

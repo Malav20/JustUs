@@ -15,16 +15,19 @@ const SPEED_SHARE = 0.86;
 
 const SHAPES: Record<string, (b: Builder) => void> = {
   cake(b) {
-    b.tube(0, 0, 0, 1, 1, 0.08, "#d8c3a0", {}, 24);
-    const layers = [[0.88, "#fff3df", "#f7a9bb"], [0.62, "#ffd9e2", "#fff3df"], [0.36, "#fff3df", "#f7a9bb"]] as const;
-    layers.forEach(([radius, color, cream], i) => {
-      b.tube(0, 0.08 + i * 0.36, 0, radius, radius, 0.34, color, {}, 24);
-      for (let k = 0; k < 14 - i * 4; k++) {
-        const a = (k / (14 - i * 4)) * Math.PI * 2;
-        b.ball(Math.cos(a) * radius * 0.93, 0.44 + i * 0.36, Math.sin(a) * radius * 0.93, 0.08, cream);
+    // A tiered berry cake on a wooden carrying board with handles for two.
+    for (const z of [-0.24, 0.24]) b.box(0, 0, z, 2.12, 0.082, 0.085, "#745037");
+    for (let i = -3; i <= 3; i++) b.box(i * 0.143, 0.082, 0, 0.141, 0.047, 0.93, i % 2 ? "#a17c53" : "#98714b");
+    b.tube(0, 0.129, 0, 0.43, 0.46, 0.038, "#e2d7c5", {}, 40);
+    for (let i = 0; i < 3; i++) {
+      const radius = 0.39 - i * 0.099, y = 0.167 + i * 0.177;
+      b.tube(0, y, 0, radius, radius - 0.004, 0.177, "#ede1c8", {}, 44);
+      for (const h of [0.01, 0.166]) b.shape(new THREE.TorusGeometry(radius - 0.005, 0.011, 6, 44).rotateX(Math.PI / 2), 0, y + h, 0, "#fff2d9");
+      for (let k = 0; k < 8; k++) {
+        const a = i * 2.35 + k * 0.115, r = radius - 0.051 + 0.021 * Math.sin(2 * k);
+        b.ball(Math.cos(a) * r, y + 0.195, Math.sin(a) * r, 0.026, k % 3 ? "#942636" : "#35313e", [1, 1.12, 1]);
       }
-    });
-    b.ball(0, 1.24, 0, 0.12, "#e0303f");
+    }
   },
   log(b) {
     b.tube(0, 0.36 - 1.4, 0, 0.36, 0.4, 2.8, "#7d5a3c", { roll: Math.PI / 2 }, 11);

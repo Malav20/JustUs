@@ -135,6 +135,13 @@ export function shellMaterial(sky: Sky, real: RealWorld): THREE.MeshStandardMate
         }
         bool isGlass = stuff == ${STUFF.glass};
         diffuseColor.rgb = photo * vTint.rgb;
+        if (stuff == 6) {
+          // Fine grain and patches of sun-bleached paint on shutters and doors.
+          float fibre = texture(uSkins, vec3(vOn * vec2(2.3, 0.18), 4.0)).g;
+          float wear = texture(uSkins, vec3(vOn * 0.42, 0.0)).r;
+          diffuseColor.rgb *= 0.63 + 0.45 * fibre + 0.52 * wear;
+          diffuseColor.rgb += vec3(0.052, 0.037, 0.022) * smoothstep(0.38, 0.68, wear);
+        }
         if (stuff == ${STUFF.plaster}) {
           // Rain runs down under the roof and splashes up from the ground, and both leave marks
           float streaks = texture(uSkins, vec3(vOn.x * 0.9, vOn.y * 0.07, ${STUFF.plaster}.0)).g;

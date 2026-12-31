@@ -98,7 +98,15 @@ function paintCloth(): THREE.CanvasTexture {
   const [low, high] = [at(0.3), at(0.355)];
   g.fillStyle = DEEP;
   g.fillRect(0, high - 14, w, 14);
-  for (let i = 0; i < GORES * 2; i++) {
+  if (realLook.isOn) {
+    g.fillRect(0, low, w, 5);
+    g.save();
+    g.lineWidth = 1.5;
+    g.strokeStyle = "rgba(253,239,207,0.65)";
+    g.setLineDash([5, 3]);
+    for (const row of [high - 11, high - 3, low + 2]) g.strokeRect(0, row, w, 0.25);
+    g.restore();
+  } else for (let i = 0; i < GORES * 2; i++) {
     g.beginPath();
     g.moveTo((i * gore) / 2, high);
     g.lineTo(((i + 0.5) * gore) / 2, low);
@@ -106,7 +114,7 @@ function paintCloth(): THREE.CanvasTexture {
     g.fill();
   }
   // A heart on either side, on a cream moon
-  for (const u of [0.25, 0.75]) {
+  if (!realLook.isOn) for (const u of [0.25, 0.75]) {
     const [x, y] = [u * w, at(0.6)];
     const [sx, sy] = [w / (Math.PI * 2 * WIDEST), h / (TOP - MOUTH) * 0.92]; // pixels for each metre
     g.save();
@@ -230,7 +238,7 @@ function buildBasket(b: Builder) {
   for (const [sx, sz, tx, tz] of [[-1, 1, 1, 1], [1, -1, -1, -1], [1, 1, 1, -1], [-1, -1, -1, 1]]) {
     const near = (s: number, up: number) => s * (corner + (0.42 - corner) * ((up - high) / (2.42 - high)));
     // High enough that nobody who looks from behind has them before their eyes
-    b.bunting([near(sx, PENNANTS), PENNANTS, near(sz, PENNANTS)], [near(tx, PENNANTS), PENNANTS, near(tz, PENNANTS)], flags);
+    if (!realLook.isOn) b.bunting([near(sx, PENNANTS), PENNANTS, near(sz, PENNANTS)], [near(tx, PENNANTS), PENNANTS, near(tz, PENNANTS)], flags);
   }
   // A small lantern on a hook
   b.box(half - 0.24, 1.36, half - 0.24, 0.16, 0.2, 0.16, "#ffe2a6", { glows: true });

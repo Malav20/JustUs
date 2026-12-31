@@ -47,6 +47,21 @@ export const HOLD: Partial<Record<MoveName, [from: number, to: number]>> = { str
 export const TAKES: Partial<Record<MoveName, number>> = { sit: 0.6, paw: 0.6, lie: 0.95, nap: 1.1, stretch: 0.55, crouch: 0.3, eat: 0.5, swim: 0.4 };
 export const GET_UP = 0.42;
 
+/** Continuous leg targets through takeoff, suspension and the front-paw catch. */
+export function jumpShape(vertical: number, speed: number) {
+  const bound = ramp(0.35, 3.4, speed);
+  const rising = ramp(-4.8, 4.8, vertical);
+  const tuck = 1 - ramp(0.3, 5.8, Math.abs(vertical));
+  const catchFront = 1 - ramp(-5.8, -0.4, vertical);
+  return {
+    rising,
+    frontUp: tuck * (0.11 - 0.055 * bound) - 0.035 * catchFront,
+    frontForward: 0.085 * bound * tuck + 0.045 * catchFront - 0.045 * (1 - bound) * tuck,
+    hindUp: 0.095 * (1 - ramp(0, 5, vertical)) * (1 - 0.72 * catchFront),
+    hindForward: 0.09 * tuck - 0.09 * bound * rising,
+  };
+}
+
 /** Back and forth between two moments, slowly around each end. */
 export function holdAt([from, to]: [number, number], time: number): number {
   return from + (to - from) * (0.5 - 0.5 * Math.cos((time * Math.PI) / (to - from) / 1.6));

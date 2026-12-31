@@ -75,7 +75,7 @@ export class Physics implements LooseThings {
   add(shape: LooseShape, material: MaterialId, x: number, y: number, z: number, yaw = 0, isLying = false): Loose {
     const { R, world } = this;
     const { density } = MATERIALS[material];
-    const body = world.createRigidBody(R.RigidBodyDesc.dynamic().setTranslation(x, y, z).setRotation(turned(yaw, isLying)).setCcdEnabled(shape.kind === "ball"));
+    const body = world.createRigidBody(R.RigidBodyDesc.dynamic().setTranslation(x, y, z).setRotation(turned(yaw, isLying)).setCcdEnabled(true));
     const desc = shape.kind === "ball" ? R.ColliderDesc.ball(shape.radius)
       : shape.kind === "tube" ? R.ColliderDesc.roundCylinder(shape.height / 2 - 0.02, shape.radius - 0.02, 0.02)
       : R.ColliderDesc.roundCuboid(shape.width / 2 - 0.015, shape.height / 2 - 0.015, shape.depth / 2 - 0.015, 0.015);
@@ -197,14 +197,15 @@ export class Physics implements LooseThings {
     this.seconds += dt;
     this.untilLook -= dt;
     if (this.untilLook < 0) this.lookAround();
-    for (const thing of this.loose) if (!thing.body.isSleeping()) {
-      this.float(thing, dt);
-      if (thing.shape.kind !== "box") this.resist(thing, dt);
-    }
-    // Two short steps are steadier than a long one
-    const steps = dt > 1 / 45 ? 2 : 1;
-    this.world.timestep = dt / steps;
+    // Re-evaluate buoyancy and rolling resistance at each contact step.
+    const steps = Math.ceil(dt * 60);
+    const h = dt / steps;
+    this.world.timestep = h;
     for (let i = 1; i <= steps; i++) {
+      for (const thing of this.loose) if (!thing.body.isSleeping()) {
+        this.float(thing, h);
+        if (thing.shape.kind !== "box") this.resist(thing, h);
+      }
       for (const { body, to, heading } of this.animals.values()) {
         const at = body.translation(), share = 1 / (steps - i + 1);
         body.setNextKinematicTranslation({ x: at.x + (to.x - at.x) * share, y: at.y + (to.y - at.y) * share, z: at.z + (to.z - at.z) * share });

@@ -3,7 +3,7 @@
 
 import * as THREE from "three";
 import { randomFrom } from "../../rules/random";
-import { box, type Solid, type Solids } from "../../rules/solids";
+import { box, post, type Solid, type Solids } from "../../rules/solids";
 import { groundHeight } from "../../rules/terrain";
 import type { LandMaps } from "../maps";
 import type { Sky } from "../sky";
@@ -160,6 +160,10 @@ export function buildVilla(scene: THREE.Scene, solids: Solids, sky: Sky, real: R
   // Dark cypresses behind, an old olive tree in front, bushes along the foot of the wall
   const plant = (kind: string, x: number, z: number, size: number) => {
     const [wx, wz] = toWorld(x, z);
+    if (kind !== "bush") {
+      const y = groundHeight(wx, wz);
+      foundations.push(post(wx, wz, size * (kind === "pine" ? 0.26 : 0.34), y - 0.5, y + 4.6 * size));
+    }
     trees.add(kind, wx, groundHeight(wx, wz) - 0.05, wz, size, random() * 6);
   };
   plant("pine", -7.6, -7, 1.75);

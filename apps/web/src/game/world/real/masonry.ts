@@ -47,6 +47,11 @@ export function wall(s: Shell, w: number, h: number, openings: Opening[], random
         s.face([out(a, 1), out(a, 1.24), out(b, 1.24), out(b, 1)], STUFF.cliff, tone("#e6dcc8", 1.3 + 0.3 * random()));
       }
       for (const side of [-1, 1]) for (let k = 0; k < 5; k++) s.box(x + side * (r + 0.1), y + (k + 0.5) * ((spring - y) / 5), 0.01, 0.2 + 0.05 * (k % 2), (spring - y) / 5 - 0.012, 0.1, STUFF.cliff, tone("#e6dcc8", 1.3 + 0.3 * random()));
+      // An unbroken backing behind the planks prevents seeing through the house.
+      s.box(x, y + oh / 2, -deep - 0.045, ow + 0.03, oh + 0.02, 0.04, STUFF.paint, tone("#201914"));
+      for (const height of [0.34, 1.52]) {
+        s.box(x, y + height, -deep + 0.048, ow - 0.06, 0.085, 0.024, STUFF.paint, door.clone().multiplyScalar(0.65));
+      }
       for (let k = 0; k < 8; k++) s.box(x - r + ((k + 0.5) * ow) / 8, y + oh / 2, -deep, ow / 8 - 0.012, oh, 0.07, STUFF.paint, door.clone().multiplyScalar(0.75 + 0.4 * random()));
       s.box(x, y + 0.05, 0.1, ow + 0.5, 0.12, 0.6, STUFF.cliff, STONE);
       s.box(x + r * 0.55, y + 1.05, -deep + 0.07, 0.06, 0.14, 0.08, STUFF.paint, tone("#2b2622"));

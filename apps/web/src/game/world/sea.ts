@@ -6,11 +6,12 @@ import { CLOUDS_AT } from "../render/sky-map";
 import { TILES } from "../rules/terrain";
 import { LAND_SHADER, type LandMaps } from "./maps";
 import type { Sky } from "./sky";
+import { realLook } from "./real/mode";
 import { WAVES, seaNet } from "./waves";
 
 export interface Sea {
   /** The sea goes wherever you look from, so that it never ends, and it is calm round you. */
-  update(focus: THREE.Vector3, camera: THREE.Camera): void;
+  update(focus: THREE.Vector3, camera: THREE.Camera, dt: number, swimSpeed: number): void;
   dispose(): void;
 }
 
@@ -19,9 +20,12 @@ const [north, south] = [TILES[0].z - TILES[0].size / 2, TILES[TILES.length - 1].
 export function fillSea(scene: THREE.Scene, maps: LandMaps, sky: Sky, isRich: boolean): Sea {
   const geometry = seaNet(isRich);
   const calm = { value: new THREE.Vector3() };
+  // Ripple sources stay at each stroke, even when the swimmer turns.
+  const strokes = Array.from({ length: 6 }, () => new THREE.Vector4(0, 0, 2, 0));
+  let next = 0, wait = 0;
   const material = new THREE.MeshStandardMaterial({ roughness: 0.09, transparent: true, side: THREE.DoubleSide });
   material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, maps.uniforms, { uTime: sky.uniforms.uTime, uHorizon: sky.uniforms.uHorizon, uDark: sky.uniforms.uDark, uDeep: sky.uniforms.uDeep, uSnow: sky.uniforms.uSnow, uAutumn: sky.uniforms.uAutumn, uCalm: calm });
+    Object.assign(shader.uniforms, maps.uniforms, { uTime: sky.uniforms.uTime, uHorizon: sky.uniforms.uHorizon, uDark: sky.uniforms.uDark, uDeep: sky.uniforms.uDeep, uSnow: sky.uniforms.uSnow, uAutumn: sky.uniforms.uAutumn, uCalm: calm, uStrokes: { value: strokes } });
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", /* glsl */ `#include <common>
         varying vec3 vSea; // where this water is when the sea is still
@@ -45,6 +49,7 @@ export function fillSea(scene: THREE.Scene, maps: LandMaps, sky: Sky, isRich: bo
         varying vec3 vSea;
         varying float vLift, vWild;
         uniform float uTime, uDark;
+        uniform vec4 uStrokes[6];
         uniform vec3 uHorizon, uDeep;
         ${LAND_SHADER}
         ${WAVES}
@@ -72,12 +77,30 @@ export function fillSea(scene: THREE.Scene, maps: LandMaps, sky: Sky, isRich: bo
         vec2 fineBend = vec2(ripples(at + vec2(STEP, 0.0)) - r0, ripples(at + vec2(0.0, STEP)) - r0) / STEP;
         float seaFar = length(cameraPosition - vSea);
         fineBend *= (0.32 + 0.4 * vWild) / (1.0 + seaFar * 0.012) * smoothstep(-0.02, 0.5, depth);
+        if (seaFar < 18.0 && depth > 0.02) {
+          for (int i = 0; i < 6; i++) {
+            vec4 stroke = uStrokes[i];
+            if (stroke.z >= 1.4) continue;
+            vec2 offset = at - stroke.xy;
+            float d = length(offset);
+            float delta = d - (0.12 + stroke.z * 1.32);
+            float amp = stroke.w * (1.0 - smoothstep(0.1, 1.4, stroke.z));
+            fineBend += offset / max(0.04, d) * amp * sin(delta * 34.0) * exp(-36.0 * delta * delta);
+          }
+        }
         vec3 seaNormal = normalize(vec3(-bend.x - fineBend.x, 1.0, -bend.y - fineBend.y));
         // The colour of the water itself: sand shines through where it is shallow
         float through = depth / max(0.3, toEye.y * 0.7 + 0.3);
         vec3 water = mix(vec3(0.12, 0.6, 0.55), vec3(0.022, 0.27, 0.36), smoothstep(0.15, 2.6, depth));
         water = mix(water, vec3(0.006, 0.075, 0.15), 1.0 - exp(-max(0.0, depth - 1.2) * 0.42));
         water += vec3(0.02, 0.1, 0.09) * smoothstep(0.02, 0.3, vLift) * 1.6; // light through the crests
+        if (${realLook.isOn ? "true" : "false"}) {
+          // Red light dies out first. Grazing views see a longer column of water.
+          vec3 transmission = exp(-vec3(1.15, 0.52, 0.39) * through);
+          vec3 bottom = mix(vec3(0.14, 0.24, 0.21), vec3(0.32, 0.38, 0.28), landNoise(at * 0.43));
+          water = mix(vec3(0.009, 0.052, 0.079), bottom, transmission);
+          water += vec3(0.018, 0.076, 0.064) * smoothstep(0.02, 0.31, vLift);
+        }
         // Foam: a frayed edge at the shore, lines that roll in, and a few white crests far out
         float lace = texture2D(uAirCloudMap, at * 0.16 + uTime * 0.012).b * 0.6 + texture2D(uAirCloudMap, at * 0.47 - uTime * 0.017).a * 0.4;
         float edge = smoothstep(0.2 + 0.09 * sin(uTime * 0.7 + at.x * 0.15), 0.015, depth - 0.16 * lace);
@@ -88,10 +111,17 @@ export function fillSea(scene: THREE.Scene, maps: LandMaps, sky: Sky, isRich: bo
         float breaks = smoothstep(0.52, 0.7, texture2D(uAirCloudMap, at * 0.0046 + uTime * 0.0021).r);
         float caps = smoothstep(0.15, 0.27, vLift + 0.12 * lace) * smoothstep(0.52, 0.72, lace) * vWild * breaks * 0.6;
         float foam = clamp(edge * smoothstep(0.2, 0.52, lace + edge * 0.35) + lines * 0.85 + caps, 0.0, 1.0);
+        if (${realLook.isOn ? "true" : "false"}) {
+          float bubbles = texture2D(uAirCloudMap, at * 1.85 + uTime * vec2(0.04, -0.06)).a;
+          float veil = smoothstep(0.34, 0.69, lace + (bubbles - 0.5) * 0.63);
+          float swash = 1.0 - smoothstep(0.02, 0.17, depth + 0.12 * (0.5 - lace) + 0.042 * sin(roll * 6.283));
+          foam = clamp((swash * 0.85 + lines * 0.88) * veil + caps, 0.0, 0.9);
+        }
         diffuseColor.rgb = mix(water, vec3(0.9, 0.95, 0.97), foam);
         float glance = 0.02 + 0.98 * pow(1.0 - max(0.0, dot(toEye, normalize(seaNormal + toEye * 0.12))), 5.0);
         glance = min(glance, 0.72) * (1.0 - foam);
-        diffuseColor.a = max(1.0 - exp(-through * 1.25) * 0.86, max(foam * 0.96, glance));`)
+        diffuseColor.a = max(1.0 - exp(-through * 1.25) * 0.86, max(foam * 0.96, glance));
+        if (${realLook.isOn ? "true" : "false"}) diffuseColor.a *= smoothstep(0.0, 0.074, depth);`)
       .replace("#include <roughnessmap_fragment>", "float roughnessFactor = mix(roughness + min(0.16, seaFar * 0.0011), 0.8, foam);")
       .replace("#include <normal_fragment_begin>", /* glsl */ `
         vec3 normal = normalize((viewMatrix * vec4(seaNormal, 0.0)).xyz);
@@ -102,7 +132,7 @@ export function fillSea(scene: THREE.Scene, maps: LandMaps, sky: Sky, isRich: bo
           vec3 mirrored = reflect(-toEye, normalize(mix(seaNormal, vec3(0.0, 1.0, 0.0), 0.35)));
           mirrored.y = max(0.02, abs(mirrored.y));
           mirrored = normalize(mirrored);
-          vec4 clouds = cloudsAt(mirrored, 2.5) * (1.0 - uAirGold);
+          vec4 clouds = cloudsAt(mirrored, 2.5) * (1.0 - uAirGold) * (1.0 - uDayShare);
           totalEmissiveRadiance = (airSkySoft(mirrored, 2.5) * (1.0 - clouds.a) + clouds.rgb) * glance;
           diffuseColor.rgb *= 1.0 - glance;
           if (uAirGold > 0.0) {
@@ -136,7 +166,15 @@ export function fillSea(scene: THREE.Scene, maps: LandMaps, sky: Sky, isRich: bo
   scene.add(mesh);
   mesh.frustumCulled = false;
   return {
-    update(focus, camera) {
+    update(focus, camera, dt, swimSpeed) {
+      for (const source of strokes) source.z += dt;
+      wait -= dt;
+      if (swimSpeed < 0) wait = 0;
+      else if (wait <= 0) {
+        const pace = Math.min(1, swimSpeed / 1.7);
+        strokes[next++ % strokes.length].set(focus.x, focus.z, 0, 0.055 + 0.13 * pace);
+        wait = 0.56 - 0.31 * pace;
+      }
       mesh.position.set(camera.position.x, 0, camera.position.z);
       calm.value.copy(focus);
     },

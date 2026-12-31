@@ -163,13 +163,19 @@ export function pine(low = "#4f8a4c", high = "#1f5a3a"): THREE.BufferGeometry {
 export function palm(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
   const stem = (t: number) => at(t * t * 1.3, t * 4.6 - 0.2, 0);
-  for (let i = 0; i < 9; i++) {
-    const [a, b] = [stem(i / 9), stem((i + 1) / 9)];
-    const long = a.distanceTo(b) + 0.05;
-    const ring = tubeGrain(new THREE.CylinderGeometry(0.175 - i * 0.004, 0.165 - i * 0.005, long, 9, 1, true).translate(0, long / 2, 0), 0.2, "bark", 0.8, i);
-    ring.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(THREE.Object3D.DEFAULT_UP, b.clone().sub(a).normalize())).translate(a.x, a.y, a.z);
-    parts.push(paint(ring, realLook.isOn ? "#6f604c" : "#8a6a45", realLook.isOn ? "#8a7a62" : "#b8936a", undefined, "bark"));
+  // A single curved trunk with bands left by old fronds.
+  const rings = realLook.isLight ? 30 : 78;
+  const trunk = new THREE.CylinderGeometry(0.13, 0.17, 4.6, realLook.isLight ? 10 : 16, rings, true);
+  const positions = trunk.getAttribute("position");
+  for (let i = 0; i < positions.count; i++) {
+    const t = positions.getY(i) / 4.6 + 0.5, p = stem(t);
+    const x = positions.getX(i), z = positions.getZ(i), turn = Math.atan2(z, x);
+    const ring = Math.sin(156 * t + 0.45 * Math.sin(3 * turn) + Math.sin(24 * t));
+    const flare = 1 + 0.32 * Math.exp(-t * 18) + 0.045 * ring + 0.02 * Math.cos(turn * 6 + 7 * t);
+    positions.setXYZ(i, p.x + x * flare, p.y - x * t * 0.53, z * flare);
   }
+  trunk.computeVertexNormals();
+  parts.push(paint(tubeGrain(trunk, 0.17, "bark", 0.94, 9), "#62513d", "#978066", undefined, "bark"));
   const top = stem(1), cards = new Cards();
   const [a, b, color] = [new THREE.Color(realLook.isOn ? "#3f5a2c" : "#4c9440"), new THREE.Color(realLook.isOn ? "#8a9450" : "#9ccb58"), new THREE.Color()];
   const random = randomFrom(9);

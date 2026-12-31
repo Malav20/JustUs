@@ -9,10 +9,11 @@ import { findOutfit } from "../../rules/outfits";
 import { makeOutfit } from "../../play/outfit-shapes";
 import { makeBuildingMaterials } from "../../world/builder";
 import { makeFur } from "./fur";
-import { GAITS, GET_UP, HOLD, MOVE_OF, TAKES, gaitMix, holdAt, type Gait, type MoveName } from "./gaits";
+import { GAITS, GET_UP, HOLD, MOVE_OF, TAKES, gaitMix, holdAt, jumpShape, type Gait, type MoveName } from "./gaits";
 import { leaveCoat, takeCoat, type RealModel } from "./model";
 import { LEGS, Mover, type Extra } from "./mover";
 import { bendWithNeck, makeCollar } from "./neckwear";
+import { makeWildFace } from "./wild-face";
 import { makeSkin, type RealSkin } from "./skin";
 
 export const REAL_SIZE = { cat: 1, dog: 1.3 };
@@ -20,7 +21,7 @@ export const REAL_SIZE = { cat: 1, dog: 1.3 };
 const PHOTOS = ["ginger", "golden"];
 
 /** How much deeper it lies in the water than its paws would have it. */
-const SWIMS_DEEP = { cat: 0.07, dog: 0.15 };
+const SWIMS_DEEP = { cat: 0.152, dog: 0.215 };
 
 const ease = (rate: number, dt: number) => 1 - Math.exp(-rate * dt);
 const clamp = (v: number, limit: number) => Math.max(-limit, Math.min(limit, v));
@@ -50,6 +51,9 @@ export class RealAnimal implements Creature {
   private readonly mesh: THREE.SkinnedMesh;
   private readonly fur: THREE.SkinnedMesh;
   private readonly mover: Mover;
+  private readonly mane?: THREE.SkinnedMesh;
+  private readonly head?: THREE.SkinnedMesh;
+  private readonly drag = new THREE.Vector3();
   private readonly skin: RealSkin;
   private readonly cloth = makeBuildingMaterials();
   private readonly trash: { dispose(): void }[] = [];
@@ -65,6 +69,11 @@ export class RealAnimal implements Creature {
   private takes = 1;
   private pace = 0;
   private phase = 0;
+  private paddle = 0;
+  private weightShift = 0;
+  private lastSpeed = 0;
+  private gestureTime = 0;
+  private gesture: PoseName = "stand";
   private time = Math.random() * 100;
   private wag = 0;
   private turning = 0;
@@ -87,7 +96,7 @@ export class RealAnimal implements Creature {
   constructor(readonly look: AnimalLook, private readonly model: RealModel) {
     this.coat = findCoat(look.coat);
     const { species } = this.coat;
-    this.size = REAL_SIZE[species];
+    this.size = model.rig === "lion" ? 1.23 : model.rig === "cheetah" ? 1.13 : REAL_SIZE[species];
     this.group.scale.setScalar(this.size);
     this.wanted = copyPose(POSES[species].stand);
     this.current = copyPose(this.wanted);
@@ -104,13 +113,47 @@ export class RealAnimal implements Creature {
     body.add(this.bones[0]);
     body.updateMatrixWorld(true);
     const skeleton = new THREE.Skeleton(this.bones);
-    const map = takeCoat(this.coat.id);
+    const map = takeCoat(model.wildHead ? model.rig + "-wild" : this.coat.id);
     this.skin = makeSkin(model, map, look.eyes || (PHOTOS.includes(this.coat.id) ? null : this.coat.eyes));
     this.mesh = new THREE.SkinnedMesh(model.levels[0], this.skin.material);
     this.mesh.castShadow = this.mesh.receiveShadow = true;
-    this.fur = new THREE.SkinnedMesh(model.furs[0], makeFur(species, map));
+    this.fur = new THREE.SkinnedMesh(model.furs[0], makeFur(species, map, this.skin.damp, model.rig));
     this.fur.receiveShadow = true;
-    for (const mesh of [this.mesh, this.fur]) {
+    if (model.mane) {
+      const hair = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.84, side: THREE.DoubleSide });
+      hair.onBeforeCompile = (shader) => {
+        shader.uniforms.uDrag = { value: this.drag };
+        shader.uniforms.uWet = this.skin.damp;
+        // For subpixel ribbons MSAA can extrapolate vertex colours far outside
+        // the triangle. Interpolate at a covered sample to keep the tips stable.
+        const centroid = (source: string, stage: "vertex" | "fragment") => {
+          for (const kind of ["color", "normal"] as const) {
+            const chunk = `${kind}_pars_${stage}` as const;
+            source = source.replace(`#include <${chunk}>`, THREE.ShaderChunk[chunk].replaceAll("varying ", "centroid varying "));
+          }
+          return source;
+        };
+        shader.vertexShader = centroid(shader.vertexShader, "vertex")
+          .replace("#include <common>", "#include <common>\nattribute float along;\nuniform vec3 uDrag;")
+          .replace("#include <skinning_vertex>", "#include <skinning_vertex>\ntransformed += uDrag * along * along;");
+        // Both sides of a lock carry the same outward-facing groom normal.
+        shader.fragmentShader = centroid(shader.fragmentShader, "fragment")
+          .replace("#include <common>", "#include <common>\nuniform float uWet;")
+          .replace("#include <color_fragment>", "#include <color_fragment>\ndiffuseColor.rgb *= 1.0 - 0.44 * uWet;")
+          .replace("#include <normal_fragment_begin>", "#include <normal_fragment_begin>\nnormal *= faceDirection;");
+      };
+      this.mane = new THREE.SkinnedMesh(model.mane[0], hair);
+      this.mane.castShadow = this.mane.receiveShadow = true;
+      this.trash.push(hair);
+    }
+    if (model.wildHead) {
+      const face = makeWildFace(model.rig, takeCoat("wild-faces"), this.skin, look.eyes);
+      this.head = new THREE.SkinnedMesh(model.wildHead, face);
+      this.head.castShadow = this.head.receiveShadow = true;
+      this.trash.push(face);
+    }
+    for (const mesh of [this.mesh, this.fur, this.mane, this.head]) {
+      if (!mesh) continue;
       mesh.bind(skeleton, new THREE.Matrix4());
       // So that nothing is drawn behind your back. Wide enough for every pose, a leap and a long tail
       mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.4, 0), 2);
@@ -159,6 +202,10 @@ export class RealAnimal implements Creature {
     const from = metres / Math.max(0.35, quality);
     const level = from < 6 && quality > 0.6 ? 0 : from < 18 ? 1 : 2;
     this.mesh.geometry = this.model.levels[level];
+    if (this.head && this.model.wildHead && this.model.distantHead) {
+      this.head.geometry = from < 9 ? this.model.wildHead : this.model.distantHead;
+    }
+    if (this.mane && this.model.mane) this.mane.geometry = this.model.mane[level];
     this.fur.visible = from < 22;
     this.fur.geometry = this.model.furs[quality <= 0.6 ? 3 : from < 5 ? 0 : from < 10 ? 1 : 2];
   }
@@ -170,8 +217,17 @@ export class RealAnimal implements Creature {
 
   update(dt: number, motion: Motion) {
     this.time += dt;
+    const damp = this.skin.damp;
+    if (this.mane) {
+      const sway = ease(9, dt);
+      this.drag.x += (clamp(-motion.turning * 0.006, 0.025) - this.drag.x) * sway;
+      this.drag.y += (clamp(-motion.verticalSpeed * 0.004, 0.026) - 0.026 * damp.value - this.drag.y) * sway;
+      this.drag.z += (-Math.min(0.04, motion.speed * 0.006) - this.drag.z) * sway;
+    }
+    const drying = motion.pose === "shake" ? 1.2 : 0.045;
+    damp.value += ((motion.isSwimming ? 1 : 0) - damp.value) * ease(motion.isSwimming ? 3.5 : drying, dt);
     const { coat, wanted, current, shown, extra, mover } = this;
-    const speed = motion.speed / this.size;
+    const speed = (motion.isInAir ? motion.speed : motion.groundSpeed ?? motion.speed) / this.size;
     const isStanding = motion.pose === "stand" || speed > 0.15;
     const pose = isStanding || motion.isInAir ? "stand" : motion.pose;
 
@@ -181,12 +237,30 @@ export class RealAnimal implements Creature {
     // The live part
     Object.assign(wanted, layerOf(coat.species, pose));
     if (motion.isInAir) wanted.tailLift = motion.verticalSpeed > 0 ? 0.2 : 0.65;
-    else this.lookAround(dt, motion, pose);
+    else if (motion.isSwimming) {
+      // Extend the tail behind the hips, just beneath the waterline.
+      wanted.tailLift = 0.06;
+      wanted.tailCurl = 0.012;
+      wanted.tailSway = 0.075;
+      wanted.tailSpeed = 3;
+      wanted.headPitch += 0.065;
+    } else this.lookAround(dt, motion, pose);
     blendPose(current, current, wanted, ease(motion.isInAir ? 13 : isStanding ? 9 : 5, dt));
     Object.assign(shown, current);
+    if (this.gesture !== pose) {
+      this.gesture = pose;
+      this.gestureTime = 0;
+    }
+    this.gestureTime += dt;
     this.wiggle(pose);
     const { trot, run } = this.mix;
     if (this.doing === "go") {
+      if (coat.species === "cat") {
+        const quiet = 1 - run;
+        shown.tailLift -= quiet * 0.22;
+        shown.tailSwing += quiet * (0.36 + 0.13 * Math.sin(this.time * 1.35));
+        shown.tailSweep += quiet * 0.045;
+      }
       shown.tailLift -= 0.62 * run + 0.1 * trot;
       shown.tailCurl -= 0.1 * run;
       shown.ears += 0.35 * run;
@@ -197,21 +271,35 @@ export class RealAnimal implements Creature {
     shown.neckYaw += this.turning * 0.07;
     shown.headYaw += this.turning * 0.12;
     shown.tailSwing += this.turning * 0.13;
+    mover.counterTurn = -this.turning * (this.model.rig === "cheetah" ? 0.16 : 0.11);
+    // One ear flicks toward the side of a glance while the animal is alert.
+    const flick = Math.max(0, Math.sin(this.time * 1.27)) ** 36;
+    mover.earBias = pose === "stand" ? 0.12 * this.glance + 0.19 * flick * Math.sin(19 * this.time) : 0;
     this.holdTails(dt, motion);
+    mover.tailHold = this.holding;
     this.breathe(dt, speed);
 
     this.wag += dt * shown.tailSpeed;
     for (const key of Object.keys(extra) as (keyof Extra)[]) if (key in shown) extra[key] = shown[key as keyof Pose];
     extra.breath = Math.sin(this.time * (2.1 + 5 * this.effort)) * (0.012 + 0.012 * this.effort);
+    // Acceleration shifts weight rearward, braking loads the shoulders.
+    const acceleration = dt > 0 ? (speed - this.lastSpeed) / dt : 0;
+    this.lastSpeed = speed;
+    const load = this.doing === "go" ? clamp(acceleration * 0.009, 0.075) : 0;
+    this.weightShift += (load - this.weightShift) * ease(9, dt);
+    extra.neckPitch -= this.weightShift * 0.48;
+    extra.headPitch -= this.weightShift * 0.76;
+    mover.pitch = this.weightShift;
     this.land(dt);
-    extra.lift = -this.dip;
+    extra.lift = -this.dip - (motion.preload ?? 0) * 0.058;
+    extra.neckPitch += (motion.preload ?? 0) * 0.09;
     // Landing on the front paws first, the chest goes deeper than the hips
     extra.neckPitch -= this.dip * 1.6;
     extra.headPitch -= this.dip * 0.7;
     const isFooted = !motion.isInAir && !motion.isSwimming;
     this.footing += ((isFooted ? 1 : 0) - this.footing) * ease(isFooted ? 20 : 30, dt);
     mover.feel(dt, this.group, this.mesh.geometry === this.model.levels[2] ? undefined : motion.floor, this.footing);
-    mover.apply(extra, this.time, this.wag, () => mover.hold(dt, this.group, this.turning * this.standsFor * 0.5, this.isDown));
+    mover.apply(extra, this.time, this.wag, () => mover.hold(dt, this.group, this.doing === "go" ? this.turning * this.standsFor * 0.5 : 0, this.isDown));
   }
 
   /** How many seconds a paw stays down. */
@@ -242,6 +330,7 @@ export class RealAnimal implements Creature {
       mover.keep();
       const isLanding = this.doing === "air";
       this.takes = next === "air" ? 0.13 : isLanding ? 0.16 : TAKES[next as MoveName] ?? GET_UP;
+      if (next === "go" && !isLanding && speed > 0.05) this.takes = 0.22;
       this.doing = next;
       this.since = this.arrived = 0;
     }
@@ -254,11 +343,20 @@ export class RealAnimal implements Creature {
     const steps = 1 - mix.stand;
     const stride = steps > 0.001 ? (mix.amble * moves.amble.stride + mix.walk * moves.walk.stride + mix.trot * moves.trot.stride + mix.run * moves.run.stride) / steps : moves.amble.stride;
     // Slowing down to a stop it still finishes its step
-    const rounds = Math.max(this.pace / stride, steps < 1 ? steps * 0.8 : 0);
-    this.phase = (this.phase + rounds * dt) % 1;
+    const rounds = Math.max(pace / stride, steps < 1 ? steps * 0.8 : 0);
+    if (next === "go") {
+      if (this.wasInAir && steps > 0.5) {
+        const gait = mix.run > 0.5 ? moves.run : mix.trot > 0.5 ? moves.trot : moves.walk;
+        this.phase = gait.steps!.frontL[0];
+      }
+      this.phase = (this.phase + rounds * dt) % 1;
+    }
     this.standsFor = Math.min(0.6, (mix.run > 0.5 ? 0.25 : mix.trot > 0.5 ? 0.42 : 0.6) / Math.max(0.5, rounds));
 
     mover.clear();
+    const release = Math.exp(-25 * dt);
+    mover.front.multiplyScalar(release);
+    mover.hind.multiplyScalar(release);
     if (next === "go") {
       for (const gait of GAITS) {
         const move = moves[gait];
@@ -267,16 +365,33 @@ export class RealAnimal implements Creature {
       }
       mover.add(moves.crouch, 0, this.squash, false);
     } else if (next === "air") {
-      const rising = Math.max(0, Math.min(1, 0.5 + motion.verticalSpeed / 7));
-      mover.add(moves.rise, 0, rising, false);
-      mover.add(moves.fall, 0, 1 - rising, false);
+      const { rising, frontUp, frontForward, hindUp, hindForward } = jumpShape(motion.verticalSpeed, speed);
+      const share = smooth(Math.min(1, this.since / 0.12));
+      mover.front.set(0, frontUp * share, frontForward * share);
+      mover.hind.set(0, hindUp * share, hindForward * share);
+      const ascent = 1 - Math.min(1, Math.max(0, motion.verticalSpeed / 6.5));
+      const descent = Math.min(1, Math.max(0, -motion.verticalSpeed / 6.5));
+      mover.add(moves.rise, ascent * (moves.rise.frames - 1), rising, false);
+      mover.add(moves.fall, descent * (moves.fall.frames - 1), 1 - rising, false);
     } else if (next === "swim") {
-      mover.add(moves.swim, this.time * moves.swim.frames * (0.9 + 0.5 * Math.min(1, speed)), 1, true);
-      mover.hips.y -= SWIMS_DEEP[this.coat.species]; // only the back and the head look out
+      this.paddle = (this.paddle + dt * (0.9 + 0.5 * Math.min(1, speed))) % 1;
+      mover.add(moves.swim, this.paddle * moves.swim.frames, 1, true);
+      mover.hips.y -= this.model.rig === "cheetah" ? 0.218 : this.model.rig === "lion" ? 0.171 : SWIMS_DEEP[this.coat.species]; // only the back and the head look out
     } else {
       const hold = HOLD[next];
       const isLoop = next === "paw" || next === "nap";
       mover.add(moves[next], hold ? holdAt(hold, this.since) * rate : this.since * rate, 1, isLoop);
+      // The paws rotate relative to their pads in these poses. Lower the seated
+      // chest with its forelegs so the wrists stay relaxed at full extension.
+      const settle = smooth(this.arrived);
+      if (next === "sit") {
+        const drop = this.model.rig === "dog" ? 0.021 : this.model.rig === "cheetah" ? 0.026 : 0.023;
+        mover.hips.y -= drop;
+        mover.hind.y = (drop - (this.model.rig === "cat" ? -0.009 : this.model.rig === "cheetah" ? 0.02 : 0.003)) * settle;
+      } else if (next === "lie" || (next === "nap" && this.model.rig === "dog")) {
+        mover.front.y = 0.02 * settle;
+        mover.hind.y = (this.model.rig === "cat" ? -0.003 : -0.021) * settle;
+      } else if (next === "stretch") mover.front.y = 0.013 * settle;
     }
     this.arrived = Math.min(1, this.arrived + dt / this.takes);
     if (dt === 0) this.arrived = 1;
@@ -284,8 +399,9 @@ export class RealAnimal implements Creature {
 
     if (motion.isInAir) this.fallSpeed = Math.max(0, -motion.verticalSpeed);
     else if (this.wasInAir) {
-      this.squash = Math.min(0.55, this.fallSpeed / 11);
-      this.dipSpeed += Math.min(3.6, this.fallSpeed * 0.42);
+      const absorb = motion.isSwimming ? 0.15 : 1 - 0.45 * mix.run;
+      this.squash = Math.min(0.55, this.fallSpeed / 11) * absorb;
+      this.dipSpeed += Math.min(3.6, this.fallSpeed * 0.42 * absorb);
     }
     this.wasInAir = motion.isInAir;
     this.squash *= Math.exp(-7 * dt);
@@ -310,21 +426,24 @@ export class RealAnimal implements Creature {
 
   /** The parts of a pose that keep moving. */
   private wiggle(pose: PoseName) {
-    const { shown, time } = this;
+    const { shown, gestureTime: time } = this;
+    const envelope = smooth(Math.min(1, time / 0.16));
     if (pose === "paw" && this.coat.species === "dog") {
       shown.headRoll += 0.1 + Math.sin(time * 1.7) * 0.05;
     } else if (pose === "shake") {
-      shown.roll += Math.sin(time * 30) * 0.13;
-      shown.twist += Math.sin(time * 30) * -0.45;
-      shown.headRoll += Math.sin(time * 30 + 1.2) * 0.4;
-      shown.tailSwing += Math.sin(time * 30 + 2) * 0.35;
-      shown.ears += 0.5 + Math.sin(time * 30 + 2) * 0.6;
+      const strength = envelope * smooth(Math.max(0, Math.min(1, (1.1 - time) / 0.32)));
+      const angle = time * (34 - 4 * time);
+      shown.roll += Math.sin(angle) * 0.13 * strength;
+      shown.twist -= Math.sin(angle + 0.4) * 0.45 * strength;
+      shown.headRoll += Math.sin(angle + 1.2) * 0.4 * strength;
+      shown.tailSwing += Math.sin(angle - 1.4) * 0.35 * strength;
+      shown.ears += (0.5 + Math.sin(angle + 0.6) * 0.6) * strength;
     } else if (pose === "nuzzle") {
-      const rub = Math.sin(time * 3.4);
+      const rub = Math.sin(time * 3.4) * envelope;
       shown.headRoll += rub * 0.16;
       shown.neckYaw += rub * 0.12;
     } else if (pose === "wash") {
-      const lick = Math.sin(time * 9);
+      const lick = Math.sin(time * 9) * envelope * smooth(Math.min(1, 2 * (1 + Math.cos(time * 2.2))));
       shown.headPitch += lick * 0.1;
       shown.neckPitch += lick * 0.05;
       shown.mouth = lick > 0.1 ? 0.6 : 0.1;
@@ -375,6 +494,7 @@ export class RealAnimal implements Creature {
   dispose() {
     this.group.removeFromParent();
     this.trash.forEach((thing) => thing.dispose());
-    leaveCoat(this.coat.id);
+    if (this.model.wildHead) leaveCoat("wild-faces");
+    leaveCoat(this.model.wildHead ? this.model.rig + "-wild" : this.coat.id);
   }
 }

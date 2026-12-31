@@ -41,6 +41,8 @@ const FRAGMENT_TOP = /* glsl */ `
   varying vec4 vFace;
   uniform highp sampler2DArray uSkins, uBumps;
   uniform float uReal;
+  uniform highp sampler2DArray uGrainBake, uWearBake;
+  uniform bool uHasBake;
   ${SURFACES}`;
 
 const COLOR = /* glsl */ `
@@ -88,6 +90,20 @@ const COLOR = /* glsl */ `
       tone = mix(1.0, tone, 0.82);
     }
   }
+  float bakedRoughness = SURFACE_ROUGH[stuff];
+  bool alloy = stuff == ${layerOf("metal")};
+  float bareMetal = alloy && uReal > 0.5 ? 0.56 : 0.0;
+  if (uHasBake && (alloy || stuff == ${layerOf("wood")})) {
+    vec3 at = vec3(vGrain.xy, alloy ? 1.0 : 0.0);
+    vec4 weather = texture(uWearBake, at);
+    vec2 groove = texture(uGrainBake, at).rg * 2.0 - 1.0;
+    float polished = max(onEdge.x, onEdge.y);
+    float dirt = (1.0 - weather.a) * 0.78;
+    tone *= (0.50 + 0.91 * weather.r) * (1.0 - dirt);
+    photoLean += groove * (alloy ? 1.45 : 1.12);
+    bakedRoughness = weather.g + dirt * 0.3 - polished * 0.14;
+    bareMetal = alloy ? clamp(weather.b + polished * 0.18 - dirt, 0.0, 1.0) : 0.0;
+  }
   diffuseColor.rgb *= tone;`;
 
 const NORMAL = /* glsl */ `
@@ -109,7 +125,8 @@ export function dress(material: THREE.MeshStandardMaterial): THREE.MeshStandardM
     shader.fragmentShader = shader.fragmentShader
       .replace("#include <common>", `#include <common>\n${FRAGMENT_TOP}`)
       .replace("#include <color_fragment>", `#include <color_fragment>\n${COLOR}`)
-      .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor = clamp(mix(roughnessFactor, SURFACE_ROUGH[stuff], 0.9) + (0.5 - skin.r) * 0.25 * strong, 0.08, 1.0);")
+      .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor = clamp(mix(roughnessFactor, bakedRoughness, 0.9) + (0.5 - skin.r) * 0.25 * strong, 0.08, 1.0);")
+      .replace("#include <metalnessmap_fragment>", "float metalnessFactor = max(metalness, bareMetal);")
       .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>\n${NORMAL}`);
   };
   return material;

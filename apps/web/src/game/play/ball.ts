@@ -1,6 +1,7 @@
 // A big ball of yarn to bat back and forth. Whoever touched it last works out where it rolls,
 // and tells the others.
 
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import * as THREE from "three";
 import { groundHeight } from "../rules/terrain";
 import { Solids } from "../rules/solids";
@@ -42,6 +43,15 @@ export class Ball implements Part {
     for (let i = 0; i < 9; i++) b.shape(new THREE.TorusGeometry(RADIUS * 0.985, 0.032, 6, 34).rotateX(i * 0.7).rotateY(i * 1.15), 0, 0, 0, i % 3 ? "#f58a93" : "#e05563");
     this.object = b.finish(this.materials);
     stage.scene.add(this.object);
+    // Keep the procedural ball until the wool is ready, or if the download fails.
+    if (physics) new GLTFLoader().load("/models/yarn.glb", ({ scene }) => {
+      if (!this.object.parent) return freeItem(scene, this.materials);
+      scene.traverse((part) => {
+        if (part instanceof THREE.Mesh) part.castShadow = part.receiveShadow = true;
+      });
+      for (const child of this.object.children.slice()) freeItem(child, this.materials);
+      this.object.add(scene);
+    }, undefined, () => {});
     this.position.y = groundHeight(HOME.x, HOME.z) + RADIUS;
     this.shown.copy(this.position);
     this.loose = physics && physics.add({ kind: "ball", radius: RADIUS }, "yarn", this.position.x, this.position.y, this.position.z);

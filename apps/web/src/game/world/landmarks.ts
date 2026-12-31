@@ -170,34 +170,92 @@ export function buildHilltop(b: Builder) {
 export function buildBeach(b: Builder) {
   const { x, z } = PLACES.beach;
   const on = (dx: number, dz: number, build: (px: number, y: number, pz: number) => void) => build(x + dx, groundHeight(x + dx, z + dz), z + dz);
-  on(-6, 6, (px, y, pz) => parasol(b, px, y, pz, [RED, WHITE]));
-  on(5, 12, (px, y, pz) => parasol(b, px, y, pz, ["#4f8fb0", "#ffe08a"]));
-  on(-15, -2, (px, y, pz) => parasol(b, px, y, pz, ["#8fb56a", WHITE]));
-  on(-7.4, 7.2, (px, y, pz) => b.box(px, y, pz, 1.2, 0.05, 2.3, "#ffd25a", { yaw: 0.5 }));
-  on(-4.6, 7.4, (px, y, pz) => b.box(px, y, pz, 1.2, 0.05, 2.3, "#ef8f9a", { yaw: 0.35 }));
-  on(6.4, 13.2, (px, y, pz) => b.box(px, y, pz, 1.2, 0.05, 2.3, "#5fa3a8", { yaw: -0.3 }));
+  on(-6, 6, (px, y, pz) => parasol(b, px, y, pz, ["#a05038", "#e3d3ae"]));
+  on(5, 12, (px, y, pz) => parasol(b, px, y, pz, ["#536977", "#c7b993"]));
+  on(-15, -2, (px, y, pz) => parasol(b, px, y, pz, ["#797d58", "#eddfbf"]));
+  const towel = (dx: number, dz: number, yaw: number, dye: string) => {
+    // Fold the hem up slightly and let the rest follow the sand.
+    const cloth = new THREE.PlaneGeometry(1.02, 2.13, 20, 32).rotateX(-Math.PI / 2);
+    const pos = cloth.getAttribute("position");
+    for (let i = 0; i < pos.count; i++) {
+      const u = pos.getX(i), v = pos.getZ(i);
+      const side = u + 0.027 * Math.sin(v * 4 + dx);
+      const px = x + dx + Math.cos(yaw) * side + Math.sin(yaw) * v;
+      const pz = z + dz + Math.cos(yaw) * v - Math.sin(yaw) * side;
+      const fold = 0.011 * Math.cos(23 * u + 2 * Math.sin(v * 5)) + 0.007 * Math.sin(13 * v - 12 * u);
+      const hem = 0.048 * Math.exp(-Math.abs(v - 0.94) * 14) * (1 + u);
+      pos.setXYZ(i, px, groundHeight(px, pz) + 0.032 + fold + hem, pz);
+    }
+    cloth.computeVertexNormals();
+    b.round(cloth, 0, 0, 0, dye, { of: "cloth" });
+  };
+  towel(-7.4, 7.2, 0.5, "#c89959");
+  towel(-4.6, 7.4, 0.35, "#ad6655");
+  towel(6.4, 13.2, -0.3, "#588588");
   on(1, 5, (px, y, pz) => {
     b.at(px, y, pz, 0.3, () => {
-      const sand = "#e6c88e";
-      b.box(0, -0.2, 0, 2, 0.6, 1.7, sand, { solid: true });
-      for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-        b.tube(sx, -0.2, sz * 0.85, 0.36, 0.32, 1, sand, { solid: true }, 9);
-        b.shape(new THREE.ConeGeometry(0.36, 0.4, 9), sx, 1, sz * 0.85, "#d9b877");
-      }
-      b.tube(0, 0.4, 0, 0.42, 0.36, 0.8, sand, { solid: true }, 9);
-      b.box(0, 1.2, 0, 0.03, 0.5, 0.03, DARK_WOOD);
-      b.box(0.17, 1.5, 0, 0.32, 0.2, 0.02, RED);
+      const sand = "#bca582", damp = "#9e8664";
+      b.box(0, -0.2, 0, 2, 0.6, 1.7, sand, { solid: true, of: "sand" });
+      const tower = (cx: number, cz: number, top: number, r: number) => {
+        const shape = new THREE.CylinderGeometry(r * 0.73, r, top + 0.18, 24, 10);
+        const p = shape.getAttribute("position");
+        for (let k = 0; k < p.count; k++) {
+          const u = p.getX(k), h = p.getY(k), v = p.getZ(k);
+          const worn = 1 + 0.04 * Math.sin(u * 34 + 7 * h + cx) * Math.cos(v * 23 - h * 2);
+          p.setXYZ(k, u * worn, h + 0.012 * Math.sin(32 * v + u * 26), v * worn);
+        }
+        shape.computeVertexNormals();
+        b.round(shape, cx, (top - 0.18) / 2, cz, sand, { of: "sand" });
+        b.post(cx, cz, r * 0.89, -0.18, top);
+        for (let k = 0; k < 9; k++) {
+          const a = k * 2 * Math.PI / 9 + cx;
+          b.box(cx + Math.sin(a) * r * 0.58, top - 0.018, cz + Math.cos(a) * r * 0.58,
+            0.092, 0.086 + Math.sin(k * 4 + cz) * 0.024, r * 0.27, sand, { yaw: a, of: "sand" });
+        }
+        b.ball(cx, -0.04, cz, r * 1.45, damp, [1, 0.47, 1], { of: "sand" });
+      };
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) tower(sx, sz * 0.85, 0.78 + 0.038 * sx * sz, 0.37);
+      tower(0, 0, 1.2, 0.43);
     });
   });
-  // A striped hut, and a fire to sit round
+  // A timber hut, and a fire to sit round
   on(12, -10, (px, y, pz) => {
     b.at(px, y, pz, 0.5, () => {
-      for (let i = 0; i < 7; i++) b.box(-1.5 + i * 0.5, 0, 0, 0.5, 2.3, 2.6, i % 2 ? WHITE : "#4f8fb0");
+      b.box(0, -0.23, 0, 3.45, 2.53, 2.55, "#4c5148", { of: "wood" });
+      for (const side of [-1, 1]) {
+        for (let i = 0; i < 14; i++) {
+          const hue = ["#6f837d", "#7d9088", "#70817b"][i % 3];
+          b.box(0, i * 0.18 - 0.2, side * 1.29, 3.5, 0.184, 0.043, hue, { pitch: side * 0.12, of: "wood" });
+          b.box(side * 1.74, i * 0.18 - 0.2, 0, 0.04, 0.184, 2.6, hue, { roll: -side * 0.12, of: "wood" });
+        }
+        for (const edge of [-1, 1]) b.box(1.72 * side, -0.1, 1.29 * edge, 0.1, 2.43, 0.1, "#cbbda4", { of: "wood" });
+        b.box(0, 2.2, 1.32 * side, 3.8, 0.14, 0.1, "#b39e7a", { of: "wood" });
+      }
       b.solid(0, 0, 3.5, 2.6, 0, 2.3);
-      b.gable(0, 2.3, 0, 3.5, 2.6, 1.1, WHITE);
-      for (const s of [-1, 1]) b.box(0, 2.72, s * 0.78, 3.9, 0.12, 1.95, RED, { pitch: s * 0.7 });
+      b.gable(0, 2.3, 0, 3.5, 2.6, 1.1, "#968974", "wood");
+      for (const s of [-1, 1]) {
+        const roof = { pitch: s * 0.7, of: "wood" } as const;
+        b.box(0, 2.72, s * 0.78, 3.9, 0.12, 1.95, "#51483e", roof);
+        for (let row = 0; row < 7; row++) {
+          const step = row * 0.268 - 0.8;
+          for (let col = 0; col < 16; col++) {
+            const dye = ["#676055", "#5d564c", "#746b5d", "#625c54"][(col * 3 + row * 5 + col * row) % 4];
+            b.box((col - 7.5) * 0.244, 2.84 - step * Math.sin(0.7), s * (0.84 + step * Math.cos(0.7)),
+              0.241, 0.041, 0.339, dye, { ...roof, pitch: s * 0.63 });
+          }
+        }
+      }
+      b.box(0, 3.42, 0, 4, 0.115, 0.23, "#554b42", { of: "wood" });
       b.solid(0, 0, 3.9, 3.2, 1.95, 2.12, 0, 1.4);
-      b.box(0, 0, 1.33, 1, 1.9, 0.06, "#ffd25a");
+      for (let i = 0; i < 7; i++) b.box((i - 3) * 0.14, 0, 1.347, 0.137, 1.96, 0.068, "#896544", { of: "wood" });
+      for (const edge of [-1, 1]) b.box(0.535 * edge, -0.09, 1.36, 0.09, 2.1, 0.14, "#cbbda4", { of: "wood" });
+      b.box(0, 1.97, 1.36, 1.18, 0.095, 0.14, "#cbbda4", { of: "wood" });
+      b.box(0, 0.94, 1.404, 1.51, 0.095, 0.042, "#735237", { of: "wood", roll: 1.035 });
+      for (const high of [0.24, 1.62]) {
+        b.box(0, high, 1.41, 0.96, 0.12, 0.07, "#765438", { of: "wood" });
+        b.box(-0.386, high + 0.028, 1.455, 0.31, 0.058, 0.024, "#443e36", { of: "metal" });
+      }
+      b.ball(0.37, 0.92, 1.44, 0.045, "#8f713e", [1, 1, 1.4], { of: "metal" });
       crate(b, 2.4, 0, 0.6, 0.2);
     });
   });
@@ -208,8 +266,18 @@ export function buildBeach(b: Builder) {
       b.lamp(0, 0.8, 0, 8, (awake) => awake.fire);
       for (const turn of [0.4, 2.4, 4.4]) {
         b.at(0, 0, 0, turn, () => {
-          b.tube(0, 0.25 - 1, 2.2, 0.27, 0.27, 2, WOOD, { roll: Math.PI / 2 }, 9);
-          b.solid(0, 2.2, 2, 0.5, 0, 0.5);
+          const bottom = (at: number) => {
+            const p = b.world(at, 0, 2.2);
+            return groundHeight(p.x, p.z) - p.y;
+          };
+          const left = bottom(-1), right = bottom(1);
+          const rise = right - left, long = Math.hypot(2, rise);
+          b.tube(0, (left + right - long) / 2 + 0.217, 2.2, 0.257, 0.281, long, "#72563c",
+            { roll: Math.PI / 2 + Math.atan2(rise, 2), of: "bark" }, 16);
+          for (const side of [-0.75, -0.25, 0.25, 0.75]) {
+            const low = bottom(side);
+            b.solid(side, 2.2, 0.5, 0.5, low - 0.05, low + 0.475);
+          }
         });
       }
     });

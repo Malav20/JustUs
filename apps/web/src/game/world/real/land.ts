@@ -1,12 +1,13 @@
 // The ground, painted with photos (see models/world/ground.py): a gravel path with worn
-// edges, dry grass, layered cliffs. Sand, the floor of the forest and snow stay as textures/land.ts has them.
+// edges, dry grass and layered cliffs. Add two separate layers for paving and beach sand.
 
 import { LAND_TOP } from "../textures/land";
 import { layerOf } from "../textures/surfaces";
 
 /** The squares in skins.webp and bumps.webp, from the top. */
 export const SKIN = { gravel: 0, stones: 1, grass: 2, cliff: 3, plaster: 4, roof: 5 } as const;
-export const SKIN_COUNT = 6;
+export const SKIN_COUNT = Object.keys(SKIN).length;
+const PAVING = SKIN_COUNT, STRAND = PAVING + 1;
 
 /** How green or golden a meadow is here: 0 is lush, 1 is dry. Needs LAND_SHADER. */
 export const MEADOW = /* glsl */ `
@@ -26,6 +27,8 @@ export const MEADOW = /* glsl */ `
 export const REAL_LAND_TOP = /* glsl */ `
   ${LAND_TOP}
   ${MEADOW}
+  uniform vec3 uFeet[4];
+  uniform vec4 uBody;
   uniform highp sampler2DArray uSkins, uBumps;
   /** Colour, and in the other how the photo leans to the east and south, and how high it is. */
   void skinAt(int layer, vec2 metres, vec2 dx, vec2 dy, float size, out vec3 color, out vec3 bump) {
@@ -87,16 +90,19 @@ export const REAL_LAND_COLOR = /* glsl */ `
 
   float sandy = smoothstep(0.36, 0.64, nature.g + 0.25 * (fine - 0.5) - 0.16 * (turf - 0.4));
   sandy *= 1.0 - isFar * smoothstep(0.25, 0.42, steep);
-  float wet = smoothstep(0.42, 0.06, vLand.y + 0.05 * (fine - 0.5));
+  float tideMark = vLand.y + 0.08 * (fine - 0.5) + 0.17 * (wide - 0.5);
+  float wet = 1.0 - smoothstep(0.04, 0.48, tideMark);
   if (sandy > 0.01) {
     vec4 skin = landSkin(${SAND}, at + 0.6 * vec2(wide, -wide), atX, atY, 1.0);
     vec3 sand = mix(vec3(0.56, 0.44, 0.28), vec3(0.74, 0.61, 0.42), 0.35 * wide + 0.65 * smoothstep(0.25, 0.75, skin.r));
     sand *= 1.0 - 0.3 * step(0.988, skin.g);
+    skinAt(${STRAND}, at + 0.14 * vec2(wide, fine * 0.15), atX, atY, 3.6, color, bump);
+    sand = mix(sand, color * vec3(1.85, 1.96, 2.12), 0.76);
     land = mix(land, sand, sandy);
-    landLean.xz = mix(landLean.xz, leanOf(skin) * mix(1.0, 0.25, wet), sandy);
+    landLean.xz = mix(landLean.xz, (leanOf(skin) * 0.38 + bump.xy * 0.9) * mix(1.0, 0.33, wet), sandy);
   }
 
-  float trodden = nature.r + 0.42 * (wide - 0.5) + 0.26 * (fine - 0.5);
+  float trodden = nature.r + 0.57 * (wide - 0.5) + 0.42 * (fine - 0.5) + 0.22 * (landNoise(at * 1.8) - 0.5);
   if (trodden > 0.12) {
     // Trampled smooth in the middle, loose stones along the edges, tufts that creep in from both sides
     skinAt(${SKIN.gravel}, at, atX, atY, 1.7, color, bump);
@@ -106,12 +112,24 @@ export const REAL_LAND_COLOR = /* glsl */ `
     vec3 path = mix(color, color2 * 1.25, loose);
     vec3 dust = vec3(0.36, 0.29, 0.205) * (0.72 + 0.5 * dot(color, vec3(1.3)));
     path = mix(path, dust, middle * (0.42 + 0.3 * landNoise(at * 0.5 + 60.0)));
-    path = mix(path, vec3(dot(path, vec3(0.3, 0.6, 0.1))) * vec3(1.1, 1.0, 0.86), 0.45) * (1.32 + 0.4 * landNoise(at * vec2(0.45, 0.4) + 33.0));
-    float share = smoothstep(0.3, 0.58, trodden + 0.3 * (mix(bump.b, bump2.b, loose) - 0.5) - 0.25 * (turf - 0.5)) * (1.0 - sandy * 0.55);
+    path = mix(path, vec3(dot(path, vec3(0.3, 0.6, 0.1))) * vec3(1.1, 1.0, 0.86), 0.45) * (0.97 + 0.65 * landNoise(at * vec2(0.45, 0.4) + 33.0));
+    float share = smoothstep(0.31, 0.67, trodden + 0.3 * (mix(bump.b, bump2.b, loose) - 0.5) - 0.25 * (turf - 0.5)) * (1.0 - sandy * 0.55);
     land = mix(land, path, share);
     landLean.xz = mix(landLean.xz, mix(bump.xy, bump2.yx, loose) * mix(1.25, 0.8, middle), share);
     trodden = share;
   } else trodden = 0.0;
+
+  // Sandstone setts wear to gravel at the edge of the village.
+  float square = distance(at, vec2(6.0, 82.0));
+  if (square < 12.0) {
+    float paved = 1.0 - smoothstep(9.75, 11.2, square + 0.8 * (wide - 0.5) + 0.26 * fine);
+    skinAt(${PAVING}, at, atX, atY, 3.0, color, bump);
+    vec3 paving = color * vec3(1.83, 1.95, 2.08) * (0.78 + 0.38 * wide);
+    float damp = 1.0 - smoothstep(2.5, 3.15, square + 0.32 * fine);
+    land = mix(land, paving * (1.0 - 0.39 * damp), paved);
+    landLean.xz = mix(landLean.xz, bump.xy * 1.15, paved);
+    landRough = mix(landRough, 0.78 - 0.46 * damp, paved);
+  }
 
   float snow = uSnow * smoothstep(0.55, 1.5, vLand.y + 0.5 * (fine - 0.5)) * (1.0 - 0.7 * trodden) * (1.0 - 0.45 * sandy) * smoothstep(0.4, 0.22, steep);
   snow *= smoothstep(0.05, 0.4, 0.55 + 0.6 * landNoise(at * 0.23) - 0.35 * nature.b);
@@ -125,7 +143,20 @@ export const REAL_LAND_COLOR = /* glsl */ `
     land += glint * snow * smoothstep(16.0, 5.0, away) * 1.6;
   }
 
-  land *= mix(1.0, 0.6, wet);
-  landRough = mix(landRough, 0.32, wet * sandy);
+  // Long patches of exposed, sun-dried ground between sheltered hollows.
+  float exposure = landNoise(at * 0.081 + wide * 0.16);
+  land *= mix(vec3(0.72, 0.78, 0.79), vec3(1.10, 1.04, 0.96), exposure) * (0.91 + 0.18 * fine);
+  land *= mix(vec3(1.0), vec3(0.43, 0.51, 0.57), wet);
+  landRough = mix(landRough, 0.19 + 0.24 * fine, wet * max(sandy, stony * 0.78));
   land = mix(land, vec3(0.1, 0.28, 0.32), smoothstep(-0.3, -4.0, vLand.y) * 0.8);
+  // Sky occlusion directly under the belly and the four animated toes.
+  vec3 under = (vLand - uBody.xyz) / uBody.w;
+  if (dot(under, under) < 1.6) {
+    land *= 1.0 - 0.28 * exp(-6.0 * dot(under, under));
+    for (int i=0; i<4; i++) {
+      vec3 gap = (vLand - uFeet[i]) / uBody.w;
+      gap.y += 0.034;
+      land *= 1.0 - 0.67 * exp(-115.0 * dot(gap, gap));
+    }
+  }
   diffuseColor.rgb = land;`;

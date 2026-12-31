@@ -39,7 +39,7 @@ export const COATS: Coat[] = [
   cat({ id: "tabby", name: "Grey tabby", pattern: "tabby", base: "#a3a19c", mark: "#4b4946", light: "#f3f0ea", white: 0.45, lids: ["#8f8d88", "#8f8d88"], nose: "#c98078", eyes: "#8cbf5a" }),
   cat({ id: "black", name: "Black", pattern: "plain", base: "#2a292f", mark: "#2a292f", light: "#2a292f", white: 0, lids: ["#2a292f", "#2a292f"], nose: "#3a3338", eyes: "#e8b62f" }),
   cat({ id: "white", name: "White", pattern: "plain", base: "#fffaf2", mark: "#fffaf2", light: "#ffffff", white: 0, lids: ["#f6eee2", "#f6eee2"], nose: "#efa3a3", eyes: "#5aa9d6" }),
-  cat({ id: "lion", name: "Lion cub", build: "cub", fur: "lion", pattern: "lion", base: "#e2b26a", mark: "#8f4f22", light: "#fdeccb", white: 0.7, lids: ["#d9a75f", "#d9a75f"], nose: "#8c5a4e", eyes: "#c98a26" }),
+  cat({ id: "lion", name: "Lion", build: "cub", fur: "lion", pattern: "lion", base: "#e2b26a", mark: "#8f4f22", light: "#fdeccb", white: 0.7, lids: ["#d9a75f", "#d9a75f"], nose: "#8c5a4e", eyes: "#c98a26" }),
   cat({ id: "cheetah", name: "Cheetah cub", build: "cub", fur: "cheetah", pattern: "cheetah", base: "#e8b566", mark: "#2e211a", light: "#fff0d4", white: 0.7, lids: ["#e3b36a", "#e3b36a"], nose: "#5a4038", eyes: "#d08a2a" }),
   golden({ id: "golden", name: "Golden retriever", base: "#e8b063", mark: "#c4813a", light: "#fff0cd" }),
   golden({ id: "cream", name: "Cream retriever", base: "#f1d9ae", mark: "#d9b27a", light: "#fff6e2" }),

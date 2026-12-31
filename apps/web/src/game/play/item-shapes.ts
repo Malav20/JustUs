@@ -1,5 +1,6 @@
 // Things to find and pick up. Each is built round its middle, about as big as a paw or a head.
 
+import { realLook } from "../world/real/mode";
 import * as THREE from "three";
 import { Solids } from "../rules/solids";
 import { Builder, type BuildingMaterials } from "../world/builder";
@@ -208,7 +209,32 @@ const SHAPES: Record<Exclude<ItemLook, "glass">, (b: Builder, color: string) => 
 
 const YARN_COLORS = ["#ef6f7a", "#5fa3d8", "#f2b93b", "#8fbf5a", "#b58ae0", "#f28c5a"];
 
+/** A chased brass fish charm. Raised ribs catch the light even lying on its side. */
+function brassFish() {
+  const charm = new THREE.Group();
+  const brass = new THREE.MeshStandardMaterial({ color: 0xc19349, roughness: 0.34, metalness: 0.54 });
+  function cast(shape: THREE.BufferGeometry, x = 0, y = 0, z = 0, material = brass) {
+    const part = new THREE.Mesh(shape, material);
+    part.position.set(x, y, z);
+    part.castShadow = part.receiveShadow = true;
+    charm.add(part);
+  }
+  const profile = [[0, -0.19], [0.024, -0.18], [0.032, -0.13], [0.075, -0.052], [0.094, 0.025], [0.087, 0.09], [0.056, 0.153], [0.016, 0.2], [0, 0.202]];
+  cast(new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y)), 28).rotateX(Math.PI / 2).scale(0.44, 1, 1));
+  const fin = new THREE.Shape();
+  fin.moveTo(-0.17, 0);
+  fin.quadraticCurveTo(-0.22, 0.078, -0.304, 0.095);
+  fin.quadraticCurveTo(-0.226, 0, -0.304, -0.095);
+  fin.quadraticCurveTo(-0.22, -0.078, -0.17, 0);
+  cast(new THREE.ExtrudeGeometry(fin, { depth: 0.012, bevelThickness: 0.006, bevelSize: 0.005, bevelSegments: 3 }).translate(0, 0, -0.006).rotateY(-Math.PI / 2));
+  for (const [r, z] of profile.slice(2, 6)) cast(new THREE.TorusGeometry(r, 0.004, 6, 28).scale(0.44, 1, 1), 0, 0, z);
+  for (const side of [-1, 1]) cast(new THREE.SphereGeometry(0.013, 12, 8), side * 0.029, 0.022, 0.122, new THREE.MeshStandardMaterial({ color: 0x312716, roughness: 0.25 }));
+  cast(new THREE.TorusGeometry(0.024, 0.004, 6, 20).rotateY(Math.PI / 2), 0, 0, 0.22);
+  return charm;
+}
+
 export function makeItem(look: ItemLook, materials: BuildingMaterials, color = "#ffffff"): THREE.Object3D {
+  if (look === "fish" && realLook.isOn) return brassFish();
   if (look === "glass") {
     const group = new THREE.Group();
     const material = new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.75, roughness: 0.15, transparent: true, opacity: 0.88, flatShading: true });

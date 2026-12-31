@@ -6,6 +6,7 @@ import { realModel } from "./real/model";
 import { RealAnimal } from "./real/real-animal";
 
 export function makeAnimal(look: AnimalLook): Creature {
-  const model = realModel(findCoat(look.coat).species);
+  const coat = findCoat(look.coat);
+  const model = realModel(coat.species, coat.id);
   return model ? new RealAnimal(look, model) : new Animal(look);
 }
