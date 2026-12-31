@@ -10,7 +10,7 @@ export const STONE = "#b4ab9c";
 const PETALS = ["#ef6f7a", "#ffd25a", "#fff4ea", "#c58ae0", "#ff9b5e"];
 
 export function crate(b: Builder, x: number, y: number, z: number, yaw = 0, size = 1, height = size) {
-  b.at(x, y, z, yaw, () => {
+  b.at(x, y, z, yaw, () => b.prop("crate", 0, 0, 0, [size, height, size], WOOD, () => {
     b.box(0, 0, 0, size, height, size, WOOD, { solid: true });
     const [r, t] = [size / 2, 0.09];
     for (const s of [-1, 1]) {
@@ -20,18 +20,20 @@ export function crate(b: Builder, x: number, y: number, z: number, yaw = 0, size
       }
       for (const e of [-1, 1]) b.box(s * r, 0, e * r, 0.1, height, 0.1, DARK_WOOD);
     }
-  });
+  }));
 }
 
 export function barrel(b: Builder, x: number, y: number, z: number) {
-  b.tube(x, y, z, 0.36, 0.44, 0.48, WOOD);
-  b.tube(x, y + 0.48, z, 0.44, 0.36, 0.48, WOOD);
-  for (const height of [0.16, 0.7]) b.tube(x, y + height, z, 0.435, 0.435, 0.08, "#5d5f66");
-  b.post(x, z, 0.43, y, y + 0.96);
+  b.at(x, y, z, x * 3 + z, () => b.prop("barrel", 0, 0, 0, [1, 1, 1], WOOD, () => {
+    b.tube(0, 0, 0, 0.36, 0.44, 0.48, WOOD);
+    b.tube(0, 0.48, 0, 0.44, 0.36, 0.48, WOOD);
+    for (const height of [0.16, 0.7]) b.tube(0, height, 0, 0.435, 0.435, 0.08, "#5d5f66");
+    b.post(0, 0, 0.43, 0, 0.96);
+  }));
 }
 
 export function bench(b: Builder, x: number, y: number, z: number, yaw: number, color = "#c98a52") {
-  b.at(x, y, z, yaw, () => {
+  b.at(x, y, z, yaw, () => b.prop("bench", 0, 0, 0, [1, 1, 1], color, () => {
     if (realLook.isOn) for (const s of [-1, 1]) {
       // Cast iron: two legs, a bar that carries the seat, and one that goes on up to the back
       for (const [z, pitch] of [[-0.2, 0.12], [0.2, -0.12]]) b.box(s * 0.85, 0, z, 0.05, 0.5, 0.06, "#3d4450", { pitch });
@@ -42,29 +44,34 @@ export function bench(b: Builder, x: number, y: number, z: number, yaw: number, 
     for (let i = 0; i < 2; i++) b.box(0, 0.78 + i * 0.24, -0.34 - i * 0.04, 2.1, 0.17, 0.06, color, { pitch: -0.12 });
     b.solid(0, 0, 2.1, 0.6, 0, 0.57);
     b.solid(0, -0.36, 2.1, 0.12, 0, 1.2);
-  });
+  }));
 }
 
 export function lampPost(b: Builder, x: number, y: number, z: number, height = 2.9) {
   if (realLook.isOn) {
     const top = y + height, iron = "#414541", bronze = "#806648";
     const metal = { of: "metal" } as const;
-    b.tube(x, y, z, 0.15, 0.125, 0.11, iron, metal);
-    b.tube(x, y + 0.11, z, 0.115, 0.074, 0.37, iron, metal);
-    b.tube(x, y + 0.48, z, 0.064, 0.043, height - 0.48, iron, metal);
-    for (const at of [y + 0.47, top - 0.19]) b.tube(x, at, z, 0.079, 0.072, 0.04, bronze, metal);
-    b.tube(x, top - 0.14, z, 0.056, 0.195, 0.14, iron, metal);
-    b.tube(x, top, z, 0.19, 0.19, 0.032, bronze, metal);
-    // A frosted lantern protected by a cage of six narrow stiles.
     b.tube(x, top + 0.032, z, 0.145, 0.145, 0.36, "#ecd7ae", { glows: true, of: "plain" });
-    for (let i = 0; i < 6; i++) {
-      const a = i * Math.PI / 3;
-      b.tube(x + 0.155 * Math.sin(a), top + 0.03, z + 0.155 * Math.cos(a), 0.014, 0.014, 0.37, iron, metal, 6);
+    if (b.masons?.hasProps) {
+      b.prop("post", x, y, z, [1, height / 2.9, 1], iron, () => {});
+      b.prop("lantern", x, top, z, [1, 1, 1], iron, () => {});
+    } else {
+      b.tube(x, y, z, 0.15, 0.125, 0.11, iron, metal);
+      b.tube(x, y + 0.11, z, 0.115, 0.074, 0.37, iron, metal);
+      b.tube(x, y + 0.48, z, 0.064, 0.043, height - 0.48, iron, metal);
+      for (const at of [y + 0.47, top - 0.19]) b.tube(x, at, z, 0.079, 0.072, 0.04, bronze, metal);
+      b.tube(x, top - 0.14, z, 0.056, 0.195, 0.14, iron, metal);
+      b.tube(x, top, z, 0.19, 0.19, 0.032, bronze, metal);
+      // A frosted lantern protected by a cage of six narrow stiles.
+      for (let i = 0; i < 6; i++) {
+        const a = i * Math.PI / 3;
+        b.tube(x + 0.155 * Math.sin(a), top + 0.03, z + 0.155 * Math.cos(a), 0.014, 0.014, 0.37, iron, metal, 6);
+      }
+      b.tube(x, top + 0.28, z, 0.16, 0.16, 0.016, bronze, metal);
+      b.tube(x, top + 0.39, z, 0.23, 0.23, 0.025, iron, metal);
+      b.tube(x, top + 0.415, z, 0.23, 0.062, 0.125, "#435348", metal);
+      b.ball(x, top + 0.56, z, 0.046, bronze, [1, 1.3, 1], metal);
     }
-    b.tube(x, top + 0.28, z, 0.16, 0.16, 0.016, bronze, metal);
-    b.tube(x, top + 0.39, z, 0.23, 0.23, 0.025, iron, metal);
-    b.tube(x, top + 0.415, z, 0.23, 0.062, 0.125, "#435348", metal);
-    b.ball(x, top + 0.56, z, 0.046, bronze, [1, 1.3, 1], metal);
     b.post(x, z, 0.115, y, top - 0.13);
     b.post(x, z, 0.2, top - 0.13, top + 0.6);
     b.lamp(x, top + 0.2, z, 8);

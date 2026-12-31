@@ -121,6 +121,14 @@ const COLOR = /* glsl */ `
     bakedRoughness = weather.g + dirt * 0.3 - polished * 0.14;
     bareMetal = alloy ? clamp(weather.b + polished * 0.18 - dirt, 0.0, 1.0) : 0.0;
   }
+  #ifdef SCULPTED
+    // What was baked from the sculpture: cracks and corners, planks that differ, and rubbed edges
+    vec3 sculpted = texture2D(uSculpted, vOnSculpture).rgb;
+    float rubbedHere = max(0.0, sculpted.b * 2.0 - 1.0);
+    tone *= mix(0.22, 1.0, min(1.0, sculpted.b * 2.0)) * (1.0 + 0.45 * rubbedHere);
+    hollow = min(hollow, 0.24 + 0.52 * sculpted.b);
+    if (stuff == ${layerOf("flesh")}) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.55, 0.43), smoothstep(0.2, 0.55, rubbedHere) * vDyed); // the pale warts of a cap
+  #endif
   diffuseColor.rgb *= tone;
   // Parasols, flags and sheets, and the caps of mushrooms
   if (stuff == ${layerOf("cloth")} && uReal > 0.5) {
@@ -137,20 +145,37 @@ const NORMAL = /* glsl */ `
     mat2x3 grainWay = alongSurface(-vViewPosition, normal, vGrain.xy);
     vec3 bent = normal + grainWay * (tilt + photoLean * vec2(1.0, -1.0) * 0.8);
     if (vFace.z > 0.0) bent += alongSurface(-vViewPosition, normal, vFace.xy) * (onEdge * sign(vFace.xy) * 0.75);
+    #ifdef SCULPTED
+      bent += alongSurface(-vViewPosition, normal, vOnSculpture) * ((sculpted.xy * 2.0 - 1.0) * vec2(1.0, -1.0));
+    #endif
     normal = normalize(bent);
     // Not the smallest things, nor cloth: somebody looks after those
     if (uReal > 0.5 && vFace.z > 0.0 && stuff != ${layerOf("cloth")}) weatherSurface(diffuseColor.rgb, roughnessFactor, ${WEAR_PLACE}, hollow, max(onEdge.x, onEdge.y) * step(0.12, min(vFace.z, vFace.w)), strong * (alloy ? 0.35 : 0.6));
+    #ifdef SCULPTED
+      if (uReal > 0.5) weatherSurface(diffuseColor.rgb, roughnessFactor, ${WEAR_PLACE}, hollow, rubbedHere, stuff == ${layerOf("flesh")} ? 0.2 : alloy ? 0.3 : 0.55);
+    #endif
   }`;
 
-/** Lets a material show what its things are made of. Its geometry needs grain and face, as Builder makes them. */
-export function dress(material: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial {
+/**
+ * Lets a material show what its things are made of. Its geometry needs grain and face, as Builder makes
+ * them. sculpted: the picture that props.py baked, for the shapes that lie on it (see real/props.ts).
+ */
+export function dress(material: THREE.MeshStandardMaterial, sculpted?: THREE.Texture): THREE.MeshStandardMaterial {
+  if (sculpted) material.defines = { ...material.defines, SCULPTED: "" };
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, surfaceUniforms, photoUniforms);
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", "#include <common>\nattribute vec3 grain;\nattribute vec4 face;\nvarying vec3 vGrain;\nvarying vec4 vFace;")
       .replace("#include <begin_vertex>", "#include <begin_vertex>\nvGrain = grain;\nvFace = face;");
+    if (sculpted) {
+      shader.uniforms.uSculpted = { value: sculpted };
+      // Only what is dyed takes the colour of its own thing: the boards of a bench, not its iron
+      shader.vertexShader = shader.vertexShader
+        .replace("#include <common>", "#include <common>\nattribute float dyed;\nvarying vec2 vOnSculpture;\nvarying float vDyed;")
+        .replace("#include <color_vertex>", "vOnSculpture = uv;\nvDyed = dyed;\nvColor.rgb = color.rgb * mix(vec3(1.0), instanceColor, dyed);");
+    }
     shader.fragmentShader = shader.fragmentShader
-      .replace("#include <common>", `#include <common>\n${FRAGMENT_TOP}`)
+      .replace("#include <common>", `#include <common>\n${FRAGMENT_TOP}\n#ifdef SCULPTED\nuniform sampler2D uSculpted;\nvarying vec2 vOnSculpture;\nvarying float vDyed;\n#endif`)
       .replace("#include <color_fragment>", `#include <color_fragment>\n${COLOR}`)
       .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor = clamp(mix(roughnessFactor, bakedRoughness, 0.9) + (0.5 - skin.r) * 0.25 * strong, 0.08, 1.0);")
       .replace("#include <metalnessmap_fragment>", "float metalnessFactor = max(metalness, bareMetal);")

@@ -4,6 +4,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { SKIN_COUNT } from "./land";
+import { readProps } from "./props";
 import { readShapes } from "./shapes";
 
 const FROM = "/models/world";
@@ -22,6 +23,8 @@ export interface RealWorld {
   rocks: THREE.Texture;
   rockBumps: THREE.Texture;
   boat: THREE.Texture;
+  /** What props.py baked for benches, barrels and the like. Their shapes are among the others. Not on phones. */
+  props: THREE.Texture | null;
   /** The photos of the ground and of walls, for shaders. */
   skins: { uSkins: { value: THREE.DataArrayTexture }; uBumps: { value: THREE.DataArrayTexture } };
 }
@@ -98,7 +101,7 @@ const shapesFrom = async (name: string) => {
 export async function loadRealWorld(isLight: boolean): Promise<RealWorld> {
   const end = isLight ? "-small" : "";
   const traits = picture(`traits${end}`);
-  const [sky, meadow, plants, rocks, rockBumps, boat, plantShapes, boatShapes, uSkins, uBumps, spring, daylight, grain, wear] = await Promise.all([
+  const [sky, meadow, plants, rocks, rockBumps, boat, plantShapes, boatShapes, uSkins, uBumps, spring, daylight, grain, wear, props] = await Promise.all([
     picture(`sky${end}`), picture(`meadow${end}`), picture(`plants${end}`), picture(`rocks${end}`), picture(`rock-bumps${end}`), picture("boat"),
     shapesFrom("plants"), shapesFrom("boat"),
     layers(`skins${end}`, true, traits), layers(`bumps${end}`, false, traits),
@@ -110,6 +113,7 @@ export async function loadRealWorld(isLight: boolean): Promise<RealWorld> {
     new THREE.TextureLoader().loadAsync(isLight ? "/drive/sky/day-small.webp" : "/drive/sky/day-middle.webp").catch(() => null),
     isLight ? null : relief("grain").catch(() => null),
     isLight ? null : relief("wear").catch(() => null),
+    isLight ? null : Promise.all([picture("props"), new GLTFLoader().loadAsync(FROM + "/props.glb").then(readProps)]).catch(() => null),
   ]);
   void traits.then((texture) => texture.dispose());
   if (daylight) daylight.wrapS = THREE.RepeatWrapping;
@@ -118,13 +122,15 @@ export async function loadRealWorld(isLight: boolean): Promise<RealWorld> {
   uSkins.anisotropy = isLight ? 4 : 8;
   uBumps.anisotropy = isLight ? 2 : 4;
   for (const texture of [meadow, plants, rocks, boat]) texture.colorSpace = THREE.SRGBColorSpace;
+  if (props) Object.assign(props[0], { flipY: false, anisotropy: 4 });
   for (const texture of [plants, rocks, rockBumps, boat]) texture.flipY = false; // their shapes count from the top
   for (const texture of [meadow, plants, rocks]) texture.anisotropy = 4;
-  return { grain, wear, daylight, spring, sky, meadow, plants, rocks, rockBumps, boat, shapes: new Map([...plantShapes, ...boatShapes]), skins: { uSkins: { value: uSkins }, uBumps: { value: uBumps } } };
+  return { grain, wear, daylight, spring, sky, meadow, plants, rocks, rockBumps, boat, props: props && props[0], shapes: new Map([...plantShapes, ...boatShapes, ...(props?.[1] ?? [])]), skins: { uSkins: { value: uSkins }, uBumps: { value: uBumps } } };
 }
 
-export function freeRealWorld({ grain, wear, daylight, spring, sky, meadow, plants, rocks, rockBumps, boat, shapes, skins }: RealWorld) {
+export function freeRealWorld({ grain, wear, daylight, spring, sky, meadow, plants, rocks, rockBumps, boat, props, shapes, skins }: RealWorld) {
   [sky, meadow, plants, rocks, rockBumps, boat, ...shapes.values()].forEach((part) => part.dispose());
+  props?.dispose();
   grain?.dispose();
   wear?.dispose();
   daylight?.dispose();

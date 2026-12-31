@@ -60,7 +60,7 @@ export const HOME_FLORA: Flora<Kind> = {
     oak: { shape: () => broadleaf("#3f7a35", "#8dbf50"), trunk: 0.34 },
     cherry: { shape: () => broadleaf("#dd7f9c", "#ffd3de", "round"), trunk: 0.34 },
     pine: { shape: () => pine(), trunk: 0.26 },
-    palm: { shape: palm, trunk: 0.2 },
+    palm: { shape: () => palm(), trunk: 0.2 },
     bush: { shape: () => mergeGeometries([leaves(0, 0.42, 0, 0.72, "#3d7634", "#86b84c", 1), leaves(0.6, 0.3, 0.2, 0.5, "#3d7634", "#7fb248", 1), leaves(-0.5, 0.3, -0.3, 0.52, "#3d7634", "#7fb248", 1)]) },
     rock: { shape: () => rock(), isRock: true },
     mushroom: { shape: smallMushroom, isSmall: true },
@@ -223,7 +223,9 @@ export function growPlants<K extends string>(scene: THREE.Scene, solids: Solids,
   const meshes: { mesh: THREE.InstancedMesh; isTree: boolean; count: number }[] = [];
   for (const { kind, matrices, tints } of found.values()) {
     if (take?.(kind, matrices, tints)) continue;
-    if (!shapes.has(kind)) shapes.set(kind, species[kind].shape());
+    // A palm may have a baked trunk below its own crown
+    const isBare = kind === "palm" && Boolean(take?.("trunk" as K, matrices, tints));
+    if (!shapes.has(kind)) shapes.set(kind, isBare ? palm(true) : species[kind].shape());
     const mesh = new THREE.InstancedMesh(shapes.get(kind)!, material, matrices.length);
     matrices.forEach((matrix, i) => { mesh.setMatrixAt(i, matrix); mesh.setColorAt(i, tints[i]); });
     mesh.castShadow = !species[kind].isSmall;

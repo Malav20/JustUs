@@ -160,22 +160,25 @@ export function pine(low = "#4f8a4c", high = "#1f5a3a"): THREE.BufferGeometry {
   return mergeGeometries([trunk(0.27, 4.4, "#6b4a33"), paint(heart, dark, dark, at(0, 2, 0), "litter"), cards.finish()]);
 }
 
-export function palm(): THREE.BufferGeometry {
+/** isBare: without its trunk, which is a baked one (see real/props.ts). */
+export function palm(isBare = false): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
   const stem = (t: number) => at(t * t * 1.3, t * 4.6 - 0.2, 0);
   // A single curved trunk with bands left by old fronds.
   const rings = realLook.isLight ? 30 : 78;
-  const trunk = new THREE.CylinderGeometry(0.13, 0.17, 4.6, realLook.isLight ? 10 : 16, rings, true);
-  const positions = trunk.getAttribute("position");
-  for (let i = 0; i < positions.count; i++) {
-    const t = positions.getY(i) / 4.6 + 0.5, p = stem(t);
-    const x = positions.getX(i), z = positions.getZ(i), turn = Math.atan2(z, x);
-    const ring = Math.sin(156 * t + 0.45 * Math.sin(3 * turn) + Math.sin(24 * t));
-    const flare = 1 + 0.32 * Math.exp(-t * 18) + 0.045 * ring + 0.02 * Math.cos(turn * 6 + 7 * t);
-    positions.setXYZ(i, p.x + x * flare, p.y - x * t * 0.53, z * flare);
+  if (!isBare) {
+    const trunk = new THREE.CylinderGeometry(0.13, 0.17, 4.6, realLook.isLight ? 10 : 16, rings, true);
+    const positions = trunk.getAttribute("position");
+    for (let i = 0; i < positions.count; i++) {
+      const t = positions.getY(i) / 4.6 + 0.5, p = stem(t);
+      const x = positions.getX(i), z = positions.getZ(i), turn = Math.atan2(z, x);
+      const ring = Math.sin(156 * t + 0.45 * Math.sin(3 * turn) + Math.sin(24 * t));
+      const flare = 1 + 0.32 * Math.exp(-t * 18) + 0.045 * ring + 0.02 * Math.cos(turn * 6 + 7 * t);
+      positions.setXYZ(i, p.x + x * flare, p.y - x * t * 0.53, z * flare);
+    }
+    trunk.computeVertexNormals();
+    parts.push(paint(tubeGrain(trunk, 0.17, "bark", 0.94, 9), "#62513d", "#978066", undefined, "bark"));
   }
-  trunk.computeVertexNormals();
-  parts.push(paint(tubeGrain(trunk, 0.17, "bark", 0.94, 9), "#62513d", "#978066", undefined, "bark"));
   const top = stem(1), cards = new Cards();
   const [a, b, color] = [new THREE.Color(realLook.isOn ? "#3f5a2c" : "#4c9440"), new THREE.Color(realLook.isOn ? "#8a9450" : "#9ccb58"), new THREE.Color()];
   const random = randomFrom(9);

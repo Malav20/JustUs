@@ -11,6 +11,7 @@ import { dress, guessStuff } from "./textures/dress";
 import { boxGrain, smoothNormals, tubeGrain, wrapGrain } from "./textures/grain";
 import type { Stuff } from "./textures/surfaces";
 import type { Masons } from "./real/houses";
+import { CAP_LIGHT, type PropName } from "./real/props-list";
 
 export interface Turn {
   yaw?: number;
@@ -153,6 +154,14 @@ export class Builder {
     work();
     this.parts.length = parts;
     this.glowing.length = glowing;
+  }
+
+  /** Something that was sculpted and baked, if there is one. "work" builds the plain one, and says what can be bumped into. */
+  prop(name: PropName, x: number, y: number, z: number, scale: [number, number, number], color: string, work: () => void) {
+    if (!this.masons?.hasProps) return work();
+    this.unseen(work);
+    const tint = weathered(new THREE.Color(color)).multiplyScalar((0.94 + this.random() * 0.12) * (name === "cap" ? CAP_LIGHT : 1));
+    this.masons.prop(name, this.spot.multiply(new THREE.Matrix4().makeScale(...scale).setPosition(x, y, z)), tint);
   }
 
   /** Where things are built now, as a matrix. */

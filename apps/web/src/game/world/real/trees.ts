@@ -11,6 +11,7 @@ import { SURFACES } from "../textures/dress";
 import { surfaceUniforms } from "../textures/surfaces";
 import { growShape } from "./leafwork";
 import type { RealWorld } from "./assets";
+import { PROPS, propMaterial } from "./props";
 
 interface Look {
   /** Shapes in plants.bin from near to far, one list for each variant. */
@@ -21,6 +22,8 @@ interface Look {
   wide: number;
   high: number;
   isRock?: boolean;
+  /** Built by somebody: see props.ts. */
+  isProp?: boolean;
   /** Leaves become blossom. */
   isBloom?: boolean;
   /** What its leaves look like on average, in linear light, if not as in the photo. */
@@ -56,6 +59,7 @@ const LOOKS: Record<string, Look> = {
   // The field of lavender
   lavender: { shapes: [["lavender", "lavender1"]], until: [16, 95], wide: 1, high: 1, isField: true },
   blossom: { shapes: [["blossom"]], until: [95], wide: 1, high: 1, isField: true },
+  ...PROPS,
 };
 
 export interface Trees {
@@ -180,13 +184,13 @@ export function makeTrees(scene: THREE.Scene, sky: Sky, real: RealWorld, isLight
     if (!real.shapes.has(name)) real.shapes.set(name, growShape(name));
     return real.shapes.get(name)!;
   };
-  let isBuilt = false;
+  let isBuilt = false, prop: THREE.Material | null = null;
   const build = () => {
     isBuilt = true;
     for (const group of groups.values()) {
       const { look, matrices } = group;
-      group.material = look.isRock ? rock : leafMaterial(sky, look.isField ? real.meadow : real.plants, look);
-      if (!look.isRock) leaves.push(group.material);
+      group.material = look.isProp ? (prop ??= propMaterial(sky, real.props!)) : look.isRock ? rock : leafMaterial(sky, look.isField ? real.meadow : real.plants, look);
+      if (!look.isRock && !look.isProp) leaves.push(group.material);
       group.levels = look.shapes.map((names) => names.map((name) => {
         const mesh = new THREE.InstancedMesh(shapeOf(name), group.material, matrices.length);
         mesh.setColorAt(0, new THREE.Color());
@@ -195,7 +199,7 @@ export function makeTrees(scene: THREE.Scene, sky: Sky, real: RealWorld, isLight
         mesh.frustumCulled = false; // each plant is sorted out by itself below
         mesh.castShadow = !look.isField;
         mesh.receiveShadow = true;
-        if (!look.isRock) mesh.customDepthMaterial = shadow;
+        if (!look.isRock && !look.isProp) mesh.customDepthMaterial = shadow;
         scene.add(mesh);
         return mesh;
       }));
@@ -206,6 +210,11 @@ export function makeTrees(scene: THREE.Scene, sky: Sky, real: RealWorld, isLight
   return {
     take(kind, matrices, tints) {
       if (!LOOKS[kind]) return false;
+      if (LOOKS[kind].isProp) {
+        if (!real.props) return false;
+        matrices.forEach((matrix, i) => place(kind, matrix, tints![i]));
+        return true;
+      }
       matrices.forEach((matrix, i) => { if (!(isLight && LOOKS[kind].isMany && i % 2) && !isTaken(matrix.elements[12], matrix.elements[14])) place(kind, matrix, tints?.[i] ?? new THREE.Color(1, 1, 1)); });
       return true;
     },
@@ -255,6 +264,7 @@ export function makeTrees(scene: THREE.Scene, sky: Sky, real: RealWorld, isLight
     },
     dispose() {
       for (const { levels } of groups.values()) levels.flat().forEach((mesh) => { mesh.removeFromParent(); mesh.dispose(); });
+      prop?.dispose();
       [shadow, rock, ...leaves].forEach((material) => material.dispose());
     },
   };

@@ -9,28 +9,55 @@ import type { RealWorld } from "./assets";
 import { Ivy } from "./leafwork";
 import { STONE, chimney, gable, saddle, tone, wall, type Opening, type Paints } from "./masonry";
 import { realLook, weathered } from "./mode";
+import type { PropName } from "./props-list";
 import { STUFF, Shell, shellMaterial } from "./shell";
 import { leafMaterial, type Trees } from "./trees";
 
 const OVERHANG = 0.55;
+/** Metres from which a house is the simple one that phones always get. */
+const SIMPLE_FROM = 60;
 const turned = (x: number, z: number, yaw: number, y = 0.25) => new THREE.Matrix4().makeRotationY(yaw).setPosition(x, y, z);
 
 export class Masons {
   private readonly material: THREE.MeshStandardMaterial;
   private readonly leaves: THREE.MeshLambertMaterial;
   private readonly meshes: THREE.Mesh[] = [];
+  /** Houses that change to a simpler one further away. */
+  private readonly changing: THREE.LOD[] = [];
   /** Where flowers and bushes belong; they can only be planted later. */
   private readonly greens: { at: THREE.Vector3; size: number }[] = [];
   private readonly rocks: THREE.Matrix4[] = [];
+  private readonly props = new Map<PropName, { matrices: THREE.Matrix4[]; tints: THREE.Color[] }>();
+  /** Whether there are baked benches, barrels and so on. */
+  readonly hasProps: boolean;
   private count = 0;
 
   constructor(private readonly scene: THREE.Scene, sky: Sky, real: RealWorld) {
+    this.hasProps = real.props !== null;
     this.material = shellMaterial(sky, real);
     this.leaves = leafMaterial(sky, real.plants);
   }
 
-  house(place: THREE.Matrix4, { width: w, depth: d, height: h, rise, wall: paint, door, shutters }: HouseStyle) {
-    const nth = this.count++, random = randomFrom(300 + nth * 17), s = new Shell();
+  house(place: THREE.Matrix4, style: HouseStyle) {
+    const nth = this.count++, random = randomFrom(300 + nth * 17);
+    const mesh = this.raise(place, style, random, true);
+    if (realLook.isLight) mesh.applyMatrix4(place);
+    else {
+      realLook.isLight = true;
+      const simple = this.raise(place, style, randomFrom(300 + nth * 17), false);
+      realLook.isLight = false;
+      const both = new THREE.LOD().addLevel(mesh, 0).addLevel(simple, SIMPLE_FROM, 0.05);
+      both.applyMatrix4(place);
+      this.changing.push(both);
+      this.meshes.push(simple);
+    }
+    this.meshes.push(mesh);
+    if (nth % 2 === 0) this.creep(place, style, nth, random);
+  }
+
+  /** Builds one. isFirst: it also says where its flowers belong. */
+  private raise(place: THREE.Matrix4, { width: w, depth: d, height: h, rise, wall: paint, door, shutters }: HouseStyle, random: () => number, isFirst: boolean): THREE.Mesh {
+    const s = new Shell();
     const paints: Paints = {
       wall: weathered(new THREE.Color(paint)).lerp(new THREE.Color("#f6ead4"), 0.3).multiplyScalar(1.42),
       shutters: weathered(new THREE.Color(shutters)).multiplyScalar(0.62), door: weathered(new THREE.Color(door)).multiplyScalar(0.6),
@@ -72,23 +99,21 @@ export class Masons {
     // Boxes under the windows, where the old ones were
     for (const [x, z, yaw] of [[-side, d / 2, 0], [side, d / 2, 0], [w / 2, 0, Math.PI / 2]]) {
       s.within(turned(x, z, yaw, 1.35), () => s.box(0, -0.12, 0.27, 1.16, 0.2, 0.28, STUFF.plaster, tone("#c9724a", 1.05)));
-      for (const k of [-0.34, 0, 0.34]) this.greens.push({ at: new THREE.Vector3(k, 1.33, 0.27).applyMatrix4(turned(x, z, yaw, 0)).applyMatrix4(place), size: 0.24 + random() * 0.07 });
+      if (isFirst) for (const k of [-0.34, 0, 0.34]) this.greens.push({ at: new THREE.Vector3(k, 1.33, 0.27).applyMatrix4(turned(x, z, yaw, 0)).applyMatrix4(place), size: 0.24 + random() * 0.07 });
     }
-    const mesh = s.finish(this.material);
-    mesh.applyMatrix4(place);
-    this.meshes.push(mesh);
+    return s.finish(this.material);
+  }
 
-    // Every other house has a bougainvillea at one corner
-    if (nth % 2 === 0) {
-      const ivy = new Ivy(random), k = nth % 4 ? 1 : -1;
-      const reach = (y: number) => 0.35 + 0.35 * Math.abs(Math.sin(y * 1.7)) + (y > h - 1 ? 1.5 : 0);
-      ivy.patch(turned((k * w) / 2, d / 2, 0, 0), realLook.isLight ? 110 : 330, () => { const y = 0.1 + random() ** 0.7 * (h - 0.1); return [-k * random() * reach(y), y]; }, 0.4, 1.1);
-      ivy.patch(turned((k * w) / 2, d / 2, (k * Math.PI) / 2, 0), realLook.isLight ? 60 : 180, () => { const y = 0.1 + random() ** 0.8 * (h - 0.3); return [k * random() * reach(y) * 0.7, y]; }, 0.36, 1.1);
-      const creeper = new THREE.InstancedMesh(ivy.finish(), this.leaves, 1);
-      creeper.setMatrixAt(0, place);
-      creeper.setColorAt(0, new THREE.Color(0.95, 1.1, 0.75));
-      this.meshes.push(creeper);
-    }
+  /** Every other house has a bougainvillea at one corner. */
+  private creep(place: THREE.Matrix4, { width: w, depth: d, height: h }: HouseStyle, nth: number, random: () => number) {
+    const ivy = new Ivy(random), k = nth % 4 ? 1 : -1;
+    const reach = (y: number) => 0.35 + 0.35 * Math.abs(Math.sin(y * 1.7)) + (y > h - 1 ? 1.5 : 0);
+    ivy.patch(turned((k * w) / 2, d / 2, 0, 0), realLook.isLight ? 110 : 330, () => { const y = 0.1 + random() ** 0.7 * (h - 0.1); return [-k * random() * reach(y), y]; }, 0.4, 1.1);
+    ivy.patch(turned((k * w) / 2, d / 2, (k * Math.PI) / 2, 0), realLook.isLight ? 60 : 180, () => { const y = 0.1 + random() ** 0.8 * (h - 0.3); return [k * random() * reach(y) * 0.7, y]; }, 0.36, 1.1);
+    const creeper = new THREE.InstancedMesh(ivy.finish(), this.leaves, 1);
+    creeper.setMatrixAt(0, place);
+    creeper.setColorAt(0, new THREE.Color(0.95, 1.1, 0.75));
+    this.meshes.push(creeper);
   }
 
   /** A plastered tower on a foot of rough stones. bands are painted round it: from, to. */
@@ -133,20 +158,31 @@ export class Masons {
   /** A boulder instead of a ball of the same size. */
   rock(place: THREE.Matrix4) { this.rocks.push(place); }
 
+  /** A baked prop. Only if there are any. */
+  prop(name: PropName, place: THREE.Matrix4, tint: THREE.Color) {
+    let group = this.props.get(name);
+    if (!group) this.props.set(name, (group = { matrices: [], tints: [] }));
+    group.matrices.push(place);
+    group.tints.push(tint);
+  }
+
   /** A bush or a flower, where a round one stood. */
   green(at: THREE.Vector3, size: number) { this.greens.push({ at, size }); }
 
   /** Once there are trees. */
   finish(trees: Trees | null) {
     trees?.take("crag", this.rocks, this.rocks.map((_, i) => new THREE.Color(1.5, 1.14, 0.88).multiplyScalar(0.85 + 0.3 * ((i * 0.37) % 1))));
+    this.props.forEach(({ matrices, tints }, name) => trees?.take(name, matrices, tints));
     for (const mesh of this.meshes) {
       mesh.castShadow = mesh.receiveShadow = true;
-      this.scene.add(mesh);
+      if (!mesh.parent) this.scene.add(mesh);
     }
+    if (this.changing.length) this.scene.add(...this.changing);
     this.greens.forEach(({ at, size }, i) => trees?.add("bush", at.x, at.y, at.z, size, i * 1.7));
   }
 
   dispose() {
+    this.changing.forEach((both) => both.removeFromParent());
     for (const mesh of this.meshes) {
       mesh.removeFromParent();
       mesh.geometry.dispose();
