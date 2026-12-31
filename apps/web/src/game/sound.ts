@@ -1,7 +1,8 @@
 // All sounds are made here, without recordings: voices, chimes, sea, wind and crickets.
 
 import { Music } from "./music";
-import type { Song } from "./rules/songs";
+import { scoreOf, timeAt, type Song } from "./rules/songs";
+import { Clips, isSafariEngine, PORTION_S, type Draw } from "./sound-clips";
 
 export type Tune = "find" | "heart" | "letter" | "talk" | "level" | "wake" | "jump" | "splash" | "finale" | "bell" | "fireside" | "birds" | "yum" | "buoy" | "night" | "twinkle";
 
@@ -24,6 +25,16 @@ const NOTES: Record<Exclude<Tune, "splash">, { notes: number[]; gap: number; lon
 };
 
 const OPEN_HZ = 20000, UNDER_HZ = 520;
+/** During a call the game stays behind the voices, and so out of the other's microphone. */
+const CALL_SHARE = 0.45;
+
+const makeNoise = (context: BaseAudioContext) => {
+  const noise = context.createBuffer(1, context.sampleRate * 3, context.sampleRate), samples = noise.getChannelData(0);
+  for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
+  return noise;
+};
+/** A few steps will do, so that a sound drawn ahead can be used again. */
+const inSteps = (value: number, step: number) => Math.round(value / step) * step;
 
 export class Sound {
   private context: AudioContext | null = null;
@@ -38,6 +49,9 @@ export class Sound {
   private band: Music | null = null;
   private hasSong = false;
   private volume: number;
+  private isCalling = false;
+  private readonly clips = new Clips();
+  private singing: { player: HTMLAudioElement | null; isOver: boolean } | null = null;
   private readonly listeners = new AbortController();
 
   constructor(volume: number) {
@@ -49,10 +63,45 @@ export class Sound {
 
   setVolume(volume: number) {
     this.volume = volume;
-    if (this.context && this.out) this.out.gain.setTargetAtTime(volume, this.context.currentTime, 0.05);
+    if (this.context && this.out) this.out.gain.setTargetAtTime(this.loudness, this.context.currentTime, 0.05);
+  }
+
+  private get loudness(): number {
+    return this.volume * (this.isCalling ? CALL_SHARE : 1);
+  }
+
+  /** On iPhones and iPads the sounds come from recordings meanwhile: see sound-clips.ts. */
+  private get hasOnlyClips(): boolean {
+    return this.isCalling && isSafariEngine();
+  }
+
+  /** A call begins or ends. */
+  setCalling(isCalling: boolean) {
+    if (this.isCalling === isCalling) return;
+    if (this.hasSong) this.stopSong(); // it goes on with the next frame, the other way
+    this.isCalling = isCalling;
+    this.setVolume(this.volume);
+    if (this.hasOnlyClips) this.context?.suspend().catch(() => {});
+    else if (this.context?.state === "suspended") this.context.resume().catch(() => {});
+  }
+
+  /** Draws a sound now, or takes it from a recording. */
+  private sketch(key: string, seconds: number, draw: Draw) {
+    if (!this.hasOnlyClips) {
+      if (this.context && this.out) draw(this.context, this.out);
+      return;
+    }
+    const loud = inSteps(this.loudness, 0.05);
+    if (loud > 0) this.clips.play(`${key} ${loud.toFixed(2)}`, seconds, (context, out) => {
+      const level = context.createGain();
+      level.gain.value = loud;
+      level.connect(out);
+      draw(context, level);
+    });
   }
 
   private start() {
+    if (this.hasOnlyClips) return this.clips.unlock();
     if (this.context) {
       if (this.context.state === "suspended") this.context.resume().catch(() => {});
       return;
@@ -61,15 +110,12 @@ export class Sound {
       const context = new AudioContext();
       this.context = context;
       this.out = context.createGain();
-      this.out.gain.value = this.volume;
+      this.out.gain.value = this.loudness;
       this.water = context.createBiquadFilter();
       this.water.type = "lowpass";
       this.water.frequency.value = this.isMuffled ? UNDER_HZ : OPEN_HZ;
       this.out.connect(this.water).connect(context.destination);
-      const noise = context.createBuffer(1, context.sampleRate * 3, context.sampleRate);
-      const samples = noise.getChannelData(0);
-      for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
-      this.noise = noise;
+      this.noise = makeNoise(context);
       this.sea = this.murmur(420, 0.11);
       this.wind = this.murmur(900, 0.23, 0.6);
       this.crickets = this.chirping();
@@ -153,10 +199,8 @@ export class Sound {
       this.hiss(700, 0.35, 0.22);
       return;
     }
-    const { context, out } = this;
-    if (!context || !out) return;
     const { notes, gap, long, loud, wave } = NOTES[tune];
-    notes.forEach((note, i) => {
+    this.sketch(`${tune} ${pitch.toFixed(2)}`, (notes.length - 1) * gap + long + 0.1, (context, out) => { notes.forEach((note, i) => {
       const at = context.currentTime + i * gap;
       const tone = context.createOscillator();
       tone.type = wave;
@@ -168,15 +212,18 @@ export class Sound {
       tone.connect(level).connect(out);
       tone.start(at);
       tone.stop(at + long + 0.05);
-    });
+    }); });
   }
 
   private hiss(tone: number, seconds: number, loud: number) {
-    const { context, out, noise } = this;
-    if (!context || !out || !noise) return;
+    if (this.hasOnlyClips) [tone, seconds, loud] = [inSteps(tone, 400) || 200, Math.max(0.02, inSteps(seconds, 0.02)), Math.max(0.05, inSteps(loud, 0.05))];
+    this.sketch(`hiss ${tone} ${seconds.toFixed(2)} ${loud.toFixed(2)}`, seconds + 0.08, (context, out) => this.rush(context, out, tone, seconds, loud));
+  }
+
+  private rush(context: BaseAudioContext, out: AudioNode, tone: number, seconds: number, loud: number) {
     const now = context.currentTime;
     const source = context.createBufferSource();
-    source.buffer = noise;
+    source.buffer = context === this.context ? this.noise : makeNoise(context);
     const filter = context.createBiquadFilter();
     filter.type = "bandpass";
     filter.frequency.setValueAtTime(tone * 2, now);
@@ -213,6 +260,7 @@ export class Sound {
    * itself, and starts later if the browser doesn't allow sound yet.
    */
   playSong(song: Song, since: number) {
+    if (this.hasOnlyClips) return this.playRecorded(song, since);
     if (!this.context || !this.out || this.context.state !== "running") return;
     if (!this.hasSong) {
       this.band ??= new Music(this.context, this.out);
@@ -222,19 +270,46 @@ export class Sound {
     this.band?.update();
   }
 
+  /** The whole song is drawn at once. That takes a moment, so it comes in where the dance is by then. */
+  private async playRecorded(song: Song, since: number) {
+    if (this.hasSong) return;
+    this.hasSong = true;
+    const singing = (this.singing = { player: null as HTMLAudioElement | null, isOver: false });
+    const from = performance.now() - since * 1000, loud = this.loudness;
+    if (loud <= 0) return;
+    const player = await this.clips.play(`song ${song.id} ${loud.toFixed(2)}`, timeAt(song, scoreOf(song).beats) + 2.5, (context, out) => {
+      const level = context.createGain();
+      level.gain.value = loud;
+      level.connect(out);
+      const band = new Music(context, level);
+      band.start(song);
+      return () => band.update(PORTION_S + 0.3);
+    });
+    if (singing.isOver) return player?.pause();
+    singing.player = player;
+    if (player) player.currentTime = (performance.now() - from) / 1000;
+  }
+
   stopSong() {
-    if (this.hasSong) this.band?.stop();
+    if (this.singing) {
+      this.singing.isOver = true;
+      this.singing.player?.pause();
+      this.singing = null;
+    } else if (this.hasSong) this.band?.stop();
     this.hasSong = false;
   }
 
   /** loud is from 0 to 1, for someone further away. */
   speak(species: "cat" | "dog", loud = 1, pitch = 1) {
-    const { context, out } = this;
-    if (!context || !out || loud < 0.02) return;
-    if (species === "dog") {
-      [0, 0.24].forEach((wait) => this.bark(context.currentTime + wait, loud, pitch));
-      return;
-    }
+    if (loud < 0.02) return;
+    if (this.hasOnlyClips) loud = Math.max(0.1, inSteps(loud, 0.1));
+    this.sketch(`${species} ${pitch.toFixed(2)} ${loud.toFixed(1)}`, 0.75, (context, out) => {
+      if (species === "dog") [0, 0.24].forEach((wait) => this.bark(context, out, context.currentTime + wait, loud, pitch));
+      else this.meow(context, out, loud, pitch);
+    });
+  }
+
+  private meow(context: BaseAudioContext, out: AudioNode, loud: number, pitch: number) {
     // "Mi-a-ow": a rough tone that rises and falls, through a mouth that opens and closes
     const now = context.currentTime, long = 0.62;
     const tone = context.createOscillator();
@@ -264,8 +339,7 @@ export class Sound {
     tone.stop(now + long + 0.05);
   }
 
-  private bark(at: number, loud: number, pitch: number) {
-    const context = this.context!;
+  private bark(context: BaseAudioContext, out: AudioNode, at: number, loud: number, pitch: number) {
     const tone = context.createOscillator();
     tone.type = "sawtooth";
     tone.frequency.setValueAtTime(300 * pitch, at);
@@ -279,14 +353,16 @@ export class Sound {
     level.gain.setValueAtTime(0, at);
     level.gain.linearRampToValueAtTime(0.42 * loud, at + 0.012);
     level.gain.exponentialRampToValueAtTime(0.0008, at + 0.17);
-    tone.connect(chest).connect(level).connect(this.out!);
+    tone.connect(chest).connect(level).connect(out);
     tone.start(at);
     tone.stop(at + 0.2);
   }
 
   dispose() {
     this.listeners.abort();
+    this.stopSong();
     this.band?.dispose();
+    this.clips.dispose();
     this.context?.close().catch(() => {});
     this.context = null;
   }

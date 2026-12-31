@@ -238,6 +238,7 @@ function Screens({ running, isTouch, options }: { running: Running; isTouch: boo
   }, [name, settings, options, game, id, wants]);
   useEffect(() => { if (options.has("local") || options.has("in")) enter(false); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => line?.close(), [line]); // the call itself goes on
+  useEffect(() => sound.setCalling(isCalling), [sound, isCalling]);
   const callWindow = call && talk.status !== "off" && <CallWindow call={call} />;
 
   // ── keys and menus ────────────────────────────────────────────────────────

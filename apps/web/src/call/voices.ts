@@ -1,6 +1,8 @@
 // The others' voices, and how loud they are.
 //
-// iPhones ignore the volume of a page's sounds. There the voices go through Web Audio.
+// iPhones ignore the volume of a page's sounds. There the voices go through Web Audio, but only while
+// they have to be quieter or louder: Safari takes the echo out of the microphone only for voices that
+// play directly, and Web Audio makes the sound of the whole page crackle more easily.
 
 import type { RemoteTrack } from "livekit-client";
 
@@ -22,6 +24,7 @@ export class Voices {
   /** Called when that is found out. */
   onLocked: () => void = () => {};
   private context: AudioContext | null = null;
+  private limiter: DynamicsCompressorNode | null = null;
   private level = 1;
 
   constructor(isApple: boolean) {
@@ -45,14 +48,14 @@ export class Voices {
     this.all.set(id, { track, element, gain: null, source: null, isDucked: false });
     document.body.appendChild(element); // there it goes on, whatever happens to the window with the faces
     this.adjust();
+    this.restIfUnneeded();
   }
 
   stop(id: string, track?: RemoteTrack) {
     const voice = this.all.get(id);
     if (!voice || (track && track !== voice.track)) return;
     this.all.delete(id);
-    voice.source?.disconnect();
-    voice.gain?.disconnect();
+    this.disconnect(voice);
     voice.track.detach(voice.element);
     voice.element.remove();
   }
@@ -60,7 +63,9 @@ export class Voices {
   /** 1 is as loud as they come in. */
   setLevel(level: number) {
     this.level = Math.max(0, Math.min(MOST, level));
+    if (this.needsWebAudio && this.context && this.context.state !== "running") this.context.resume().catch(() => {});
     this.adjust();
+    this.restIfUnneeded();
   }
 
   /** Much quieter, while my own echo comes with it. */
@@ -74,17 +79,35 @@ export class Voices {
   /** From a tap: only then do iPhones start Web Audio. */
   unlock() {
     if (!this.isLocked) return;
+    const isNew = !this.context;
     try {
       if (!this.context) {
         const context = new (window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext)();
         context.onstatechange = () => {
           this.adjust();
-          if (this.all.size && context.state !== "running") context.resume().catch(() => {});
+          if (this.all.size && this.needsWebAudio && context.state !== "running") context.resume().catch(() => {});
         };
+        // Louder than they come in must not mean distorted
+        this.limiter = context.createDynamicsCompressor();
+        this.limiter.threshold.value = -6;
+        this.limiter.knee.value = 4;
+        this.limiter.ratio.value = 16;
+        this.limiter.attack.value = 0.003;
+        this.limiter.release.value = 0.2;
+        this.limiter.connect(context.destination);
         this.context = context;
       }
-      if (this.context.state !== "running") this.context.resume().catch(() => {});
+      // Once started from a tap, it may start again later without one
+      if ((isNew || this.needsWebAudio) && this.context.state !== "running") this.context.resume().then(() => this.restIfUnneeded(), () => {});
     } catch {}
+  }
+
+  private get needsWebAudio(): boolean {
+    return this.isLocked && this.level !== 1 && this.level !== 0;
+  }
+
+  private restIfUnneeded() {
+    if (!this.needsWebAudio && this.context?.state === "running") this.rest();
   }
 
   rest() {
@@ -104,11 +127,18 @@ export class Voices {
         voice.element.volume = Math.min(1, level);
         continue;
       }
-      const isConnected = this.connect(voice);
-      if (isConnected) voice.gain!.gain.value = level;
-      // Without Web Audio the element plays by itself, so that nobody goes unheard
-      voice.element.muted = isConnected || level === 0;
+      const isConnected = this.needsWebAudio && this.connect(voice);
+      if (isConnected) voice.gain!.gain.setTargetAtTime(level, this.context!.currentTime, 0.03);
+      else if (voice.gain) this.disconnect(voice);
+      // Without Web Audio the element plays by itself, so that nobody goes unheard. It can't be quieter, only silent
+      voice.element.muted = isConnected || level === 0 || voice.isDucked;
     }
+  }
+
+  private disconnect(voice: Voice) {
+    voice.source?.disconnect();
+    voice.gain?.disconnect();
+    voice.source = voice.gain = null;
   }
 
   private connect(voice: Voice): boolean {
@@ -118,7 +148,8 @@ export class Voices {
     try {
       voice.source = context.createMediaStreamSource(new MediaStream([voice.track.mediaStreamTrack]));
       voice.gain = context.createGain();
-      voice.source.connect(voice.gain).connect(context.destination);
+      voice.gain.gain.value = 0;
+      voice.source.connect(voice.gain).connect(this.limiter!);
       return true;
     } catch (error) {
       console.warn("[JustUS] Volume of the call:", error);

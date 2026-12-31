@@ -1992,14 +1992,14 @@ return { Camera };
 /** How often loudness is measured. */
 const TICK_MS = 100;
 
-const WINDOW = 70; // 7 s
+/** How long to listen, how much of that I have to talk, and how alike it has to be, so often in a row. */
+
+const CAREFUL       = { window: 70, said: 28, alike: 0.67, detail: 0.57, looks: 4 };
+/** Most echoes are plain to hear: those needn't go on for ten seconds, but only for six. */
+const QUICK       = { window: 40, said: 22, alike: 0.84, detail: 0.78, looks: 2 };
 const LAGS = [1, 14]; // the way there and back takes 0.1 to 1.4 s
 const SILENCE_DB = -60;
 const LOUD_DB = -42;
-const LEAST_SAID = 28; // measurements while I talk, or there is nothing to go by
-const ALIKE = 0.67;
-const ALIKE_IN_DETAIL = 0.57;
-const LOOKS = 4; // so often in a row, with the same delay
 
 const loudness = (level        ) => (level > 0 ? Math.max(SILENCE_DB, 20 * Math.log10(level)) : SILENCE_DB);
 const average = (all          ) => all.reduce((sum, value) => sum + value, 0) / all.length;
@@ -2024,8 +2024,7 @@ const details = (all          ) => all.map((value, i) => value - average(all.sli
 class EchoWatch {
           mine           = [];
           theirs           = [];
-          lag = 0;
-          looks = 0;
+                   last = new Map                                      ();
   /** Whether I hear myself, or null while I haven't said enough to tell. */
   isEcho                 = null;
 
@@ -2033,7 +2032,7 @@ class EchoWatch {
   add(mine        , theirs        ) {
     this.mine.push(loudness(mine));
     this.theirs.push(loudness(theirs));
-    if (this.mine.length > WINDOW + LAGS[1]) {
+    if (this.mine.length > CAREFUL.window + LAGS[1]) {
       this.mine.shift();
       this.theirs.shift();
     }
@@ -2043,31 +2042,36 @@ class EchoWatch {
   reset() {
     this.mine = [];
     this.theirs = [];
-    this.looks = 0;
+    this.last.clear();
     this.isEcho = null;
   }
 
-  /** Call it about twice a second. */
+  /** Call it about twice a second. Only the careful look can tell that there is no echo. */
   check()                 {
-    const { mine, theirs } = this;
-    if (mine.length < WINDOW + LAGS[1]) return (this.isEcho = null);
-    const said = mine.slice(0, WINDOW);
+    const isPlain = this.look(QUICK), isEcho = this.look(CAREFUL);
+    return (this.isEcho = isPlain || isEcho);
+  }
+
+          look(how      )                 {
+    const long = how.window + LAGS[1], mine = this.mine.slice(-long), theirs = this.theirs.slice(-long);
+    if (mine.length < long) return null;
+    const said = mine.slice(0, how.window);
     // Only around my own words: what they say while I am silent is no echo
     const isTalking = said.map((_, i) => said.slice(Math.max(0, i - 2), i + 3).some((db) => db > LOUD_DB));
     const whileTalking = (all          ) => all.filter((_, i) => isTalking[i]);
-    if (whileTalking(said).length < LEAST_SAID) {
-      this.looks = 0;
-      return (this.isEcho = null);
+    if (whileTalking(said).length < how.said) { // nothing to go by
+      this.last.delete(how);
+      return null;
     }
     let best = 0, lag = 0;
     for (let i = LAGS[0]; i <= LAGS[1]; i++) {
-      const score = alike(whileTalking(said), whileTalking(theirs.slice(i, i + WINDOW)));
+      const score = alike(whileTalking(said), whileTalking(theirs.slice(i, i + how.window)));
       if (score > best) [best, lag] = [score, i];
     }
-    const isAlike = best > ALIKE && alike(whileTalking(details(said)), whileTalking(details(theirs.slice(lag, lag + WINDOW)))) > ALIKE_IN_DETAIL;
-    this.looks = isAlike ? (Math.abs(lag - this.lag) <= 1 ? this.looks + 1 : 1) : 0;
-    this.lag = lag;
-    return (this.isEcho = isAlike ? this.looks >= LOOKS || null : false);
+    const isAlike = best > how.alike && alike(whileTalking(details(said)), whileTalking(details(theirs.slice(lag, lag + how.window)))) > how.detail;
+    const last = this.last.get(how), looks = !isAlike ? 0 : last && Math.abs(lag - last.lag) <= 1 ? last.looks + 1 : 1;
+    this.last.set(how, { lag, looks });
+    return isAlike ? looks >= how.looks || null : false;
   }
 }
 return { TICK_MS, EchoWatch };
@@ -2362,7 +2366,9 @@ return { Microphone };
   const { Voices } = (() => {
 // The others' voices, and how loud they are.
 //
-// iPhones ignore the volume of a page's sounds. There the voices go through Web Audio.
+// iPhones ignore the volume of a page's sounds. There the voices go through Web Audio, but only while
+// they have to be quieter or louder: Safari takes the echo out of the microphone only for voices that
+// play directly, and Web Audio makes the sound of the whole page crackle more easily.
 
 const DUCKED = 0.12;
 const MOST = 3; // Web Audio can also make them louder than they are
@@ -2374,6 +2380,7 @@ class Voices {
   /** Called when that is found out. */
   onLocked             = () => {};
           context                      = null;
+          limiter                                = null;
           level = 1;
 
   constructor(isApple         ) {
@@ -2397,14 +2404,14 @@ class Voices {
     this.all.set(id, { track, element, gain: null, source: null, isDucked: false });
     document.body.appendChild(element); // there it goes on, whatever happens to the window with the faces
     this.adjust();
+    this.restIfUnneeded();
   }
 
   stop(id        , track              ) {
     const voice = this.all.get(id);
     if (!voice || (track && track !== voice.track)) return;
     this.all.delete(id);
-    voice.source?.disconnect();
-    voice.gain?.disconnect();
+    this.disconnect(voice);
     voice.track.detach(voice.element);
     voice.element.remove();
   }
@@ -2412,7 +2419,9 @@ class Voices {
   /** 1 is as loud as they come in. */
   setLevel(level        ) {
     this.level = Math.max(0, Math.min(MOST, level));
+    if (this.needsWebAudio && this.context && this.context.state !== "running") this.context.resume().catch(() => {});
     this.adjust();
+    this.restIfUnneeded();
   }
 
   /** Much quieter, while my own echo comes with it. */
@@ -2426,17 +2435,35 @@ class Voices {
   /** From a tap: only then do iPhones start Web Audio. */
   unlock() {
     if (!this.isLocked) return;
+    const isNew = !this.context;
     try {
       if (!this.context) {
         const context = new (window.AudioContext ?? (window                                                          ).webkitAudioContext)();
         context.onstatechange = () => {
           this.adjust();
-          if (this.all.size && context.state !== "running") context.resume().catch(() => {});
+          if (this.all.size && this.needsWebAudio && context.state !== "running") context.resume().catch(() => {});
         };
+        // Louder than they come in must not mean distorted
+        this.limiter = context.createDynamicsCompressor();
+        this.limiter.threshold.value = -6;
+        this.limiter.knee.value = 4;
+        this.limiter.ratio.value = 16;
+        this.limiter.attack.value = 0.003;
+        this.limiter.release.value = 0.2;
+        this.limiter.connect(context.destination);
         this.context = context;
       }
-      if (this.context.state !== "running") this.context.resume().catch(() => {});
+      // Once started from a tap, it may start again later without one
+      if ((isNew || this.needsWebAudio) && this.context.state !== "running") this.context.resume().then(() => this.restIfUnneeded(), () => {});
     } catch {}
+  }
+
+          get needsWebAudio()          {
+    return this.isLocked && this.level !== 1 && this.level !== 0;
+  }
+
+          restIfUnneeded() {
+    if (!this.needsWebAudio && this.context?.state === "running") this.rest();
   }
 
   rest() {
@@ -2456,11 +2483,18 @@ class Voices {
         voice.element.volume = Math.min(1, level);
         continue;
       }
-      const isConnected = this.connect(voice);
-      if (isConnected) voice.gain .gain.value = level;
-      // Without Web Audio the element plays by itself, so that nobody goes unheard
-      voice.element.muted = isConnected || level === 0;
+      const isConnected = this.needsWebAudio && this.connect(voice);
+      if (isConnected) voice.gain .gain.setTargetAtTime(level, this.context .currentTime, 0.03);
+      else if (voice.gain) this.disconnect(voice);
+      // Without Web Audio the element plays by itself, so that nobody goes unheard. It can't be quieter, only silent
+      voice.element.muted = isConnected || level === 0 || voice.isDucked;
     }
+  }
+
+          disconnect(voice       ) {
+    voice.source?.disconnect();
+    voice.gain?.disconnect();
+    voice.source = voice.gain = null;
   }
 
           connect(voice       )          {
@@ -2470,7 +2504,8 @@ class Voices {
     try {
       voice.source = context.createMediaStreamSource(new MediaStream([voice.track.mediaStreamTrack]));
       voice.gain = context.createGain();
-      voice.source.connect(voice.gain).connect(context.destination);
+      voice.gain.gain.value = 0;
+      voice.source.connect(voice.gain).connect(this.limiter );
       return true;
     } catch (error) {
       console.warn("[JustUS] Volume of the call:", error);
