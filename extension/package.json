@@ -1,6 +1,6 @@
 {
   "name": "justus-extension",
-  "version": "2.3.0",
+  "version": "2.3.1",
   "private": true,
   "type": "module",
   "description": "JustUS for Chrome: watch together, with a video call",

@@ -83,7 +83,6 @@
     // An ad that starts right after a jump gets in its way: finish the jump afterwards
     placeAfterAd = Date.now() - lastPartyMove.at < 3000 ? lastPartyMove.time : null;
     if (IS_PRIME_SITE && readPrimeTimeline()) placeAtAd = readPrimeTimeline().time;
-    setPlaybackRate(1.0);
     // An ad only plays when the movie was playing. Some players pause it a moment before.
     if (isSynced && !isHeld) isPartyPlaying = true;
     isHeld = false;
@@ -136,7 +135,6 @@
     if (!isHeld) {
       isHeld = true;
       if (isSynced) isPartyPlaying = payload ? !!payload.isPlaying : isVideoPlaying();
-      setPlaybackRate(1.0);
       // There is plenty of time to load, so get in place now rather than when the ad ends
       const place = payload ? payload.time + WAIT_AHEAD_S : null;
       const isOff = isSynced && place > 1 && Math.abs(getMovieTime() - place) > 0.7;

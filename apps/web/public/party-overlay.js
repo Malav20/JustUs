@@ -337,13 +337,16 @@
   }
   // Timing rules for playback sync. Tested in apps/web/tests.
 const SYNC = {
-  HEARTBEAT_INTERVAL_MS: 2000,
+  HEARTBEAT_INTERVAL_MS: 15000,
+  HEARTBEAT_AFTER_ACTION_MS: 4500, // once more after a play, pause or jump: has everyone followed?
   USER_ACTION_GRACE_MS: 3500,
   SYNC_ACTION_COOLDOWN_MS: 400,
-  RATE_DEADBAND_S: 0.15,
-  RATE_FAST: 1.04,
-  RATE_SLOW: 0.96,
-  HARD_SEEK_WHILE_PLAYING_S: 1.2,
+  // Playing a little faster or slower makes the sound cut, and a jump has to load. So a playing movie
+  // is left alone until people are really apart.
+  APART_S: 1.5,
+  FAR_APART_S: 5,
+  JUMP_AGAIN_AFTER_MS: 60000,
+  MOST_LEAD_S: 4,
   HARD_SEEK_WHILE_PAUSED_S: 0.2,
   HEARTBEAT_MAX_LATENCY_S: 0.4,
   PLAY_MAX_LATENCY_S: 1.5,
@@ -368,42 +371,53 @@ function shouldSeek(currentTime, targetTime, threshold = SYNC.EVENT_SEEK_THRESHO
   return targetTime > 1.0 && Math.abs(currentTime - targetTime) > threshold;
 }
 
-  function computeHeartbeatCorrection(input) {
-    const latency = clampLatencySeconds(input.sentAt, input.now, SYNC.HEARTBEAT_MAX_LATENCY_S);
-    const expected = expectedRemoteTime(input.payloadTime, input.isPlaying, latency);
-    const delta = expected - input.currentTime;
-    const drift = Math.abs(delta);
-    const correction = {};
-
-    if (input.isPlaying) {
-      correction.ensurePlaying = true;
-      if (drift > SYNC.HARD_SEEK_WHILE_PLAYING_S && expected > SYNC.MIN_MEANINGFUL_TIME_S) {
-        correction.seekTo = expected;
-        correction.playbackRate = 1.0;
-      } else if (delta > SYNC.RATE_DEADBAND_S) {
-        correction.playbackRate = SYNC.RATE_FAST;
-      } else if (delta < -SYNC.RATE_DEADBAND_S) {
-        correction.playbackRate = SYNC.RATE_SLOW;
-      } else {
-        correction.playbackRate = 1.0;
-      }
-    } else {
-      correction.playbackRate = 1.0;
-      correction.ensurePaused = true;
-      if (drift > SYNC.HARD_SEEK_WHILE_PAUSED_S && expected > SYNC.MIN_MEANINGFUL_TIME_S) {
-        correction.seekTo = expected;
-      }
-    }
-    return correction;
+  /** Where a paused movie has to go, or null. Nobody hears that, so it may be exact. */
+  function pausedCorrection(currentTime, partyTime) {
+    const isOff = partyTime > SYNC.MIN_MEANINGFUL_TIME_S && Math.abs(currentTime - partyTime) > SYNC.HARD_SEEK_WHILE_PAUSED_S;
+    return isOff ? partyTime : null;
   }
 
-  function computeHeartbeatPositionCorrection(input, localIsPlaying) {
-    if (localIsPlaying !== input.isPlaying) return {};
-    const full = computeHeartbeatCorrection(input);
-    const correction = {};
-    if (full.seekTo !== undefined) correction.seekTo = full.seekTo;
-    if (full.playbackRate !== undefined) correction.playbackRate = full.playbackRate;
-    return correction;
+  /**
+   * Decides when a playing movie has to jump to the party. Loading takes a moment after every jump, and
+   * the party goes on meanwhile: it learns how long that is here, and jumps that much further next time.
+   */
+  function makeDriftWatch() {
+    let lead = 0;
+    let lastJump = null; // { at, lead } of the last jump to a party that was already playing
+    let correctedAt = -Infinity;
+    let wasApart = false;
+    return {
+      jumped(now, usedLead = 0) {
+        lastJump = { at: now, lead: usedLead };
+        wasApart = false;
+      },
+      /** Somebody has just played, paused or jumped: what was seen before no longer counts. */
+      reset() {
+        lastJump = null;
+        wasApart = false;
+      },
+      /** For every position the leader reports. Says where to jump to, or null. */
+      check({ currentTime, payloadTime, sentAt, now }) {
+        const expected = expectedRemoteTime(payloadTime, true, clampLatencySeconds(sentAt, now, SYNC.HEARTBEAT_MAX_LATENCY_S));
+        const behind = expected - currentTime, gap = Math.abs(behind);
+        if (lastJump) {
+          if (now - lastJump.at < 30000 && gap < SYNC.FAR_APART_S) lead = Math.max(0, Math.min(SYNC.MOST_LEAD_S, lastJump.lead + behind));
+          lastJump = null;
+        }
+        if (gap <= SYNC.APART_S || expected <= SYNC.MIN_MEANINGFUL_TIME_S) {
+          wasApart = false;
+          return null;
+        }
+        // One report may be off, when a device was loading. Only a big gap can't wait
+        if (gap < SYNC.FAR_APART_S && (!wasApart || now - correctedAt < SYNC.JUMP_AGAIN_AFTER_MS)) {
+          wasApart = true;
+          return null;
+        }
+        correctedAt = now;
+        this.jumped(now, lead);
+        return expected + lead;
+      },
+    };
   }
 
   // ── ads that are part of a player's clock ─────────────────────────────────
@@ -744,24 +758,6 @@ function shouldSeek(currentTime, targetTime, threshold = SYNC.EVENT_SEEK_THRESHO
     if (v) {
       try {
         v.currentTime = timeInSeconds;
-      } catch (e) {}
-    }
-  }
-
-  let currentPlaybackRate = 1.0;
-  function setPlaybackRate(rate) {
-    if (Math.abs(currentPlaybackRate - rate) < 0.01) return;
-    currentPlaybackRate = rate;
-    const ytp = getYouTubePlayer();
-    if (ytp && typeof ytp.setPlaybackRate === "function") {
-      try {
-        ytp.setPlaybackRate(rate);
-      } catch (e) {}
-    }
-    const v = findVideoElement();
-    if (v) {
-      try {
-        v.playbackRate = rate;
       } catch (e) {}
     }
   }
@@ -3203,7 +3199,8 @@ return { Call, Line };
   // otherwise keep pulling the rest back.
   // ─────────────────────────────────────────────────────────────────
   let lastUserActionTime = 0;
-  let lastHeartbeatAt = 0;
+  let heartbeatSentAt = 0;
+  const drift = makeDriftWatch();
   let syncLockId = 0;
 
   // Blocks outgoing events while a remote action runs, including one that takes a while (Prime).
@@ -3230,6 +3227,7 @@ return { Call, Line };
 
   function goToParty(payload, isPlaying) {
     isSynced = true;
+    if (isPlaying) drift.jumped(Date.now());
     applySyncPlayerAction(() => {
       const now = Date.now();
       const target = isPlaying ? playTargetTime(payload.time, payload.sentAt || now, now) : payload.time;
@@ -3257,6 +3255,7 @@ return { Call, Line };
     }
     showNotice(`Played by ${labelOf(payload.from)}`);
     lastUserActionTime = Date.now();
+    drift.reset();
     if (!isSynced) { goToParty(payload, true); return; }
     applySyncPlayerAction(() => {
       const now = Date.now();
@@ -3272,6 +3271,7 @@ return { Call, Line };
     showNotice(`Paused by ${labelOf(payload.from)}`);
     isSynced = true;
     lastUserActionTime = Date.now();
+    drift.reset();
     applySyncPlayerAction(() => {
       const isOff =
         payload.time > SYNC.MIN_MEANINGFUL_TIME_S &&
@@ -3285,13 +3285,13 @@ return { Call, Line };
     if (Math.abs(getPartyPlace() - payload.time) < SYNC.EVENT_SEEK_THRESHOLD_S) return;
     showNotice(`${labelOf(payload.from)} jumped to ${formatTime(payload.time)}`);
     lastUserActionTime = Date.now();
+    drift.reset();
     if (!isSynced) { goToParty(payload, !!payload.isPlaying); return; }
     applySyncPlayerAction(() => moveWithParty(payload.time, isHeld || isMyAd ? isPartyPlaying : isVideoPlaying()));
   }
 
   function handleRemoteHeartbeat(payload) {
     if (payload.from !== pickLeader(members)?.id || !isAboutMyMovie(payload)) return;
-    lastHeartbeatAt = Date.now();
     if (isSyncActionInProgress || isHeld || isMyAd || !isWatching()) return;
     if (Date.now() - lastUserActionTime < SYNC.USER_ACTION_GRACE_MS) return;
 
@@ -3306,21 +3306,16 @@ return { Call, Line };
       return;
     }
 
-    const correction = computeHeartbeatPositionCorrection(
-      {
-        currentTime: getMovieTime(),
-        payloadTime: payload.time,
-        isPlaying: remotePlaying,
-        sentAt: payload.sentAt || now,
-        now,
-      },
-      localPlaying
-    );
-    // Only a jump may block this person's own play and pause; this runs every two seconds
-    if (correction.playbackRate !== undefined) setPlaybackRate(correction.playbackRate);
-    if (correction.seekTo !== undefined) {
-      applySyncPlayerAction(() => moveWithParty(correction.seekTo, remotePlaying));
-    }
+    if (localPlaying && isLoading()) return; // it stands still for a moment: that says nothing
+    const target = localPlaying
+      ? drift.check({ currentTime: getMovieTime(), payloadTime: payload.time, sentAt: payload.sentAt || now, now })
+      : pausedCorrection(getMovieTime(), payload.time);
+    if (target !== null) applySyncPlayerAction(() => moveWithParty(target, remotePlaying));
+  }
+
+  function isLoading() {
+    const v = findVideoElement();
+    return Boolean(v) && (v.seeking || v.readyState < 3);
   }
 
   const earlyQuestions = new Map(); // id → what it asked before this device knew the answer
@@ -3348,14 +3343,19 @@ return { Call, Line };
     goToParty(payload, !!payload.isPlaying);
   }
 
-  setInterval(() => {
+  /** The leader says where the movie is: now and then, and once after somebody did something. */
+  function sendHeartbeatIfDue() {
+    const now = Date.now();
+    const isAfterAction = lastUserActionTime > heartbeatSentAt && now - lastUserActionTime >= SYNC.HEARTBEAT_AFTER_ACTION_MS;
+    if (!isAfterAction && now - heartbeatSentAt < SYNC.HEARTBEAT_INTERVAL_MS) return;
     if (!isSynced || isSyncActionInProgress || isHeld || isMyAd || !isWatching() || !isLeader()) return;
-    setPlaybackRate(1.0); // may have been catching up with an earlier leader
     const time = getMovieTime();
     const isPlaying = isVideoPlaying();
-    if (time < SYNC.MIN_MEANINGFUL_TIME_S && !isPlaying) return;
+    if ((time < SYNC.MIN_MEANINGFUL_TIME_S && !isPlaying) || (isPlaying && isLoading())) return;
+    heartbeatSentAt = now;
     sendToParty("SYNC_HEARTBEAT", { time, isPlaying });
-  }, SYNC.HEARTBEAT_INTERVAL_MS);
+  }
+  setInterval(sendHeartbeatIfDue, 1000);
 
   function attachLocalPlayerListeners() {
     const v = findVideoElement();
@@ -3379,6 +3379,7 @@ return { Call, Line };
       }
       if (event === "SEEK" && time < SYNC.MIN_MEANINGFUL_TIME_S) return;
       lastUserActionTime = Date.now();
+      drift.reset();
       isPartyPlaying = isPlaying;
       sendToParty(event, { time, isPlaying });
     };
@@ -3500,7 +3501,6 @@ return { Call, Line };
     // An ad that starts right after a jump gets in its way: finish the jump afterwards
     placeAfterAd = Date.now() - lastPartyMove.at < 3000 ? lastPartyMove.time : null;
     if (IS_PRIME_SITE && readPrimeTimeline()) placeAtAd = readPrimeTimeline().time;
-    setPlaybackRate(1.0);
     // An ad only plays when the movie was playing. Some players pause it a moment before.
     if (isSynced && !isHeld) isPartyPlaying = true;
     isHeld = false;
@@ -3553,7 +3553,6 @@ return { Call, Line };
     if (!isHeld) {
       isHeld = true;
       if (isSynced) isPartyPlaying = payload ? !!payload.isPlaying : isVideoPlaying();
-      setPlaybackRate(1.0);
       // There is plenty of time to load, so get in place now rather than when the ad ends
       const place = payload ? payload.time + WAIT_AHEAD_S : null;
       const isOff = isSynced && place > 1 && Math.abs(getMovieTime() - place) > 0.7;
@@ -3933,7 +3932,6 @@ return { Call, Line };
     saveParty();
     stopCall();
     clearChat();
-    setPlaybackRate(1.0); // sync may have left it slightly fast or slow
     announced = "";
     if (isConnected) partyChannel.untrack().catch(() => {});
     memberNews.delete(myId);
@@ -4151,8 +4149,6 @@ return { Call, Line };
       partyTick();
       const playing = isVideoPlaying();
       if (playing !== isWakeLockRequested) setWakeLock(playing);
-      // Nobody to follow: don't stay on the slightly fast or slow catch-up speed
-      if (Date.now() - lastHeartbeatAt > SYNC.HEARTBEAT_INTERVAL_MS * 4) setPlaybackRate(1.0);
       renderPanel();
     } catch (err) {
       console.warn("[JustUS]", err);

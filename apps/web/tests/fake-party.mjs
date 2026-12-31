@@ -7,7 +7,7 @@ export const M2 = "https://www.netflix.com/watch/222";
 
 export function makeParty() {
   const player = {
-    time: 100, isPlaying: true, isOpen: true, isAd: false, rate: 1,
+    time: 100, isPlaying: true, isOpen: true, isAd: false,
     moves: [], sent: [], notices: [], waiting: "", asked: 0,
     paused: false, readyState: 4, seeking: false,
     move(time, playing) {
@@ -19,7 +19,8 @@ export function makeParty() {
   };
   const sync = load(["party-core.js", "sync-math.js", "sync-handlers.js", "ad-wait.js"], `{
     handleRemotePlay, handleRemotePause, handleRemoteSeek, handleRemoteHeartbeat, handleRequestState, handleStateResponse,
-    handleAdStart, handleAdEnd, checkAds, noteAd, resetAds,
+    handleAdStart, handleAdEnd, sendHeartbeatIfDue,
+    set userActedAt(v) { lastUserActionTime = v; }, set reportedAt(v) { heartbeatSentAt = v; }, checkAds, noteAd, resetAds,
     get isHeld() { return isHeld; }, get isMyAd() { return isMyAd; }, get isPartyPlaying() { return isPartyPlaying; },
     get isSynced() { return isSynced; }, set isSynced(v) { isSynced = v; },
     get members() { return members; }, set members(v) { members = v; },
@@ -30,12 +31,13 @@ export function makeParty() {
       const myId = "me", IS_PRIME_SITE = false;
       let isSyncActionInProgress = false, isSynced = true, stateAskedAt = 0;
       let members = ["first", "me", "last"].map((id, since) => ({ id, since: since + 1, url: "${M1}", ready: true }));
+      const isLeader = () => pickLeader(members)?.id === myId;
       const isInParty = () => true, labelOf = (id) => id, movieUrl = () => "${M1}";
       const otherMembers = () => members.filter((m) => m.id !== myId), isSomeoneElseWatching = () => otherMembers().length > 0;
       const isWatching = () => player.isOpen, isVideoPlaying = () => player.isPlaying, findVideoElement = () => player;
       const getMovieTime = () => player.time, getCurrentVideoTime = () => player.time, isAdShowing = () => player.isAd;
       const followClock = () => {}, measureAd = () => {}, announce = () => {}, requestPartyState = () => { player.asked++; };
-      const setPlaybackRate = (rate) => { player.rate = rate; }, setWakeLock = () => {};
+      const setWakeLock = () => {};
       const showNotice = (text) => player.notices.push(text), setSteadyNotice = (text) => { player.waiting = text; };
       const sendToParty = (event, data) => player.send(event, data), formatTime = (t) => String(t);
       const syncPlayerTo = (time, playing) => player.move(time, playing);

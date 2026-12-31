@@ -181,7 +181,6 @@
     saveParty();
     stopCall();
     clearChat();
-    setPlaybackRate(1.0); // sync may have left it slightly fast or slow
     announced = "";
     if (isConnected) partyChannel.untrack().catch(() => {});
     memberNews.delete(myId);

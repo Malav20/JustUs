@@ -22,12 +22,35 @@ test("regular corrections only come from the leader", () => {
   assert.equal(Math.round(player.moves[0][0]), 150);
 });
 
-test("a small correction doesn't block this person's own buttons", () => {
-  sync.handleRemoteHeartbeat(from("first", 100.6));
-  assert.equal(player.rate, 1.04);
+test("a second apart, a playing movie is left alone, and so are this person's buttons", () => {
+  for (let i = 0; i < 5; i++) sync.handleRemoteHeartbeat(from("first", 101.2));
+  assert.deepEqual(player.moves, []);
   assert.equal(sync.isBlocked, false);
   sync.handleRemoteHeartbeat(from("first", 150));
   assert.equal(sync.isBlocked, true); // a jump does, so it isn't reported as their own
+});
+
+test("while this device is loading, nothing is corrected", () => {
+  player.readyState = 2;
+  sync.handleRemoteHeartbeat(from("first", 150));
+  assert.deepEqual(player.moves, []);
+});
+
+test("the leader reports four times a minute, and once soon after somebody did something", () => {
+  sync.members = [{ id: "me", since: 1, url: M1, ready: true }, { id: "last", since: 2, url: M1, ready: true }];
+  const now = Date.now(), reports = () => player.sent.filter(({ event }) => event === "SYNC_HEARTBEAT").length;
+  sync.reportedAt = now - 14000;
+  sync.sendHeartbeatIfDue();
+  assert.equal(reports(), 0);
+  sync.reportedAt = now - 15000;
+  sync.sendHeartbeatIfDue();
+  sync.sendHeartbeatIfDue();
+  assert.equal(reports(), 1);
+  sync.reportedAt = now - 6000;
+  sync.userActedAt = now - 5000;
+  sync.sendHeartbeatIfDue();
+  sync.sendHeartbeatIfDue();
+  assert.equal(reports(), 2);
 });
 
 test("when the leader has left, the next one's corrections count", () => {

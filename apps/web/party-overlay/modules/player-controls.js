@@ -172,24 +172,6 @@
     }
   }
 
-  let currentPlaybackRate = 1.0;
-  function setPlaybackRate(rate) {
-    if (Math.abs(currentPlaybackRate - rate) < 0.01) return;
-    currentPlaybackRate = rate;
-    const ytp = getYouTubePlayer();
-    if (ytp && typeof ytp.setPlaybackRate === "function") {
-      try {
-        ytp.setPlaybackRate(rate);
-      } catch (e) {}
-    }
-    const v = findVideoElement();
-    if (v) {
-      try {
-        v.playbackRate = rate;
-      } catch (e) {}
-    }
-  }
-
   // Site players keep their own volume, so go through their API when there is one.
   function getPlayerVolume() {
     try {
